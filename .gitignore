@@ -18,3 +18,10 @@ venv/
 *.bak
 *.before_*
 *.backup
+
+# Local patch scripts and historical backups
+fix_*.py
+patch_*.py
+install_*.py
+main.py.*backup*
+main.py.*prepatch*
