@@ -131,6 +131,76 @@ def _chart_context(rows: list[Candle], direction: str) -> tuple[tuple[str, ...],
         elif closes[-1] < min(row.low for row in prior):
             diagnostics.append("BREAKOUT_DOWN")
     diagnostics.append(f"CHART_ALIGNMENT_{aligned}_OF_3")
+
+    # Additional, less-correlated chart reads. They supplement rather than
+    # replace the four-timeframe trend and order-flow gates.
+    extra_votes = []
+    if len(closes) >= 50:
+        ema20, ema50 = _ema(closes, 20), _ema(closes, 50)
+        extra_votes.append(ema20 > ema50 if direction == "LONG" else ema20 < ema50)
+        diagnostics.append("EMA20_ABOVE_EMA50" if ema20 > ema50 else "EMA20_BELOW_EMA50")
+    if len(closes) >= 20:
+        sample = closes[-20:]
+        mean = sum(sample, ZERO) / Decimal(20)
+        variance = sum(((value - mean) ** 2 for value in sample), ZERO) / Decimal(20)
+        deviation = variance.sqrt()
+        upper, lower = mean + Decimal("2") * deviation, mean - Decimal("2") * deviation
+        bb_vote = closes[-1] >= mean if direction == "LONG" else closes[-1] <= mean
+        extra_votes.append(bb_vote)
+        diagnostics.append("BOLLINGER_ABOVE_MID" if closes[-1] >= mean else "BOLLINGER_BELOW_MID")
+        typical = (rows[-1].high + rows[-1].low + rows[-1].close) / Decimal(3)
+        diagnostics.append("BOLLINGER_UPPER_BREAK" if closes[-1] > upper else
+                           "BOLLINGER_LOWER_BREAK" if closes[-1] < lower else "BOLLINGER_INSIDE_BANDS")
+        del typical
+        highs = [row.high for row in rows[-14:]]
+        lows = [row.low for row in rows[-14:]]
+        ranges = [max(rows[i].high - rows[i].low,
+                      abs(rows[i].high - rows[i-1].close),
+                      abs(rows[i].low - rows[i-1].close))
+                  for i in range(len(rows)-13, len(rows))]
+        up_moves = [max(ZERO, rows[i].high - rows[i-1].high)
+                    if rows[i].high - rows[i-1].high > rows[i-1].low - rows[i].low else ZERO
+                    for i in range(len(rows)-13, len(rows))]
+        down_moves = [max(ZERO, rows[i-1].low - rows[i].low)
+                      if rows[i-1].low - rows[i].low > rows[i].high - rows[i-1].high else ZERO
+                      for i in range(len(rows)-13, len(rows))]
+        tr_sum = sum(ranges, ZERO)
+        plus_di = sum(up_moves, ZERO) / tr_sum if tr_sum > ZERO else ZERO
+        minus_di = sum(down_moves, ZERO) / tr_sum if tr_sum > ZERO else ZERO
+        dmi_vote = plus_di > minus_di if direction == "LONG" else minus_di > plus_di
+        extra_votes.append(dmi_vote)
+        diagnostics.append("DMI_BULLISH" if plus_di > minus_di else "DMI_BEARISH")
+    if len(closes) >= 14:
+        low14 = min(row.low for row in rows[-14:])
+        high14 = max(row.high for row in rows[-14:])
+        stochastic = ((closes[-1] - low14) / (high14 - low14) * Decimal(100)
+                      if high14 > low14 else Decimal(50))
+        stoch_vote = stochastic >= Decimal(50) if direction == "LONG" else stochastic <= Decimal(50)
+        extra_votes.append(stoch_vote)
+        diagnostics.append(f"STOCH14={stochastic:.1f}")
+    if len(closes) >= 20:
+        typical_prices = [(row.high + row.low + row.close) / Decimal(3) for row in rows[-20:]]
+        typical_mean = sum(typical_prices, ZERO) / Decimal(20)
+        mean_dev = sum((abs(value - typical_mean) for value in typical_prices), ZERO) / Decimal(20)
+        cci = ((typical_prices[-1] - typical_mean) / (Decimal("0.015") * mean_dev)
+               if mean_dev > ZERO else ZERO)
+        cci_vote = cci >= ZERO if direction == "LONG" else cci <= ZERO
+        extra_votes.append(cci_vote)
+        diagnostics.append(f"CCI20={cci:.1f}")
+    if len(rows) >= 11:
+        obv = ZERO
+        obv_values = []
+        for index in range(len(rows)-10, len(rows)):
+            if rows[index].close > rows[index-1].close:
+                obv += rows[index].volume
+            elif rows[index].close < rows[index-1].close:
+                obv -= rows[index].volume
+            obv_values.append(obv)
+        obv_vote = obv_values[-1] > obv_values[0] if direction == "LONG" else obv_values[-1] < obv_values[0]
+        extra_votes.append(obv_vote)
+        diagnostics.append("OBV_RISING" if obv_values[-1] > obv_values[0] else "OBV_FALLING")
+    extra_count = sum(1 for vote in extra_votes if vote)
+    diagnostics.append(f"INDICATOR_ALIGNMENT_{extra_count}_OF_{len(extra_votes)}")
     return tuple(diagnostics), aligned
 
 
