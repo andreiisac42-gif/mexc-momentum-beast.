@@ -16,6 +16,7 @@
 - Атомарное сохранение и fail-closed восстановление состояния портфеля.
 - Координатор paper-входа: одновременно требует согласованности четырёх таймфреймов, объёмного порога, свежего стакана и подтверждения order flow.
 - Размер позиции рассчитывается от equity и risk budget; высокий signal score не увеличивает размер позиции.
+- Исторические public funding settlements автоматически применяются один раз на settlement; повторное начисление защищено сохранённым timestamp. Для settlement, пропущенных во время простоя, используется последний сохранённый mark notional — это оценка, а не восстановление исторической fair price.
 - Сопровождение позиции: аварийный лимит потерь, trailing-profit retrace и ограничение максимального времени удержания.
 - При срабатывании circuit breaker новые входы блокируются и цикл пытается закрыть все позиции по свежим котировкам.
 - Контрактный множитель `contractSize`, `minVol`, `volUnit` и `maxVol` берутся из публичной спецификации MEXC; объём округляется вниз к допустимому шагу.
@@ -80,9 +81,9 @@ The portfolio state defaults to `reports/paper_portfolio.json`; override it with
 
 ## Следующие этапы
 
-1. Соединить live public market-data, order-flow и momentum в единый read-only signal pipeline с единым execution coordinator.
-2. Добавить исторический replay, walk-forward, out-of-sample и стресс-тесты.
-3. Длительный paper soak и оценка статистики после всех расходов.
+1. Перевести однократный REST paper cycle в непрерывный WebSocket-driven runner с периодическим обновлением свечей и funding.
+2. Добавить сохранение сырого market replay для полноценного out-of-sample order-book backtest.
+3. Провести длительный paper soak и оценить статистику после всех расходов; не включать live orders без отдельной проверки риска.
 
 ## Безопасность
 

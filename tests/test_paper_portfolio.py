@@ -61,9 +61,20 @@ class PaperPortfolioTests(unittest.TestCase):
         p = PaperPortfolio(Decimal("1000"))
         pos = p.open_position(quote(), direction="LONG", quantity_base=Decimal("1"),
                               leverage=Decimal("2"), now_ms=NOW)
-        flow = p.apply_funding("BTC_USDT", Decimal("0.001"), now_ms=NOW + 100)
+        flow = p.apply_funding("BTC_USDT", Decimal("0.001"), settlement_time_ms=NOW + 50, now_ms=NOW + 100)
         self.assertLess(flow, Decimal("0"))
         self.assertEqual(p.positions[pos.position_id].funding_total, flow)
+
+    def test_funding_settlement_is_idempotent(self):
+        p = PaperPortfolio(Decimal("1000"))
+        p.open_position(quote(), direction="LONG", quantity_base=Decimal("1"),
+                        leverage=Decimal("2"), now_ms=NOW)
+        first = p.apply_funding("BTC_USDT", Decimal("0.001"),
+                                settlement_time_ms=NOW + 50, now_ms=NOW + 100)
+        second = p.apply_funding("BTC_USDT", Decimal("0.001"),
+                                 settlement_time_ms=NOW + 50, now_ms=NOW + 200)
+        self.assertLess(first, Decimal("0"))
+        self.assertEqual(second, Decimal("0"))
 
     def test_position_and_exposure_limits_block_new_positions(self):
         cfg = PortfolioConfig(max_positions=1)

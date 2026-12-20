@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from mexc_beast.exchange.mexc.contract_specs import ContractSpecError, MexcContractSpec
@@ -11,10 +11,11 @@ from mexc_beast.market.momentum_scanner import scan_momentum_candidates
 from mexc_beast.market.order_book import OrderBook, OrderBookError
 from mexc_beast.market.order_flow import OrderFlowError, calculate_order_flow
 from mexc_beast.market.scanner import build_scan_rows, filter_scan_rows, is_active_usdt_perpetual
-from mexc_beast.paper.execution import PaperExecutionError
 from mexc_beast.paper.engine import (
     PaperEntryDecision, PaperExitExecution, PaperTradingEngine, build_execution_quote,
 )
+from mexc_beast.paper.execution import PaperExecutionError
+from mexc_beast.paper.portfolio import PortfolioError
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,6 +28,48 @@ class PaperCycleResult:
     decisions: tuple[tuple[str, PaperEntryDecision], ...]
 
 
+def _apply_funding_history(client: Any, engine: PaperTradingEngine, symbol: str,
+                           *, now_ms: int) -> None:
+    position = next((p for p in engine.portfolio.positions.values() if p.symbol == symbol), None)
+    if position is None:
+        return
+    payload = client.get_funding_rate_history(symbol, page_num=1, page_size=1000)
+    if not isinstance(payload, dict):
+        raise PaperExecutionError("INVALID_FUNDING_HISTORY_PAYLOAD")
+    records = payload.get("resultList")
+    if not isinstance(records, list):
+        raise PaperExecutionError("INVALID_FUNDING_HISTORY_RESULT")
+    try:
+        total_count = int(payload.get("totalCount", len(records)))
+    except (TypeError, ValueError) as exc:
+        raise PaperExecutionError("INVALID_FUNDING_HISTORY_COUNT") from exc
+    if total_count < len(records):
+        raise PaperExecutionError("INVALID_FUNDING_HISTORY_COUNT")
+    parsed = []
+    for item in records:
+        if not isinstance(item, dict) or str(item.get("symbol", "")).upper() != symbol:
+            raise PaperExecutionError("FUNDING_HISTORY_SYMBOL_MISMATCH")
+        try:
+            settle_time = int(item["settleTime"])
+            rate = Decimal(str(item["fundingRate"]))
+        except (InvalidOperation, KeyError, TypeError, ValueError) as exc:
+            raise PaperExecutionError("INVALID_FUNDING_HISTORY_ROW") from exc
+        if settle_time < 1 or not rate.is_finite():
+            raise PaperExecutionError("INVALID_FUNDING_HISTORY_ROW")
+        parsed.append((settle_time, rate))
+    cutoff = position.last_funding_settle_ms or position.opened_at_ms
+    oldest = min((timestamp for timestamp, _ in parsed), default=None)
+    if total_count > len(parsed) and (oldest is None or oldest > cutoff):
+        raise PaperExecutionError("FUNDING_HISTORY_INCOMPLETE")
+    for settle_time, rate in sorted(parsed):
+        if settle_time <= cutoff or settle_time > now_ms:
+            continue
+        engine.portfolio.apply_funding(
+            symbol, rate, settlement_time_ms=settle_time, now_ms=now_ms,
+        )
+        cutoff = settle_time
+
+
 def run_paper_cycle(
     client: Any,
     engine: PaperTradingEngine,
@@ -37,10 +80,11 @@ def run_paper_cycle(
     minimum_volume_ratio: Decimal = Decimal("1.5"),
     max_symbols: int = 10,
 ) -> PaperCycleResult:
-    """Run one bounded public MEXC scan, manage exits, then consider paper entries.
+    """Run one bounded public MEXC scan, settle funding, manage exits, then enter.
 
-    Existing positions are marked and evaluated before new entries. This cycle
-    uses public REST snapshots; it never submits exchange orders.
+    Existing positions are marked and evaluated before new entries. Funding
+    history is applied once per settlement; its notional uses the latest saved
+    mark, so missed historical settlements remain an estimate. No orders are sent.
     """
     if not 1 <= max_symbols <= 20:
         raise ValueError("max_symbols must be between 1 and 20")
@@ -56,22 +100,35 @@ def run_paper_cycle(
     exit_quotes = {}
     exit_data_errors: list[PaperExitExecution] = []
     for position in list(engine.portfolio.positions.values()):
+        raw_spec = specs.get(position.symbol)
+        if raw_spec is None:
+            exit_data_errors.append(PaperExitExecution(position.position_id, "EXIT_DATA_UNAVAILABLE:MEXC_CONTRACT_SPEC_NOT_FOUND"))
+            continue
         try:
-            raw_spec = specs.get(position.symbol)
-            if raw_spec is None:
-                raise ValueError("MEXC_CONTRACT_SPEC_NOT_FOUND")
             contract_spec = MexcContractSpec.from_payload(raw_spec)
             snapshot = client.get_order_book_depth(position.symbol, limit=1000)
             quote_now_ms = max(now_ms, int(time.time() * 1000))
             book = OrderBook(position.symbol)
             book.load_snapshot(snapshot, received_at_ms=quote_now_ms)
-            exit_quotes[position.symbol] = build_execution_quote(
-                book, contract_spec, now_ms=quote_now_ms,
+            quote = build_execution_quote(book, contract_spec, now_ms=quote_now_ms)
+            engine.portfolio.mark_prices(
+                {position.symbol: (quote.bid + quote.ask) / Decimal("2")},
+                now_ms=quote_now_ms,
             )
-        except (MexcPublicAPIError, ContractSpecError, OrderBookError, PaperExecutionError) as exc:
+            exit_quotes[position.symbol] = quote
+        except (MexcPublicAPIError, ContractSpecError, OrderBookError, PaperExecutionError, PortfolioError) as exc:
             exit_data_errors.append(PaperExitExecution(
                 position.position_id, f"EXIT_DATA_UNAVAILABLE:{type(exc).__name__}:{exc}",
             ))
+            continue
+        try:
+            funding_now_ms = max(quote_now_ms, int(time.time() * 1000))
+            _apply_funding_history(client, engine, position.symbol, now_ms=funding_now_ms)
+        except (MexcPublicAPIError, PaperExecutionError, PortfolioError) as exc:
+            exit_data_errors.append(PaperExitExecution(
+                position.position_id, f"FUNDING_DATA_UNAVAILABLE:{type(exc).__name__}:{exc}",
+            ))
+
     exit_now_ms = max(now_ms, int(time.time() * 1000))
     for position in list(engine.portfolio.positions.values()):
         quote = exit_quotes.get(position.symbol)
@@ -82,7 +139,6 @@ def run_paper_cycle(
     exit_results = tuple(exit_data_errors) + tuple(exits)
 
     if engine.portfolio.halted or exit_data_errors:
-        # Never add exposure while any existing position lacks a fresh exit quote.
         return PaperCycleResult(active, len(rows), 0, 0, exit_results, ())
 
     selected = rows[:max_symbols]
@@ -107,7 +163,7 @@ def run_paper_cycle(
         try:
             raw_spec = specs.get(item.symbol)
             if raw_spec is None:
-                raise ValueError("MEXC_CONTRACT_SPEC_NOT_FOUND")
+                raise ContractSpecError("MEXC_CONTRACT_SPEC_NOT_FOUND")
             contract_spec = MexcContractSpec.from_payload(raw_spec)
             snapshot = client.get_order_book_depth(item.symbol, limit=1000)
             quote_now_ms = max(scan_finished_ms, int(time.time() * 1000))

@@ -69,6 +69,7 @@ class PaperPosition:
     opened_at_ms: int
     funding_total: Decimal = ZERO
     best_favorable_price: Decimal | None = None
+    last_funding_settle_ms: int | None = None
 
     @property
     def unrealized_pnl(self) -> Decimal:
@@ -224,12 +225,19 @@ class PaperPortfolio:
         self._risk_check(now_ms, allow_halted=True)
         return self.equity
 
-    def apply_funding(self, symbol: str, funding_rate: Decimal, *, now_ms: int) -> Decimal:
+    def apply_funding(self, symbol: str, funding_rate: Decimal, *, settlement_time_ms: int, now_ms: int) -> Decimal:
         self._risk_check(now_ms, allow_halted=True)
         matches = [p for p in self.positions.values() if p.symbol == symbol]
         if len(matches) != 1:
             raise PortfolioError("OPEN_POSITION_NOT_FOUND")
         position = matches[0]
+        if settlement_time_ms < 1 or settlement_time_ms > now_ms:
+            raise PortfolioError("INVALID_FUNDING_SETTLEMENT_TIME")
+        if position.last_funding_settle_ms is not None and settlement_time_ms <= position.last_funding_settle_ms:
+            return ZERO
+        position.last_funding_settle_ms = settlement_time_ms
+        if settlement_time_ms <= position.opened_at_ms:
+            return ZERO
         flow = funding_cashflow(
             direction=position.direction, position_notional=position.gross_notional,
             funding_rate=_dec(funding_rate, "funding_rate"),

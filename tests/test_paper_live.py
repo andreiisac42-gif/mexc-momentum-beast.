@@ -7,6 +7,7 @@ from mexc_beast.paper.engine import PaperTradingEngine
 from mexc_beast.paper.execution import ExecutionQuote
 from mexc_beast.paper.live import run_paper_cycle
 from mexc_beast.paper.portfolio import PaperPortfolio
+from mexc_beast.exchange.mexc.public_client import MexcPublicAPIError
 from mexc_beast.strategies.multitimeframe import MomentumSignal, TimeframeMomentum
 
 NOW = 1_800_000_000_000
@@ -40,6 +41,11 @@ class FakeClient:
         return {"data": {"version": 1, "timestamp": NOW,
                          "bids": [["100", "10000"]],
                          "asks": [["100.2", "5000"]]}}
+
+    def get_funding_rate_history(self, symbol, page_num=1, page_size=1000):
+        return {"totalCount": 1, "resultList": [
+            {"symbol": symbol, "fundingRate": "0.001", "settleTime": NOW + 100}
+        ]}
 
 
 def fake_scan(with_signal=True):
@@ -83,6 +89,23 @@ class PaperLiveCycleTests(unittest.TestCase):
         self.assertEqual(result.exit_decisions[0].reason, "MAX_HOLDING_TIME")
         self.assertEqual(len(portfolio.positions), 0)
         self.assertEqual(len(portfolio.closed_trades), 1)
+        self.assertLess(portfolio.closed_trades[0].funding, Decimal("0"))
+
+    def test_missing_funding_history_blocks_new_entries_but_keeps_position(self):
+        class FundingUnavailableClient(FakeClient):
+            def get_funding_rate_history(self, symbol, page_num=1, page_size=1000):
+                raise MexcPublicAPIError("funding endpoint unavailable")
+        portfolio = PaperPortfolio(Decimal("1000"))
+        portfolio.open_position(ExecutionQuote("BTC_USDT", Decimal("100"), Decimal("100.2"), NOW,
+            Decimal("100000"), Decimal("100000"), True), direction="LONG",
+            quantity_base=Decimal("1"), leverage=Decimal("2"), now_ms=NOW)
+        engine = PaperTradingEngine(portfolio)
+        with patch("mexc_beast.paper.live.scan_momentum_candidates", return_value=fake_scan(True)) as scan:
+            result = run_paper_cycle(FundingUnavailableClient(), engine, now_ms=NOW + 1000)
+        self.assertEqual(result.decisions, ())
+        self.assertTrue(any("FUNDING_DATA_UNAVAILABLE" in item.reason for item in result.exit_decisions))
+        self.assertEqual(len(portfolio.positions), 1)
+        scan.assert_not_called()
 
     def test_no_momentum_signal_does_not_fetch_orderbook_or_open(self):
         client = FakeClient()
