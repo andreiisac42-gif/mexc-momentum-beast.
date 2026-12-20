@@ -47,6 +47,11 @@ class MultiTimeframeMomentumTests(unittest.TestCase):
         self.assertEqual(result.signal.direction, "LONG")
         self.assertGreaterEqual(result.signal.score, 75)
         self.assertIn("ALL_TIMEFRAMES_ALIGNED", result.signal.reasons)
+        self.assertIn("EMA9_ABOVE_EMA21", result.signal.chart_diagnostics)
+        self.assertIn("MACD_BULLISH", result.signal.chart_diagnostics)
+        self.assertIn("PRICE_ABOVE_VWAP", result.signal.chart_diagnostics)
+        self.assertTrue(any(item.startswith("RSI14=") for item in result.signal.chart_diagnostics))
+        self.assertTrue(any(item.startswith("ATR14_PCT=") for item in result.signal.chart_diagnostics))
 
     def test_aligned_bearish_setup_produces_short(self):
         result = evaluate_momentum(
