@@ -48,14 +48,18 @@ class FakeClient:
         ]}
 
 
-def fake_scan(with_signal=True):
+def fake_scan(with_signal=True, with_rejection=False):
     frames = tuple(TimeframeMomentum(x, Decimal("0.5"), "LONG", True)
                    for x in ("Min1", "Min5", "Min15", "Min60"))
     sig = MomentumSignal("BTC_USDT", "LONG", 95, frames, Decimal("2"),
                          ("ALL_TIMEFRAMES_ALIGNED",))
     item = SimpleNamespace(symbol="BTC_USDT", signal=sig, rejection_reasons=())
-    return SimpleNamespace(signals=(item,) if with_signal else (),
-                           items=(item,) if with_signal else ())
+    rejected = SimpleNamespace(
+        symbol="BTC_USDT", signal=None,
+        rejection_reasons=("VOLUME_RATIO_BELOW_MINIMUM",),
+    )
+    items = (item,) if with_signal else ((rejected,) if with_rejection else ())
+    return SimpleNamespace(signals=(item,) if with_signal else (), items=items)
 
 
 class PaperLiveCycleTests(unittest.TestCase):
@@ -157,6 +161,18 @@ class PaperLiveCycleTests(unittest.TestCase):
             result = run_paper_cycle(client, engine, now_ms=NOW)
         self.assertEqual(result.decisions, ())
         self.assertEqual(len(engine.portfolio.positions), 0)
+
+    def test_scan_rejections_are_returned_for_operator_diagnostics(self):
+        client = FakeClient()
+        engine = PaperTradingEngine(PaperPortfolio(Decimal("1000")))
+        with patch("mexc_beast.paper.live.scan_momentum_candidates",
+                   return_value=fake_scan(False, with_rejection=True)):
+            result = run_paper_cycle(client, engine, now_ms=NOW)
+        self.assertEqual(result.decisions, ())
+        self.assertEqual(
+            result.scan_rejections,
+            (("BTC_USDT", ("VOLUME_RATIO_BELOW_MINIMUM",)),),
+        )
 
 
     def test_continuous_monitor_mode_skips_duplicate_exit_depth_requests(self):
