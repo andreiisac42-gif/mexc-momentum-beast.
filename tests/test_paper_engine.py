@@ -183,6 +183,44 @@ class PaperEngineTests(unittest.TestCase):
         self.assertFalse(result.accepted)
         self.assertEqual(result.reason, "RSI_ENTRY_ZONE_REJECTED")
 
+    def test_aggressive_entry_requires_six_extra_indicators(self):
+        strict = PaperTradingEngine(self.portfolio, PaperEngineConfig(
+            minimum_score=75, minimum_volume_ratio=Decimal("1.5"),
+            require_full_timeframe_alignment=True, minimum_chart_alignment=3,
+            minimum_extra_indicator_votes=4,
+        ))
+        frames = tuple(TimeframeMomentum(x, Decimal("0.5"), "LONG", True)
+                       for x in ("Min1", "Min5", "Min15", "Min60"))
+        missing = MomentumSignal(
+            "BTC_USDT", "LONG", 95, frames, Decimal("2"), ("ALL_TIMEFRAMES_ALIGNED",),
+            ("CHART_ALIGNMENT_3_OF_3", "RSI14=55.0", "INDICATOR_ALIGNMENT_4_OF_5"),
+        )
+        result = strict.evaluate_entry(missing, metrics(), quote(), contract_spec=SPEC, now_ms=NOW+100)
+        self.assertFalse(result.accepted)
+        self.assertEqual(result.reason, "EXTRA_INDICATOR_DATA_UNAVAILABLE")
+        enough = MomentumSignal(
+            "BTC_USDT", "LONG", 95, frames, Decimal("2"), ("ALL_TIMEFRAMES_ALIGNED",),
+            ("CHART_ALIGNMENT_3_OF_3", "RSI14=55.0", "INDICATOR_ALIGNMENT_4_OF_6"),
+        )
+        result = strict.evaluate_entry(enough, metrics(), quote(), contract_spec=SPEC, now_ms=NOW+100)
+        self.assertTrue(result.accepted, result.reason)
+
+    def test_50x_minimum_rejects_signal_when_volatility_cap_is_lower(self):
+        strict = PaperTradingEngine(self.portfolio, PaperEngineConfig(
+            auto_leverage=True, minimum_auto_leverage=Decimal("50"),
+            minimum_score=75, minimum_volume_ratio=Decimal("1.5"),
+        ))
+        frames = tuple(TimeframeMomentum(x, Decimal("2"), "LONG", True)
+                       for x in ("Min1", "Min5", "Min15", "Min60"))
+        high_vol = MomentumSignal(
+            "BTC_USDT", "LONG", 95, frames, Decimal("3"), ("ALL_TIMEFRAMES_ALIGNED",),
+            ("CHART_ALIGNMENT_3_OF_3", "RSI14=55.0", "ATR14_PCT=2.0"),
+        )
+        result = strict.evaluate_entry(high_vol, metrics(imbalance="0.8"), quote(),
+                                       contract_spec=SPEC, now_ms=NOW+100)
+        self.assertFalse(result.accepted)
+        self.assertIn("AUTO_LEVERAGE_BELOW_MINIMUM", result.reason)
+
     def test_opposite_chart_signal_does_not_close_a_net_losing_position(self):
         self.engine.evaluate_entry(signal(), metrics(), quote(), contract_spec=SPEC, now_ms=NOW + 100)
         exits = self.engine.manage_exits(
