@@ -173,7 +173,9 @@ class PaperTradingEngine:
             )
         except (PortfolioError, PaperExecutionError) as exc:
             return PaperEntryDecision(False, str(exc))
-        return PaperEntryDecision(True, f"PAPER_POSITION_OPENED leverage={leverage}x recovery_step={recovery_step}", position, position.entry_notional)
+        reason = (f"PAPER_POSITION_OPENED leverage={leverage}x recovery_step={recovery_step}"
+                  if cfg.auto_leverage else "PAPER_POSITION_OPENED")
+        return PaperEntryDecision(True, reason, position, position.entry_notional)
     def manage_exits(self, quotes: Mapping[str, ExecutionQuote], *, now_ms: int,
                      policy: ExitPolicy = ExitPolicy(),
                      opposite_signals: Mapping[str, bool] | None = None) -> tuple[PaperExitExecution, ...]:
