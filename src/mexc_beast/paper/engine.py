@@ -95,7 +95,7 @@ class PaperEngineConfig:
                      "recovery_minimum_volume_ratio", "max_trade_risk_fraction",
                      "max_recovery_risk_fraction", "minimum_stop_distance_pct",
                      "maximum_recovery_total_multiplier", "long_rsi_min", "long_rsi_max",
-                     "short_rsi_min", "short_rsi_max"):
+                     "short_rsi_min", "short_rsi_max", "minimum_auto_leverage"):
             value = getattr(self, name)
             if not value.is_finite() or value <= ZERO:
                 raise ValueError(f"{name} must be positive and finite")
