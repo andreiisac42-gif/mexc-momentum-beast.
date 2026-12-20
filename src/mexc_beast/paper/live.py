@@ -97,8 +97,8 @@ def run_paper_cycle(
         for row in contracts if isinstance(row, dict) and row.get("symbol")
     }
 
-    exit_quotes = {}
     exit_data_errors: list[PaperExitExecution] = []
+    exit_results: list[PaperExitExecution] = []
     for position in list(engine.portfolio.positions.values()):
         raw_spec = specs.get(position.symbol)
         if raw_spec is None:
@@ -106,7 +106,26 @@ def run_paper_cycle(
             continue
         try:
             contract_spec = MexcContractSpec.from_payload(raw_spec)
+        except ContractSpecError as exc:
+            exit_data_errors.append(PaperExitExecution(
+                position.position_id, f"EXIT_DATA_UNAVAILABLE:{type(exc).__name__}:{exc}",
+            ))
+            continue
+
+        # Funding history can take seconds. Fetch it before the exit book so
+        # that no unrelated REST request ages the quote before execution.
+        try:
+            funding_now_ms = max(now_ms, int(time.time() * 1000))
+            _apply_funding_history(client, engine, position.symbol, now_ms=funding_now_ms)
+        except (MexcPublicAPIError, PaperExecutionError, PortfolioError) as exc:
+            exit_data_errors.append(PaperExitExecution(
+                position.position_id, f"FUNDING_DATA_UNAVAILABLE:{type(exc).__name__}:{exc}",
+            ))
+
+        try:
             snapshot = client.get_order_book_depth(position.symbol, limit=1000)
+            # Timestamp the quote immediately after its REST response. Each
+            # position is evaluated before fetching the next position's book.
             quote_now_ms = max(now_ms, int(time.time() * 1000))
             book = OrderBook(position.symbol)
             book.load_snapshot(snapshot, received_at_ms=quote_now_ms)
@@ -115,31 +134,20 @@ def run_paper_cycle(
                 {position.symbol: (quote.bid + quote.ask) / Decimal("2")},
                 now_ms=quote_now_ms,
             )
-            exit_quotes[position.symbol] = quote
+            exit_results.extend(engine.manage_exits(
+                {position.symbol: quote},
+                now_ms=quote_now_ms,
+                position_ids={position.position_id},
+            ))
         except (MexcPublicAPIError, ContractSpecError, OrderBookError, PaperExecutionError, PortfolioError) as exc:
             exit_data_errors.append(PaperExitExecution(
                 position.position_id, f"EXIT_DATA_UNAVAILABLE:{type(exc).__name__}:{exc}",
             ))
-            continue
-        try:
-            funding_now_ms = max(quote_now_ms, int(time.time() * 1000))
-            _apply_funding_history(client, engine, position.symbol, now_ms=funding_now_ms)
-        except (MexcPublicAPIError, PaperExecutionError, PortfolioError) as exc:
-            exit_data_errors.append(PaperExitExecution(
-                position.position_id, f"FUNDING_DATA_UNAVAILABLE:{type(exc).__name__}:{exc}",
-            ))
 
-    exit_now_ms = max(now_ms, int(time.time() * 1000))
-    for position in list(engine.portfolio.positions.values()):
-        quote = exit_quotes.get(position.symbol)
-        if quote is not None and (not quote.synchronized or exit_now_ms - quote.observed_at_ms > engine.portfolio.config.execution.stale_after_ms):
-            exit_data_errors.append(PaperExitExecution(position.position_id, "EXIT_DATA_UNAVAILABLE:STALE_EXIT_QUOTE"))
-            exit_quotes.pop(position.symbol, None)
-    exits = engine.manage_exits(exit_quotes, now_ms=exit_now_ms) if exit_quotes else ()
-    exit_results = tuple(exit_data_errors) + tuple(exits)
+    exit_results = exit_data_errors + exit_results
 
     if engine.portfolio.halted or exit_data_errors:
-        return PaperCycleResult(active, len(rows), 0, 0, exit_results, ())
+        return PaperCycleResult(active, len(rows), 0, 0, tuple(exit_results), ())
 
     selected = rows[:max_symbols]
     scan_started_ms = max(now_ms, int(time.time() * 1000))
@@ -180,5 +188,5 @@ def run_paper_cycle(
     return PaperCycleResult(
         active_contracts=active, liquid_candidates=len(rows),
         analysed_symbols=len(scan.items), momentum_signals=len(scan.signals),
-        exit_decisions=exit_results, decisions=tuple(decisions),
+        exit_decisions=tuple(exit_results), decisions=tuple(decisions),
     )
