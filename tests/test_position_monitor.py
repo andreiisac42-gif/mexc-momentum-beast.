@@ -96,6 +96,8 @@ class PositionMonitorTests(unittest.TestCase):
         self.assertTrue(any("TAKE_PROFIT_TARGET" in item for item in self.messages))
 
     def test_confirmed_chart_reversal_is_passed_to_exit_engine(self):
+        position = next(iter(self.portfolio.positions.values()))
+        self.monitor._chart_position_ids["BTC_USDT"] = position.position_id
         self.monitor._chart_opposite["BTC_USDT"] = True
         book = OrderBook("BTC_USDT")
         book.load_snapshot(
