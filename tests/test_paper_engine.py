@@ -128,6 +128,28 @@ class PaperEngineTests(unittest.TestCase):
         exits = self.engine.manage_exits({"BTC_USDT": quote(at=NOW + 300, bid="80", ask="80.2")}, now_ms=NOW + 300)
         self.assertEqual(exits[0].reason, "CIRCUIT_BREAKER_FLATTEN")
         self.assertEqual(len(self.portfolio.positions), 0)
+    def test_aggressive_auto_leverage_is_applied_to_open_position(self):
+        from mexc_beast.paper.portfolio import PortfolioConfig
+        portfolio = PaperPortfolio(
+            Decimal("1000"),
+            config=PortfolioConfig(max_leverage=Decimal("500")),
+        )
+        engine = PaperTradingEngine(portfolio, PaperEngineConfig(
+            minimum_score=60, minimum_volume_ratio=Decimal("0.5"),
+            position_equity_fraction=Decimal("0.25"),
+            maximum_spread_bps=Decimal("50"),
+            minimum_abs_imbalance=Decimal("0.03"),
+            auto_leverage=True, recovery_sizing=True,
+        ))
+        result = engine.evaluate_entry(
+            signal(score=95, volume="3"), metrics(imbalance="0.7"), quote(),
+            contract_spec=SPEC, now_ms=NOW + 100,
+        )
+        self.assertTrue(result.accepted, result.reason)
+        self.assertGreater(result.position.leverage, Decimal("20"))
+        self.assertLessEqual(result.position.leverage, Decimal("500"))
+        self.assertGreater(result.position.entry_notional, Decimal("100"))
+
     def test_signal_score_does_not_increase_position_sizing(self):
         a = PaperTradingEngine(PaperPortfolio(Decimal("1000")),
                                PaperEngineConfig(position_equity_fraction=Decimal("0.1")))
