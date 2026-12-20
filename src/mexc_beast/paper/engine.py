@@ -221,11 +221,13 @@ class PaperTradingEngine:
             )
         except (PortfolioError, PaperExecutionError) as exc:
             return PaperEntryDecision(False, str(exc))
-        chart_summary = ",".join(signal.chart_diagnostics) or "CHART_DIAGNOSTICS_UNAVAILABLE"
+        chart_summary = (
+            f" chart={','.join(signal.chart_diagnostics)}"
+            if signal.chart_diagnostics else ""
+        )
         reason = (
-            f"PAPER_POSITION_OPENED leverage={leverage}x recovery_step={recovery_step} "
-            f"chart={chart_summary}"
-            if cfg.auto_leverage else f"PAPER_POSITION_OPENED chart={chart_summary}"
+            f"PAPER_POSITION_OPENED leverage={leverage}x recovery_step={recovery_step}{chart_summary}"
+            if cfg.auto_leverage else f"PAPER_POSITION_OPENED{chart_summary}"
         )
         return PaperEntryDecision(True, reason, position, position.entry_notional)
 
