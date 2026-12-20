@@ -154,6 +154,9 @@ class MexcPositionMonitor:
                         )
                         stream_thread.start()
                         active_symbols = symbols
+                        fallback_started = time.monotonic()
+                        for symbol in symbols:
+                            self._last_fallback[symbol] = fallback_started
                         self.on_message(
                             "POSITION MONITOR WebSocket started for " + ", ".join(symbols)
                         )
