@@ -95,6 +95,9 @@ class ClosedTrade:
     funding: Decimal
     net_pnl: Decimal
     closed_at_ms: int
+    # None means this is a legacy trade created before leverage auditing existed.
+    leverage: Decimal | None = None
+    margin_used: Decimal | None = None
 
 
 @dataclass(slots=True)
@@ -269,6 +272,7 @@ class PaperPortfolio:
             entry_price=position.entry_price, exit_price=fill.fill_price,
             gross_pnl=gross, entry_fee=position.entry_fee, exit_fee=fill.fee,
             funding=position.funding_total, net_pnl=net, closed_at_ms=now_ms,
+            leverage=position.leverage, margin_used=position.margin_used,
         )
         del self.positions[position_id]
         self.closed_trades.append(trade)
@@ -359,6 +363,8 @@ class PaperPortfolio:
             for name in ("quantity_base", "entry_price", "exit_price", "gross_pnl",
                          "entry_fee", "exit_fee", "funding", "net_pnl"):
                 values[name] = Decimal(values[name])
+            for name in ("leverage", "margin_used"):
+                values[name] = Decimal(values[name]) if values.get(name) is not None else None
             trades.append(ClosedTrade(**values))
         return cls(
             initial_balance=Decimal(data["initial_balance"]), config=cfg,
