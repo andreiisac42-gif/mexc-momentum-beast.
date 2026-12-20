@@ -11,7 +11,9 @@ from mexc_beast.market.order_book import OrderBook
 from mexc_beast.market.order_flow import (
     OrderFlowMetrics, confirm_momentum_with_order_flow,
 )
-from mexc_beast.paper.execution import ExecutionQuote, PaperExecutionError
+from mexc_beast.paper.execution import (
+    ExecutionQuote, PaperExecutionError, simulate_market_fill,
+)
 from mexc_beast.paper.exits import ExitPolicy, evaluate_exit
 from mexc_beast.paper.leverage import choose_auto_leverage
 from mexc_beast.paper.portfolio import (
@@ -249,8 +251,25 @@ class PaperTradingEngine:
             if self.portfolio.halted:
                 reason, should_exit = "CIRCUIT_BREAKER_FLATTEN", True
             else:
-                decision = evaluate_exit(position, now_ms=now_ms, policy=policy,
-                    opposite_signal=bool((opposite_signals or {}).get(position.symbol, False)))
+                quote = fresh_quotes.get(position.symbol)
+                estimated_net_pnl = None
+                if quote is not None:
+                    close_side = "SELL" if position.direction == "LONG" else "BUY"
+                    estimated_fill = simulate_market_fill(
+                        quote, side=close_side, quantity_base=position.quantity_base,
+                        now_ms=now_ms, config=self.portfolio.config.execution,
+                    )
+                    sign = ONE if position.direction == "LONG" else -ONE
+                    estimated_net_pnl = (
+                        sign * (estimated_fill.fill_price - position.entry_price)
+                        * position.quantity_base
+                        - position.entry_fee - estimated_fill.fee + position.funding_total
+                    )
+                decision = evaluate_exit(
+                    position, now_ms=now_ms, policy=policy,
+                    opposite_signal=bool((opposite_signals or {}).get(position.symbol, False)),
+                    estimated_net_pnl=estimated_net_pnl,
+                )
                 reason, should_exit = decision.reason, decision.should_exit
             if not should_exit:
                 continue
