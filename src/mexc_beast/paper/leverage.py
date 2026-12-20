@@ -52,7 +52,7 @@ def choose_auto_leverage(
     quality = Decimal(score) / Decimal("100")
     volume_quality = min(ONE, volume_ratio / Decimal("3"))
     flow_quality = min(ONE, abs(imbalance))
-    target = Decimal("3") + Decimal("37") * quality * volume_quality * flow_quality
+    target = Decimal("3") + Decimal("497") * quality * volume_quality * flow_quality
 
     max_return = max((abs(item) for item in timeframe_returns_pct), default=Decimal("0"))
     adverse_move = max(
