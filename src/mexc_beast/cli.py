@@ -245,9 +245,10 @@ def run_paper_loop(config, args, *, aggressive: bool = False) -> int:
         emergency_loss_pct=Decimal("1.5"),
         trailing_activation_pct=Decimal("0.22"),
         trailing_distance_pct=Decimal("0.10"),
-        max_holding_ms=60 * 1000,
+        max_holding_ms=180 * 1000,
         trailing_enabled=True,
         take_profit_pct=Decimal("0.45"),
+        time_exit_enabled=True,
     )
     monitor = MexcPositionMonitor(
         client, engine, state_path,
@@ -270,7 +271,7 @@ def run_paper_loop(config, args, *, aggressive: bool = False) -> int:
         print("CHART INPUTS: EMA, MACD, RSI, ATR, VWAP, Bollinger, Stochastic, DMI, CCI, OBV and breakout structure")
         print("EFFECTIVE PAPER RISK: AUTO leverage 1x-500x by signal quality, no recovery/martingale, risk<=0.25% equity/trade")
         print("PORTFOLIO LIMITS: max 10 positions, gross exposure<=2.0x equity, daily loss<=5%, drawdown<=10%")
-        print("MARKET EXITS: net-positive take-profit/trailing; 60s is diagnostic only, never a time exit")
+        print("MARKET EXITS: net-positive take-profit/trailing plus hard 180s maximum holding time")
         print("POSITION MONITOR: independent exits with paced REST fallback; paper-only, no exchange orders")
     try:
         while time.monotonic() < deadline:
