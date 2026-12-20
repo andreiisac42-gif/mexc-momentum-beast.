@@ -10,7 +10,9 @@ from mexc_beast.exchange.mexc.public_client import MexcPublicAPIError
 from mexc_beast.market.momentum_scanner import scan_momentum_candidates
 from mexc_beast.market.order_book import OrderBook, OrderBookError
 from mexc_beast.market.order_flow import OrderFlowError, calculate_order_flow
-from mexc_beast.market.scanner import (\n    build_scan_rows, filter_scan_rows, is_active_usdt_perpetual, rank_momentum_universe,\n)
+from mexc_beast.market.scanner import (
+    build_scan_rows, filter_scan_rows, is_active_usdt_perpetual, rank_momentum_universe,
+)
 from mexc_beast.paper.engine import (
     PaperEntryDecision, PaperExitExecution, PaperTradingEngine, build_execution_quote,
 )
