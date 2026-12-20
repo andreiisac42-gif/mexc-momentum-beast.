@@ -29,11 +29,10 @@ def choose_auto_leverage(
     drawdown_pct: Decimal = ZERO,
     loss_streak: int = 0,
 ) -> LeverageDecision:
-    """Choose a paper leverage ceiling from signal quality and market risk.
+    """Choose a dynamic paper leverage from signal strength and observed risk.
 
-    This is a simulation heuristic, not MEXC's maintenance-margin schedule.
-    A production/live adapter must replace contract_cap with verified contract
-    tier data and model liquidation fees and maintenance margin.
+    500x is a simulation ceiling only; this is not MEXC's maintenance-margin
+    schedule or a claim that every contract supports that leverage.
     """
     values = (volume_ratio, imbalance, spread_bps, available_balance, equity,
               requested_cap, contract_cap, drawdown_pct, *timeframe_returns_pct)
@@ -47,20 +46,19 @@ def choose_auto_leverage(
         raise ValueError("invalid leverage/risk limits")
 
     hard_cap = min(requested_cap, contract_cap, MAX_LEVERAGE)
-    # A directional, high-quality setup earns a larger target, but never
-    # bypasses volatility, liquidity, drawdown or loss-streak limits.
     quality = Decimal(score) / Decimal("100")
     volume_quality = min(ONE, volume_ratio / Decimal("3"))
     flow_quality = min(ONE, abs(imbalance))
+    # Neutral order flow is not treated as a zero-quality signal in aggressive mode.
+    flow_quality = max(Decimal("0.35"), flow_quality)
     target = Decimal("3") + Decimal("497") * quality * volume_quality * flow_quality
 
     max_return = max((abs(item) for item in timeframe_returns_pct), default=Decimal("0"))
     adverse_move = max(
-        Decimal("0.005"),
+        Decimal("0.0016"),
         max_return / Decimal("100") * Decimal("2"),
         spread_bps / Decimal("10000") * Decimal("4"),
     )
-    # Keep a substantial simulated margin reserve against an adverse move.
     volatility_cap = Decimal("0.80") / adverse_move
     target = min(target, volatility_cap, hard_cap)
 
@@ -79,7 +77,6 @@ def choose_auto_leverage(
     reason = (
         f"AUTO score={score} volume={volume_ratio} flow={imbalance} "
         f"spread_bps={spread_bps} volatility_cap={volatility_cap:.2f} "
-        f"drawdown={drawdown_pct}% loss_streak={loss_streak} "
-        f"hard_cap={hard_cap}x"
+        f"drawdown={drawdown_pct}% loss_streak={loss_streak} hard_cap={hard_cap}x"
     )
     return LeverageDecision(leverage, reason, volatility_cap)
