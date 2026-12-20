@@ -1,3 +1,5 @@
+import threading
+import time
 import unittest
 from decimal import Decimal
 
@@ -137,6 +139,33 @@ class MomentumScannerTests(unittest.TestCase):
         )
         self.assertEqual(len(result.items), 3)
         self.assertEqual(len(calls), 12)
+
+    def test_scan_uses_one_globally_bounded_worker_pool(self):
+        lock = threading.Lock()
+        active = 0
+        peak_active = 0
+        calls = []
+
+        def fetch(symbol, interval):
+            nonlocal active, peak_active
+            with lock:
+                active += 1
+                peak_active = max(peak_active, active)
+                calls.append((symbol, interval))
+            time.sleep(0.01)
+            with lock:
+                active -= 1
+            return payload(interval)
+
+        rows = [scan_row(f"COIN{index}_USDT") for index in range(3)]
+        result = scan_momentum_candidates(
+            rows, fetch, now_seconds=NOW, max_symbols=3
+        )
+
+        self.assertEqual(len(result.items), 3)
+        self.assertEqual(len(calls), 3 * len(INTERVALS))
+        self.assertGreater(peak_active, 1)
+        self.assertLessEqual(peak_active, len(INTERVALS))
 
     def test_max_symbols_above_safety_bound_is_rejected(self):
         with self.assertRaises(ValueError):
