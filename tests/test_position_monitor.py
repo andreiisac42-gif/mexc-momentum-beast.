@@ -81,7 +81,7 @@ class PositionMonitorTests(unittest.TestCase):
                 return {
                     "data": {
                         "version": 1,
-                        "timestamp": self.now_ms,
+                        "timestamp": int(time.time() * 1000),
                         "bids": [["100", "10000"]],
                         "asks": [["100.2", "10000"]],
                     }
