@@ -1,7 +1,5 @@
 import unittest
-from io import BytesIO
-from urllib.error import HTTPError
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 from mexc_beast.exchange.mexc.public_client import MexcPublicClient
 
@@ -44,16 +42,13 @@ class PublicClientCacheTests(unittest.TestCase):
         self.assertEqual(self.client._get.call_count, 2)
 
     def test_rate_limit_cooldown_fails_fast_without_more_http_requests(self):
-        error = HTTPError(
-            "https://example.invalid/api/v1/contract/ticker",
-            429,
-            "Too Many Requests",
-            None,
-            BytesIO(b'{"success": false, "code": 510, "message": "Requests are too frequent"}'),
+        response = MagicMock()
+        response.read.return_value = (
+            b'{"success": false, "code": 510, "message": "Requests are too frequent"}'
         )
         with patch(
             "mexc_beast.exchange.mexc.public_client.urlopen",
-            side_effect=error,
+            return_value=response,
         ) as urlopen:
             with self.assertRaisesRegex(Exception, "code=510"):
                 self.client._get("/api/v1/contract/ticker")
