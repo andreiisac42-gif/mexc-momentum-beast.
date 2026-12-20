@@ -69,7 +69,7 @@ def choose_auto_leverage(
     tier = "BASE"
     tier_cap = Decimal("50")
     if (
-        score >= 99 and volume_ratio >= Decimal("3")
+        score >= 95 and volume_ratio >= Decimal("3")
         and timeframe_alignment == 4 and chart_alignment == 3
         and flow_aligned and flow_strength >= Decimal("0.90")
         and signed_edge >= Decimal("4") and spread_bps <= Decimal("4")
