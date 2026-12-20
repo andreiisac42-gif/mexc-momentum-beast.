@@ -73,7 +73,10 @@ class MexcPositionMonitor:
             except (ContractSpecError, OrderBookError, PaperExecutionError, PortfolioError) as exc:
                 self.on_message(f"MONITOR {position.position_id} {symbol}: quote/exit error: {exc}")
                 return
+            first_update = symbol not in self._last_update_ms
             self._last_update_ms[symbol] = now_ms
+            if first_update:
+                self.on_message(f"POSITION MONITOR READY {symbol}: synchronized fresh depth book")
             for result in exits:
                 if result.trade is not None:
                     self.engine.portfolio.save(self.state_path)
