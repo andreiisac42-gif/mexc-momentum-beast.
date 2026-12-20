@@ -123,11 +123,24 @@ class PaperEngineTests(unittest.TestCase):
         self.assertEqual(exits[0].reason, "EMERGENCY_LOSS_LIMIT")
         self.assertEqual(len(self.portfolio.positions), 0)
 
-    def test_max_holding_time_exit(self):
+    def test_elapsed_holding_time_is_diagnostic_not_an_exit(self):
         self.engine.evaluate_entry(signal(), metrics(), quote(), contract_spec=SPEC, now_ms=NOW + 100)
-        exits = self.engine.manage_exits({"BTC_USDT": quote(at=NOW + 200)}, now_ms=NOW + 200,
-            policy=ExitPolicy(trailing_enabled=False, max_holding_ms=100))
-        self.assertEqual(exits[0].reason, "MAX_HOLDING_TIME")
+        exits = self.engine.manage_exits(
+            {"BTC_USDT": quote(at=NOW + 200)}, now_ms=NOW + 200,
+            policy=ExitPolicy(trailing_enabled=False, max_holding_ms=100),
+        )
+        self.assertEqual(exits, ())
+        self.assertEqual(len(self.portfolio.positions), 1)
+
+    def test_trailing_does_not_close_when_estimated_net_pnl_is_negative(self):
+        self.engine.evaluate_entry(signal(), metrics(), quote(), contract_spec=SPEC, now_ms=NOW + 100)
+        self.portfolio.mark_prices({"BTC_USDT": Decimal("103")}, now_ms=NOW + 200)
+        exits = self.engine.manage_exits(
+            {"BTC_USDT": quote(at=NOW + 300, bid="100", ask="100.2")},
+            now_ms=NOW + 300,
+        )
+        self.assertEqual(exits, ())
+        self.assertEqual(len(self.portfolio.positions), 1)
 
     def test_circuit_breaker_attempts_to_flatten_all_positions(self):
         from mexc_beast.paper.portfolio import PortfolioConfig
