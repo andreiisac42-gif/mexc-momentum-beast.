@@ -43,6 +43,7 @@ def scan_momentum_candidates(
     minimum_score: int = 75,
     minimum_volume_ratio: Decimal = Decimal("1.5"),
     max_symbols: int = 10,
+    allow_three_timeframe_alignment: bool = False,
 ) -> MomentumScanResult:
     """Evaluate a bounded list of liquid MEXC contracts using public closed candles.
 
@@ -84,6 +85,7 @@ def scan_momentum_candidates(
             now_seconds=now_seconds,
             minimum_score=minimum_score,
             minimum_volume_ratio=minimum_volume_ratio,
+            allow_three_timeframe_alignment=allow_three_timeframe_alignment,
         )
         results.append(MomentumScanItem(
             row.symbol, row.turnover_24h, row.spread_bps,
