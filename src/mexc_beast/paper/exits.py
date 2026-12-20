@@ -39,7 +39,12 @@ def evaluate_exit(position: PaperPosition, *, now_ms: int,
     policy.validate()
     if now_ms < position.opened_at_ms:
         return ExitDecision(True, "INVALID_TIME_ORDER")
-    loss_limit = position.entry_notional * policy.emergency_loss_pct / HUNDRED
+    # At high simulated leverage, margin is the binding loss boundary.
+    # Trigger before half the posted margin is consumed; this is a conservative
+    # paper safeguard, not an exchange liquidation-tier calculation.
+    notional_loss_limit = position.entry_notional * policy.emergency_loss_pct / HUNDRED
+    margin_loss_limit = position.margin_used * Decimal("0.50")
+    loss_limit = min(notional_loss_limit, margin_loss_limit)
     if position.unrealized_pnl <= -loss_limit:
         return ExitDecision(True, "EMERGENCY_LOSS_LIMIT")
     if opposite_signal:
