@@ -43,6 +43,7 @@ class MomentumSignal:
     timeframe_returns: tuple[TimeframeMomentum, ...]
     volume_ratio: Decimal
     reasons: tuple[str, ...]
+    chart_diagnostics: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,6 +69,68 @@ def _closed_candles(
     if len(closed) <= RETURN_PERIODS[interval]:
         return [], f"{interval}_INSUFFICIENT_CLOSED_CANDLES"
     return closed, None
+
+
+def _ema(values: list[Decimal], period: int) -> Decimal:
+    alpha = Decimal("2") / Decimal(period + 1)
+    result = values[0]
+    for value in values[1:]:
+        result = alpha * value + (Decimal("1") - alpha) * result
+    return result
+
+
+def _chart_context(rows: list[Candle], direction: str) -> tuple[tuple[str, ...], int]:
+    """Compact Min1 chart read: EMA, RSI, MACD, ATR, VWAP and recent breakout."""
+    closes = [row.close for row in rows]
+    if len(closes) < 26:
+        return ("CHART_DATA_INSUFFICIENT",), 0
+    ema9 = _ema(closes[-40:], 9)
+    ema21 = _ema(closes[-60:], 21)
+    ema_bull = ema9 > ema21
+    macd_line = _ema(closes[-60:], 12) - _ema(closes[-60:], 26)
+    macd_values = []
+    for end in range(26, len(closes) + 1):
+        sample = closes[max(0, end - 60):end]
+        macd_values.append(_ema(sample, 12) - _ema(sample, 26))
+    macd_signal = _ema(macd_values[-9:], min(9, len(macd_values)))
+    macd_bull = macd_line > macd_signal
+    changes = [closes[i] - closes[i - 1] for i in range(len(closes) - 14, len(closes))]
+    gains = sum((max(value, ZERO) for value in changes), ZERO) / Decimal(len(changes))
+    losses = sum((max(-value, ZERO) for value in changes), ZERO) / Decimal(len(changes))
+    rsi = Decimal("100") if losses == ZERO else Decimal("100") - Decimal("100") / (ONE + gains / losses)
+    true_ranges = []
+    for index in range(max(1, len(rows) - 14), len(rows)):
+        row, previous = rows[index], rows[index - 1]
+        true_ranges.append(max(row.high - row.low, abs(row.high - previous.close),
+                               abs(row.low - previous.close)))
+    atr = sum(true_ranges, ZERO) / Decimal(max(1, len(true_ranges)))
+    recent = rows[-20:]
+    volume_sum = sum((row.volume for row in recent), ZERO)
+    vwap = (
+        sum((row.close * row.volume for row in recent), ZERO) / volume_sum
+        if volume_sum > ZERO else closes[-1]
+    )
+    above_vwap = closes[-1] > vwap
+    aligned = (
+        int(ema_bull == (direction == "LONG"))
+        + int(macd_bull == (direction == "LONG"))
+        + int(above_vwap == (direction == "LONG"))
+    )
+    diagnostics = [
+        "EMA9_ABOVE_EMA21" if ema_bull else "EMA9_BELOW_EMA21",
+        "MACD_BULLISH" if macd_bull else "MACD_BEARISH",
+        "PRICE_ABOVE_VWAP" if above_vwap else "PRICE_BELOW_VWAP",
+        f"RSI14={rsi:.1f}",
+        f"ATR14_PCT={(atr / closes[-1] * Decimal('100')):.3f}",
+    ]
+    prior = rows[-21:-1]
+    if prior:
+        if closes[-1] > max(row.high for row in prior):
+            diagnostics.append("BREAKOUT_UP")
+        elif closes[-1] < min(row.low for row in prior):
+            diagnostics.append("BREAKOUT_DOWN")
+    diagnostics.append(f"CHART_ALIGNMENT_{aligned}_OF_3")
+    return tuple(diagnostics), aligned
 
 
 def evaluate_momentum(
@@ -158,6 +221,12 @@ def evaluate_momentum(
         minute_rows[-1].volume / baseline if baseline > ZERO else ZERO
     )
 
+    chart_diagnostics, chart_alignment = _chart_context(
+        closed_by_interval["Min1"], selected_direction
+    )
+    if chart_alignment < 2:
+        return MomentumEvaluation(None, ("CHART_CONTEXT_CONFLICT",))
+
     score = 60 if aligned_count == 4 else 55
     reasons = (["ALL_TIMEFRAMES_ALIGNED"] if aligned_count == 4
                else ["THREE_OF_FOUR_TIMEFRAMES_ALIGNED"])
@@ -177,6 +246,7 @@ def evaluate_momentum(
         score=min(score, 100),
         timeframe_returns=tuple(measurements),
         volume_ratio=volume_ratio,
-        reasons=tuple(reasons),
+        reasons=tuple(reasons) + chart_diagnostics,
+        chart_diagnostics=chart_diagnostics,
     )
     return MomentumEvaluation(signal, ())
