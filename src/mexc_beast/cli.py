@@ -287,6 +287,8 @@ def run_paper_loop(config, args, *, aggressive: bool = False) -> int:
                         print(f"  EXIT {exit_result.position_id} {exit_result.trade.symbol} {exit_result.trade.direction} leverage={lev} net={exit_result.trade.net_pnl:.4f} USDT")
                     elif "UNAVAILABLE" in exit_result.reason or "PENDING" in exit_result.reason:
                         print(f"  EXIT WARNING {exit_result.position_id} {exit_result.reason}")
+                for symbol, reasons in result.scan_rejections:
+                    print(f"  SCAN REJECTED {symbol}: {','.join(reasons) or 'NO_SIGNAL'}")
                 for symbol, decision in result.decisions:
                     if decision.accepted and decision.position:
                         p = decision.position
