@@ -66,6 +66,8 @@ def _apply_funding_history(client: Any, engine: PaperTradingEngine, symbol: str,
         if settle_time <= cutoff or settle_time > now_ms:
             continue
         with engine._lock:
+            if position.position_id not in engine.portfolio.positions:
+                return
             engine.portfolio.apply_funding(
                 symbol, rate, settlement_time_ms=settle_time, now_ms=now_ms,
             )
