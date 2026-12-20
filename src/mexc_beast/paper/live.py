@@ -128,11 +128,20 @@ def run_paper_cycle(
         # that no unrelated REST request ages the quote before execution.
         try:
             funding_now_ms = max(now_ms, int(time.time() * 1000))
-            _apply_funding_history(client, engine, position.symbol, now_ms=funding_now_ms)
+            last_funding_check = _FUNDING_LAST_CHECKED.get(position.symbol, 0.0)
+            if time.monotonic() - last_funding_check >= funding_poll_interval_seconds:
+                _apply_funding_history(client, engine, position.symbol, now_ms=funding_now_ms)
+                _FUNDING_LAST_CHECKED[position.symbol] = time.monotonic()
         except (MexcPublicAPIError, PaperExecutionError, PortfolioError) as exc:
+            _FUNDING_LAST_CHECKED[position.symbol] = (
+                time.monotonic() - max(0.0, funding_poll_interval_seconds - 10.0)
+            )
             exit_data_errors.append(PaperExitExecution(
                 position.position_id, f"FUNDING_DATA_UNAVAILABLE:{type(exc).__name__}:{exc}",
             ))
+
+        if not manage_existing_positions:
+            continue
 
         try:
             snapshot = client.get_order_book_depth(position.symbol, limit=1000)
