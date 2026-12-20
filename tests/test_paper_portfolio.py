@@ -112,7 +112,7 @@ class PaperPortfolioTests(unittest.TestCase):
         self.assertEqual(len(p.positions), 0)
 
     def test_closed_trade_persists_entry_leverage_and_margin(self):
-        p = PaperPortfolio(Decimal("1000"))
+        p = PaperPortfolio(Decimal("1000"), config=PortfolioConfig(max_leverage=Decimal("10")))
         opened = p.open_position(
             quote(), direction="LONG", quantity_base=Decimal("1"),
             leverage=Decimal("7.5"), now_ms=NOW,
