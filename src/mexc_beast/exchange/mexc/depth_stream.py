@@ -279,6 +279,11 @@ class MexcDepthStream:
                     try:
                         snapshot = self.client.get_order_book_depth(symbol, limit=1000)
                         book.load_snapshot(snapshot, received_at_ms=int(time.time() * 1000))
+                        if on_book_update is not None:
+                            try:
+                                on_book_update(book)
+                            except Exception as callback_exc:
+                                stats.errors.append(f"{symbol} resync callback failed: {callback_exc}")
                     except Exception as exc:
                         stats.errors.append(f"{symbol} resnapshot failed: {exc}")
                         connection_failed = True
