@@ -117,7 +117,7 @@ class PaperLiveCycleTests(unittest.TestCase):
         clock = [
             (NOW + 14_400_001) / 1000, (NOW + 14_400_001) / 1000,
             (NOW + 14_405_001) / 1000, (NOW + 14_405_001) / 1000,
-            (NOW + 14_405_001) / 1000,
+            (NOW + 14_405_001) / 1000, (NOW + 14_405_001) / 1000,
         ]
         with patch("mexc_beast.paper.live.time.time", side_effect=clock):
             with patch("mexc_beast.paper.live.scan_momentum_candidates",
