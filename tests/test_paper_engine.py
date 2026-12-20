@@ -160,5 +160,48 @@ class PaperEngineTests(unittest.TestCase):
         self.assertEqual(low.position.quantity_base, high.position.quantity_base)
 
 
+    def test_aggressive_mode_allows_neutral_orderflow_when_book_is_valid(self):
+        from mexc_beast.paper.portfolio import PortfolioConfig
+        portfolio = PaperPortfolio(
+            Decimal("1000"),
+            config=PortfolioConfig(max_leverage=Decimal("500")),
+        )
+        engine = PaperTradingEngine(portfolio, PaperEngineConfig(
+            minimum_score=55, minimum_volume_ratio=Decimal("0.35"),
+            maximum_spread_bps=Decimal("75"), minimum_abs_imbalance=Decimal("0.03"),
+            auto_leverage=True, aggressive_order_flow=True,
+        ))
+        neutral = metrics(imbalance="0.01")
+        result = engine.evaluate_entry(
+            signal(score=80, volume="0.8"), neutral, quote(),
+            contract_spec=SPEC, now_ms=NOW + 100,
+        )
+        self.assertTrue(result.accepted, result.reason)
+
+    def test_aggressive_mode_still_rejects_strongly_opposed_orderflow(self):
+        from mexc_beast.paper.portfolio import PortfolioConfig
+        portfolio = PaperPortfolio(
+            Decimal("1000"),
+            config=PortfolioConfig(max_leverage=Decimal("500")),
+        )
+        engine = PaperTradingEngine(portfolio, PaperEngineConfig(
+            minimum_score=55, minimum_volume_ratio=Decimal("0.35"),
+            maximum_spread_bps=Decimal("75"), minimum_abs_imbalance=Decimal("0.03"),
+            auto_leverage=True, aggressive_order_flow=True,
+        ))
+        opposed = OrderFlowMetrics(
+            symbol="BTC_USDT", levels_used=10,
+            bid_depth_quantity=Decimal("20"), ask_depth_quantity=Decimal("100"),
+            imbalance=Decimal("-0.65"), spread_bps=Decimal("10"),
+            mid_price=Decimal("100.1"), microprice=Decimal("100.0"),
+            microprice_edge_bps=Decimal("-5"), received_at_ms=NOW,
+        )
+        result = engine.evaluate_entry(
+            signal(direction="LONG", score=90, volume="2"), opposed, quote(),
+            contract_spec=SPEC, now_ms=NOW + 100,
+        )
+        self.assertFalse(result.accepted)
+        self.assertEqual(result.reason, "ORDER_FLOW_STRONGLY_OPPOSED")
+
 if __name__ == "__main__":
     unittest.main()
