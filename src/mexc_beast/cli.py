@@ -229,6 +229,7 @@ def run_paper_loop(config, args, *, aggressive: bool = False) -> int:
     print("Mode: PUBLIC MEXC DATA / PAPER ONLY; no API keys and no exchange orders")
     if aggressive:
         print("AGGRESSIVE: score>=55, volume>=0.35x, spread gate<=75bps, scan up to 20 symbols")
+        print("MOMENTUM: 3-of-4 timeframe consensus allowed only when Min1/Min5 agree and the dissenting timeframe is weak")
         print("AUTO LEVERAGE: 1x-500x simulation ceiling; selected from signal and volatility")
         print("RECOVERY: size multiplier 1.75x per consecutive loss, maximum 3 steps; paper drawdown breaker at 95%")
     while time.monotonic() < deadline:
@@ -239,6 +240,7 @@ def run_paper_loop(config, args, *, aggressive: bool = False) -> int:
                 max_spread_bps=max(args.max_spread_bps, Decimal("75")) if aggressive else args.max_spread_bps,
                 minimum_volume_ratio=Decimal("0.35") if aggressive else args.min_volume_ratio,
                 max_symbols=max(args.limit, 20) if aggressive else args.limit,
+                aggressive_mode=aggressive,
             )
             print(f"Cycle {cycles + 1}: signals={result.momentum_signals}, exits={len(result.exit_decisions)}, entries={len(result.decisions)}, open={len(portfolio.positions)}, equity={portfolio.equity:.4f} USDT")
             for exit_result in result.exit_decisions:
