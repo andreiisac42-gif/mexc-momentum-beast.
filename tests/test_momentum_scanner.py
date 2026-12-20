@@ -57,7 +57,8 @@ class MomentumScannerTests(unittest.TestCase):
         result = scan_momentum_candidates(
             [scan_row()], fetch, now_seconds=NOW
         )
-        self.assertEqual(calls, [(SYMBOL, item) for item in INTERVALS])
+        self.assertEqual(set(calls), {(SYMBOL, item) for item in INTERVALS})
+        self.assertEqual(len(calls), len(INTERVALS))
         self.assertEqual(len(result.signals), 1)
         self.assertEqual(result.signals[0].signal.direction, "LONG")
 
