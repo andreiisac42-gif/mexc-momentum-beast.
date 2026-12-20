@@ -86,10 +86,11 @@ class PaperLiveCycleTests(unittest.TestCase):
         engine = PaperTradingEngine(portfolio)
         with patch("mexc_beast.paper.live.scan_momentum_candidates", return_value=fake_scan(False)):
             result = run_paper_cycle(FakeClient(), engine, now_ms=NOW + 14_400_001)
-        self.assertEqual(result.exit_decisions[0].reason, "MAX_HOLDING_TIME")
-        self.assertEqual(len(portfolio.positions), 0)
-        self.assertEqual(len(portfolio.closed_trades), 1)
-        self.assertLess(portfolio.closed_trades[0].funding, Decimal("0"))
+        self.assertEqual(result.exit_decisions, ())
+        self.assertEqual(len(portfolio.positions), 1)
+        self.assertEqual(len(portfolio.closed_trades), 0)
+        position = next(iter(portfolio.positions.values()))
+        self.assertLess(position.funding_total, Decimal("0"))
 
     def test_each_exit_quote_is_managed_before_the_next_rest_fetch(self):
         class MultiPositionClient(FakeClient):
@@ -125,8 +126,10 @@ class PaperLiveCycleTests(unittest.TestCase):
                 result = run_paper_cycle(
                     MultiPositionClient(), engine, now_ms=NOW + 14_400_001,
                 )
-        self.assertEqual(len(portfolio.positions), 0)
-        self.assertEqual(len(portfolio.closed_trades), 2)
+        self.assertEqual(len(portfolio.positions), 2)
+        self.assertEqual(len(portfolio.closed_trades), 0)
+        self.assertTrue(all(p.mark_price == Decimal("100.1")
+                            for p in portfolio.positions.values()))
         self.assertFalse(any("STALE_EXIT_QUOTE" in item.reason
                              for item in result.exit_decisions))
 
