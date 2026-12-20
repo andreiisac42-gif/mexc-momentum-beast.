@@ -203,7 +203,7 @@ class MexcDepthStream:
                     break
                 reconnect_attempt += 1
                 stats.reconnects += 1
-                self._backoff(reconnect_attempt, deadline)
+                self._backoff(reconnect_attempt, deadline, stop_event)
                 continue
 
             last_heartbeat = time.monotonic()
@@ -294,7 +294,7 @@ class MexcDepthStream:
                 break
             reconnect_attempt += 1
             stats.reconnects += 1
-            self._backoff(reconnect_attempt, deadline)
+            self._backoff(reconnect_attempt, deadline, stop_event)
 
         return stats
 
