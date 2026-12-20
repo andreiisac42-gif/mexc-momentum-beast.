@@ -245,7 +245,7 @@ def run_paper_loop(config, args, *, aggressive: bool = False) -> int:
         print("MOMENTUM: 3-of-4 timeframe consensus allowed only when Min1/Min5 agree and the dissenting timeframe is weak")
         print("AUTO LEVERAGE: 1x-500x simulation ceiling; selected from signal and volatility")
         print("RECOVERY: 1.75x per loss, max 3 steps; only with score>=75, volume>=1.0x, all 4 timeframes aligned and order flow confirmed")
-        print("POSITION MONITOR: independent WebSocket depth updates per open position; REST fallback on stale/disconnected streams")
+        print("POSITION MONITOR: independent WebSocket exits; paced single-request REST fallback; scan loop does not duplicate exit depth requests")
     while time.monotonic() < deadline:
         try:
             result = run_paper_cycle(
@@ -255,6 +255,7 @@ def run_paper_loop(config, args, *, aggressive: bool = False) -> int:
                 minimum_volume_ratio=Decimal("0.35") if aggressive else args.min_volume_ratio,
                 max_symbols=max(args.limit, 20) if aggressive else args.limit,
                 aggressive_mode=aggressive,
+                manage_existing_positions=False,
             )
             print(f"Cycle {cycles + 1}: signals={result.momentum_signals}, exits={len(result.exit_decisions)}, entries={len(result.decisions)}, open={len(portfolio.positions)}, equity={portfolio.equity:.4f} USDT")
             for exit_result in result.exit_decisions:
