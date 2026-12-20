@@ -79,6 +79,7 @@ def run_paper_cycle(
     max_spread_bps: Decimal = Decimal("30"),
     minimum_volume_ratio: Decimal = Decimal("1.5"),
     max_symbols: int = 10,
+    aggressive_mode: bool = False,
 ) -> PaperCycleResult:
     """Run one bounded public MEXC scan, settle funding, manage exits, then enter.
 
@@ -158,6 +159,7 @@ def run_paper_cycle(
         minimum_score=engine.config.minimum_score,
         minimum_volume_ratio=minimum_volume_ratio,
         max_symbols=max_symbols,
+        allow_three_timeframe_alignment=aggressive_mode,
     )
     scan_finished_ms = max(scan_started_ms, int(time.time() * 1000))
     if scan_finished_ms - scan_started_ms > 60_000:
