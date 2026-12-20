@@ -9,11 +9,13 @@ from typing import Callable
 from mexc_beast.exchange.mexc.contract_specs import ContractSpecError, MexcContractSpec
 from mexc_beast.exchange.mexc.depth_stream import MexcDepthStream, MexcStreamError
 from mexc_beast.exchange.mexc.public_client import MexcPublicAPIError
+from mexc_beast.market.candles import parse_mexc_klines
 from mexc_beast.market.order_book import OrderBook, OrderBookError
 from mexc_beast.paper.engine import PaperTradingEngine, build_execution_quote
 from mexc_beast.paper.exits import ExitPolicy, evaluate_exit
 from mexc_beast.paper.execution import PaperExecutionError
 from mexc_beast.paper.portfolio import PortfolioError
+from mexc_beast.strategies.multitimeframe import evaluate_chart_reversal
 
 
 class MexcPositionMonitor:
@@ -34,6 +36,7 @@ class MexcPositionMonitor:
         fallback_interval_seconds: float = 1.2,
         exit_policy: ExitPolicy = ExitPolicy(),
         hold_report_interval_seconds: float = 15.0,
+        chart_refresh_interval_seconds: float = 15.0,
         on_message: Callable[[str], None] | None = None,
     ) -> None:
         if stale_after_ms < 250:
@@ -42,6 +45,8 @@ class MexcPositionMonitor:
             raise ValueError("fallback_interval_seconds must be positive")
         if hold_report_interval_seconds <= 0:
             raise ValueError("hold_report_interval_seconds must be positive")
+        if chart_refresh_interval_seconds <= 0:
+            raise ValueError("chart_refresh_interval_seconds must be positive")
         exit_policy.validate()
         self.client = client
         self.engine = engine
@@ -50,10 +55,14 @@ class MexcPositionMonitor:
         self.fallback_interval_seconds = fallback_interval_seconds
         self.exit_policy = exit_policy
         self.hold_report_interval_seconds = hold_report_interval_seconds
+        self.chart_refresh_interval_seconds = chart_refresh_interval_seconds
         self.on_message = on_message or (lambda message: None)
         self._last_update_ms: dict[str, int] = {}
         self._last_fallback: dict[str, float] = {}
         self._last_hold_report: dict[str, float] = {}
+        self._last_chart_check: dict[str, float] = {}
+        self._chart_opposite: dict[str, bool] = {}
+        self._last_chart_refresh = 0.0
         self._specs: dict[str, MexcContractSpec] = {}
         self._lock = threading.RLock()
         self._last_save = 0.0
@@ -79,6 +88,7 @@ class MexcPositionMonitor:
                 exits = self.engine.manage_exits(
                     {symbol: quote}, now_ms=now_ms,
                     policy=self.exit_policy,
+                    opposite_signals={symbol: self._chart_opposite.get(symbol, False)},
                     position_ids={position.position_id},
                 )
             except (ContractSpecError, OrderBookError, PaperExecutionError, PortfolioError) as exc:
@@ -114,6 +124,34 @@ class MexcPositionMonitor:
                         f"move={pnl_pct:.3f}% age={age_seconds}s"
                     )
                     self._last_hold_report[position.position_id] = time.monotonic()
+
+    def _refresh_chart_signal(self, symbol: str) -> None:
+        """Refresh one-minute chart reversal state outside the WebSocket callback."""
+        with self.engine._lock:
+            position = next(
+                (item for item in self.engine.portfolio.positions.values()
+                 if item.symbol == symbol),
+                None,
+            )
+        if position is None:
+            self._chart_opposite[symbol] = False
+            return
+        try:
+            payload = self.client.get_klines(symbol, "Min1")
+            candles = parse_mexc_klines(symbol, "Min1", payload)
+            opposite = evaluate_chart_reversal(
+                symbol, candles, now_seconds=int(time.time()),
+                position_direction=position.direction,
+            )
+            self._chart_opposite[symbol] = opposite
+            if opposite:
+                self.on_message(
+                    f"CHART REVERSAL CONFIRMED {position.position_id} {symbol}: "
+                    f"Min1 EMA/MACD/VWAP oppose {position.direction}"
+                )
+        except (MexcPublicAPIError, ValueError, TypeError) as exc:
+            self._chart_opposite[symbol] = False
+            self.on_message(f"CHART CHECK UNAVAILABLE {symbol}: {exc}")
 
     def _rest_fallback(self, symbol: str) -> None:
         try:
@@ -199,6 +237,19 @@ class MexcPositionMonitor:
                         active_symbols = ()
 
             now = time.monotonic()
+            due_chart_symbol = next(
+                (symbol for symbol in symbols
+                 if now - self._last_chart_check.get(symbol, 0.0)
+                 >= self.chart_refresh_interval_seconds),
+                None,
+            )
+            # Pace chart REST calls independently from depth fallback; at most
+            # one candle request per second across all monitored positions.
+            if due_chart_symbol is not None and now - self._last_chart_refresh >= 1.0:
+                self._last_chart_check[due_chart_symbol] = now
+                self._last_chart_refresh = now
+                self._refresh_chart_signal(due_chart_symbol)
+
             stale_symbols = [
                 symbol for symbol in symbols
                 if now >= self._last_fallback.get(symbol, float("inf"))
