@@ -178,6 +178,7 @@ class PaperTradingEngine:
             return PaperEntryDecision(False, "INVALID_EXECUTION_QUOTE")
         leverage = cfg.leverage
         recovery_step = 0
+        atr_pct = ZERO
         if cfg.auto_leverage:
             returns = tuple(abs(item.percent_return) for item in signal.timeframe_returns)
             loss_streak = 0
