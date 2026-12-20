@@ -191,6 +191,52 @@ def run_paper_scan(config, args) -> int:
     return 0
 
 
+
+def run_paper_loop(config, args) -> int:
+    state_path = Path(args.paper_state)
+    portfolio = load_paper_portfolio(state_path, args.paper_balance, config)
+    engine = PaperTradingEngine(portfolio, PaperEngineConfig(
+        minimum_score=config.minimum_signal_score,
+        minimum_volume_ratio=args.min_volume_ratio,
+        position_equity_fraction=Decimal("0.10"),
+        leverage=Decimal(config.max_leverage),
+        maximum_spread_bps=args.max_spread_bps,
+    ))
+    client = MexcPublicClient(config.base_url, config.timeout)
+    deadline = time.monotonic() + args.duration_seconds
+    cycles = 0
+    had_error = False
+    print("MEXC FUTURES CONTINUOUS PAPER LOOP")
+    print("Mode: PUBLIC REST POLLING / PAPER ONLY; no exchange orders are sent")
+    while time.monotonic() < deadline:
+        cycle_started = time.monotonic()
+        try:
+            result = run_paper_cycle(
+                client, engine, now_ms=int(time.time() * 1000),
+                min_turnover=args.min_turnover, max_spread_bps=args.max_spread_bps,
+                minimum_volume_ratio=args.min_volume_ratio, max_symbols=args.limit,
+            )
+            print(f"Cycle {cycles + 1}: signals={result.momentum_signals}, exits={len(result.exit_decisions)}, entries={len(result.decisions)}, open={len(portfolio.positions)}, equity={portfolio.equity:.4f} USDT")
+            for exit_result in result.exit_decisions:
+                if exit_result.trade:
+                    print(f"  EXIT {exit_result.position_id} {exit_result.reason} net={exit_result.trade.net_pnl:.4f}")
+                elif "UNAVAILABLE" in exit_result.reason or "PENDING" in exit_result.reason:
+                    print(f"  EXIT WARNING {exit_result.position_id} {exit_result.reason}")
+            for symbol, decision in result.decisions:
+                print(f"  {symbol} {'OPENED' if decision.accepted else 'REJECTED'} {decision.reason}")
+        except (MexcPublicAPIError, OSError, ValueError) as exc:
+            had_error = True
+            print(f"Cycle {cycles + 1} ERROR: {exc}", file=sys.stderr)
+        finally:
+            portfolio.save(state_path)
+        cycles += 1
+        remaining = deadline - time.monotonic()
+        if remaining > 0:
+            time.sleep(min(args.interval_seconds, remaining))
+    print(f"Completed cycles: {cycles}; equity={portfolio.equity:.4f} USDT; open positions={len(portfolio.positions)}")
+    print(f"State: {state_path}")
+    return 1 if had_error else 0
+
 def run_paper_status(config, args) -> int:
     state_path = Path(args.paper_state)
     if not state_path.exists():
@@ -254,7 +300,7 @@ def run_paper_reset_breaker(args) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(prog="mexc-beast")
     parser.add_argument(
-        "command", choices=("status", "config-check", "market-scan", "momentum-scan", "market-data", "ws-soak", "paper-scan", "paper-status", "paper-close", "paper-close-all", "paper-reset-breaker")
+        "command", choices=("status", "config-check", "market-scan", "momentum-scan", "market-data", "ws-soak", "paper-scan", "paper-loop", "paper-status", "paper-close", "paper-close-all", "paper-reset-breaker")
     )
     parser.add_argument("--config", default="config/default.toml")
     parser.add_argument("--min-turnover", type=Decimal, default=Decimal("100000"))
@@ -264,6 +310,7 @@ def main() -> int:
     parser.add_argument("--symbol", default="BTC_USDT", help="MEXC Futures contract symbol for market-data")
     parser.add_argument("--symbols", default="BTC_USDT", help="Comma-separated MEXC Futures symbols")
     parser.add_argument("--duration-seconds", type=float, default=60.0)
+    parser.add_argument("--interval-seconds", type=float, default=15.0)
     parser.add_argument("--max-reconnects", type=int, default=5)
     parser.add_argument("--paper-state", default="reports/paper_portfolio.json")
     parser.add_argument("--paper-balance", type=Decimal, default=Decimal("1000"))
@@ -273,7 +320,7 @@ def main() -> int:
 
     if args.limit < 1 or args.limit > 100:
         parser.error("--limit must be between 1 and 100")
-    if args.command in {"momentum-scan", "paper-scan"} and args.limit > 20:
+    if args.command in {"momentum-scan", "paper-scan", "paper-loop"} and args.limit > 20:
         parser.error("momentum-scan --limit must be between 1 and 20")
     if not args.min_volume_ratio.is_finite() or args.min_volume_ratio <= 0:
         parser.error("--min-volume-ratio must be positive and finite")
@@ -281,6 +328,8 @@ def main() -> int:
         parser.error("--paper-balance must be positive and finite")
     if args.command == "paper-close" and not args.position_id:
         parser.error("paper-close requires --position-id")
+    if args.duration_seconds <= 0 or args.interval_seconds <= 0:
+        parser.error("--duration-seconds and --interval-seconds must be positive")
     if args.duration_seconds <= 0:
         parser.error("--duration-seconds must be positive")
     if args.max_reconnects < 0:
@@ -310,6 +359,8 @@ def main() -> int:
             return run_market_data(config, args.symbol.strip().upper())
         elif args.command == "paper-scan":
             return run_paper_scan(config, args)
+        elif args.command == "paper-loop":
+            return run_paper_loop(config, args)
         elif args.command == "paper-status":
             return run_paper_status(config, args)
         elif args.command in {"paper-close", "paper-close-all"}:
