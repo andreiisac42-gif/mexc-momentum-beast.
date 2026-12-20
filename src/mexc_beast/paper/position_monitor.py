@@ -29,7 +29,7 @@ class MexcPositionMonitor:
         state_path: str | Path,
         *,
         stale_after_ms: int = 2_000,
-        fallback_interval_seconds: float = 3.0,
+        fallback_interval_seconds: float = 1.2,
         on_message: Callable[[str], None] | None = None,
     ) -> None:
         if stale_after_ms < 250:
