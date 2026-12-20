@@ -72,6 +72,7 @@ class PositionMonitorTests(unittest.TestCase):
         self.assertEqual(len(self.portfolio.positions), 0)
         self.assertEqual(len(self.portfolio.closed_trades), 1)
         self.assertTrue(any("MONITOR EXIT" in item for item in self.messages))
+        self.assertTrue(any("POSITION MONITOR READY BTC_USDT" in item for item in self.messages))
         self.assertTrue(self.state_path.exists())
 
     def test_rest_fallback_updates_position_mark_when_stream_is_stale(self):
