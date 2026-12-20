@@ -84,9 +84,8 @@ class MultiTimeframeMomentumTests(unittest.TestCase):
             last.low, last.close, Decimal("10000")
         ))
         result = evaluate_momentum(SYMBOL, rows, now_seconds=NOW)
-        self.assertIsNotNone(result.signal)
-        self.assertLess(result.signal.volume_ratio, Decimal("1.5"))
-        self.assertNotIn("VOLUME_EXPANSION", result.signal.reasons)
+        self.assertIsNone(result.signal)
+        self.assertEqual(result.rejection_reasons, ("VOLUME_RATIO_BELOW_MINIMUM",))
 
     def test_missing_timeframe_fails_closed(self):
         rows = dataset()
