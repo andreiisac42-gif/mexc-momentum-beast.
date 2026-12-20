@@ -29,6 +29,7 @@ class PaperCycleResult:
     momentum_signals: int
     exit_decisions: tuple[PaperExitExecution, ...]
     decisions: tuple[tuple[str, PaperEntryDecision], ...]
+    scan_rejections: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
 
 def _apply_aggressive_safety_profile(engine: PaperTradingEngine) -> None:
@@ -252,4 +253,8 @@ def run_paper_cycle(
         active_contracts=active, liquid_candidates=len(rows),
         analysed_symbols=len(scan.items), momentum_signals=len(scan.signals),
         exit_decisions=tuple(exit_results), decisions=tuple(decisions),
+        scan_rejections=tuple(
+            (item.symbol, item.rejection_reasons)
+            for item in scan.items if item.signal is None
+        ),
     )
