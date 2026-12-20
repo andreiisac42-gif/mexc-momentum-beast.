@@ -30,7 +30,7 @@ def _levels(raw: object, side: str) -> dict[Decimal, Decimal]:
         if not isinstance(row, (list, tuple)) or len(row) < 2:
             raise OrderBookError(f"Malformed {side} level: {row!r}")
         price = _decimal(row[0], f"{side} price")
-        quantity = _decimal(row[1], f"{side} quantity")
+        quantity = _decimal(row[2] if len(row) >= 3 else row[1], f"{side} quantity")
         if price <= ZERO or quantity < ZERO:
             raise OrderBookError(f"Non-positive price or negative {side} quantity")
         if quantity > ZERO:
@@ -114,9 +114,10 @@ class OrderBook:
 
         if end <= self.version:
             return BookUpdate(False, "DUPLICATE_OR_OLD", self.version)
-        if begin != self.version + 1 or end < begin:
+        expected = self.version + 1
+        if begin > expected or end < expected or end < begin:
             return self._invalidate(
-                f"SEQUENCE_GAP expected_begin={self.version + 1} got={begin} end={end}"
+                f"SEQUENCE_GAP expected_version={expected} range={begin}-{end}"
             )
 
         try:
@@ -147,7 +148,7 @@ class OrderBook:
             if not isinstance(row, (list, tuple)) or len(row) < 2:
                 raise OrderBookError(f"Malformed {side_name} delta level")
             price = _decimal(row[0], f"{side_name} price")
-            quantity = _decimal(row[1], f"{side_name} quantity")
+            quantity = _decimal(row[2] if len(row) >= 3 else row[1], f"{side_name} quantity")
             if price <= ZERO or quantity < ZERO:
                 raise OrderBookError(f"Invalid {side_name} delta level")
             if quantity == ZERO:

@@ -21,8 +21,8 @@ class OrderBookTests(unittest.TestCase):
         )
 
     def test_snapshot_sets_best_prices_and_mid(self):
-        self.assertEqual(self.book.best_bid, (Decimal("100"), Decimal("5")))
-        self.assertEqual(self.book.best_ask, (Decimal("101"), Decimal("6")))
+        self.assertEqual(self.book.best_bid, (Decimal("100"), Decimal("1")))
+        self.assertEqual(self.book.best_ask, (Decimal("101"), Decimal("1")))
         self.assertEqual(self.book.mid_price, Decimal("100.5"))
         self.assertTrue(self.book.is_fresh(1_700_000_001_000))
 
@@ -42,9 +42,9 @@ class OrderBookTests(unittest.TestCase):
         )
         self.assertTrue(result.applied)
         self.assertEqual(self.book.version, 102)
-        self.assertEqual(self.book.bids[Decimal("100")], Decimal("7"))
+        self.assertEqual(self.book.bids[Decimal("100")], Decimal("1"))
         self.assertNotIn(Decimal("99"), self.book.bids)
-        self.assertEqual(self.book.asks[Decimal("101")], Decimal("4"))
+        self.assertEqual(self.book.asks[Decimal("101")], Decimal("1"))
 
     def test_sequence_gap_invalidates_book_until_new_snapshot(self):
         result = self.book.apply_delta(
@@ -90,6 +90,39 @@ class OrderBookTests(unittest.TestCase):
         )
         self.assertFalse(result.applied)
         self.assertEqual(result.reason, "SYMBOL_MISMATCH")
+
+
+    def test_overlapping_aggregated_delta_range_is_applied(self):
+        result = self.book.apply_delta(
+            {
+                "symbol": "BTC_USDT",
+                "data": {
+                    "begin": 99,
+                    "end": 102,
+                    "cts": 1_700_000_000_200,
+                    "bids": [[100, 9, 3]],
+                    "asks": [],
+                },
+            },
+            received_at_ms=1_700_000_000_250,
+        )
+        self.assertTrue(result.applied)
+        self.assertEqual(self.book.version, 102)
+        self.assertEqual(self.book.bids[Decimal("100")], Decimal("3"))
+
+    def test_two_column_legacy_depth_level_uses_second_value(self):
+        self.book.load_snapshot(
+            {
+                "data": {
+                    "version": 200,
+                    "timestamp": 1_700_000_000_000,
+                    "bids": [[100, 5]],
+                    "asks": [[101, 6]],
+                }
+            },
+            received_at_ms=1_700_000_000_100,
+        )
+        self.assertEqual(self.book.best_bid, (Decimal("100"), Decimal("5")))
 
     def test_stale_book_fails_freshness_gate(self):
         self.assertFalse(self.book.is_fresh(1_700_000_003_000))

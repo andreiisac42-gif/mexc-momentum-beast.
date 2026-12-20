@@ -4,10 +4,10 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mexc-momentum-beast"
-version = "0.2.0"
+version = "0.3.0"
 description = "MEXC Futures research and paper-trading foundation"
 requires-python = ">=3.11"
-dependencies = []
+dependencies = ["websocket-client>=1.8,<2"]
 
 [project.scripts]
 mexc-beast = "mexc_beast.cli:main"

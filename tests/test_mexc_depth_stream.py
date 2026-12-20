@@ -1,0 +1,63 @@
+import unittest
+from unittest.mock import Mock
+
+from mexc_beast.exchange.mexc.public_client import MexcPublicClient
+from mexc_beast.exchange.mexc.depth_stream import MexcDepthStream
+
+
+class MexcDepthSnapshotTests(unittest.TestCase):
+    def test_depth_snapshot_uses_public_futures_endpoint(self):
+        client = MexcPublicClient("https://api.mexc.com")
+        client._get = Mock(return_value={
+            "version": 12,
+            "timestamp": 1_700_000_000_000,
+            "bids": [[100, 5, 2]],
+            "asks": [[101, 6, 3]],
+        })
+        result = client.get_order_book_depth("BTC_USDT")
+        client._get.assert_called_once_with(
+            "/api/v1/contract/depth/BTC_USDT?limit=1000"
+        )
+        self.assertEqual(result["version"], 12)
+
+    def test_invalid_symbol_is_rejected_before_request(self):
+        client = MexcPublicClient("https://api.mexc.com")
+        client._get = Mock()
+        with self.assertRaises(ValueError):
+            client.get_order_book_depth("../private/order")
+        client._get.assert_not_called()
+
+    def test_depth_limit_is_bounded(self):
+        client = MexcPublicClient("https://api.mexc.com")
+        client._get = Mock()
+        with self.assertRaises(ValueError):
+            client.get_order_book_depth("BTC_USDT", limit=5000)
+        client._get.assert_not_called()
+
+
+class MexcDepthStreamConfigTests(unittest.TestCase):
+    def test_symbols_are_normalized_and_deduplicated(self):
+        stream = MexcDepthStream(
+            client=MexcPublicClient("https://api.mexc.com"),
+            symbols=["btc_usdt", "BTC_USDT", "ETH_USDT"],
+        )
+        self.assertEqual(stream.symbols, ["BTC_USDT", "ETH_USDT"])
+
+    def test_invalid_symbol_is_rejected(self):
+        with self.assertRaises(ValueError):
+            MexcDepthStream(
+                client=MexcPublicClient("https://api.mexc.com"),
+                symbols=["BTC/USDT"],
+            )
+
+    def test_more_than_twenty_symbols_is_rejected(self):
+        symbols = [f"COIN{i}_USDT" for i in range(21)]
+        with self.assertRaises(ValueError):
+            MexcDepthStream(
+                client=MexcPublicClient("https://api.mexc.com"),
+                symbols=symbols,
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()

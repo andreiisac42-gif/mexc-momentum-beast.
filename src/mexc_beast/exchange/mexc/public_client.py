@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from urllib.error import HTTPError, URLError
+from urllib.parse import quote
 from urllib.request import Request, urlopen
 
 
@@ -22,7 +23,7 @@ class MexcPublicClient:
             headers={
                 "Accept": "application/json",
                 "Accept-Language": "en",
-                "User-Agent": "mexc-momentum-beast/0.2.0",
+                "User-Agent": "mexc-momentum-beast/0.3.0",
             },
             method="GET",
         )
@@ -53,6 +54,18 @@ class MexcPublicClient:
                 f"MEXC rejected {path}: code={code}, message={message}"
             )
         return payload.get("data")
+
+
+    def get_order_book_depth(self, symbol: str, limit: int = 1000) -> dict:
+        """Fetch a full public Futures depth snapshot for local book initialization."""
+        if not symbol or any(ch not in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_" for ch in symbol):
+            raise ValueError("Invalid MEXC contract symbol")
+        if limit < 1 or limit > 1000:
+            raise ValueError("Depth snapshot limit must be between 1 and 1000")
+        data = self._get(f"/api/v1/contract/depth/{quote(symbol, safe='')}?limit={limit}")
+        if not isinstance(data, dict):
+            raise MexcPublicAPIError("MEXC depth endpoint did not return an object")
+        return data
 
     def get_contracts(self) -> list[dict]:
         data = self._get("/api/v1/contract/detail/country")

@@ -1,10 +1,12 @@
 from decimal import Decimal
+import json
 from pathlib import Path
 import argparse
 import sys
 
 from mexc_beast import __version__
 from mexc_beast.core.config import load_config
+from mexc_beast.exchange.mexc.depth_stream import MexcDepthStream, MexcStreamError
 from mexc_beast.exchange.mexc.public_client import (
     MexcPublicAPIError,
     MexcPublicClient,
@@ -48,16 +50,23 @@ def run_market_scan(config, min_turnover: Decimal, max_spread_bps: Decimal, limi
 def main() -> int:
     parser = argparse.ArgumentParser(prog="mexc-beast")
     parser.add_argument(
-        "command", choices=("status", "config-check", "market-scan")
+        "command", choices=("status", "config-check", "market-scan", "ws-soak")
     )
     parser.add_argument("--config", default="config/default.toml")
     parser.add_argument("--min-turnover", type=Decimal, default=Decimal("100000"))
     parser.add_argument("--max-spread-bps", type=Decimal, default=Decimal("30"))
     parser.add_argument("--limit", type=int, default=20)
+    parser.add_argument("--symbols", default="BTC_USDT", help="Comma-separated MEXC Futures symbols")
+    parser.add_argument("--duration-seconds", type=float, default=60.0)
+    parser.add_argument("--max-reconnects", type=int, default=5)
     args = parser.parse_args()
 
     if args.limit < 1 or args.limit > 100:
         parser.error("--limit must be between 1 and 100")
+    if args.duration_seconds <= 0:
+        parser.error("--duration-seconds must be positive")
+    if args.max_reconnects < 0:
+        parser.error("--max-reconnects cannot be negative")
 
     try:
         config = load_config(Path(args.config))
@@ -70,11 +79,29 @@ def main() -> int:
         elif args.command == "config-check":
             print("Configuration OK")
             print(f"Max leverage: {config.max_leverage}")
-        else:
+        elif args.command == "market-scan":
             return run_market_scan(
                 config, args.min_turnover, args.max_spread_bps, args.limit
             )
-    except (MexcPublicAPIError, OSError, ValueError) as exc:
+        else:
+            symbols = [item.strip().upper() for item in args.symbols.split(",") if item.strip()]
+            stream = MexcDepthStream(
+                client=MexcPublicClient(config.base_url, config.timeout),
+                symbols=symbols,
+                stale_after_ms=int(config.max_age * 1000),
+            )
+            stats = stream.run(
+                duration_seconds=args.duration_seconds,
+                max_reconnects=args.max_reconnects,
+            )
+            print("MEXC FUTURES PUBLIC DEPTH WEBSOCKET SOAK")
+            print("Mode: READ-ONLY / PAPER; no orders are sent")
+            print(json.dumps(stats.summary(), indent=2))
+            return 0 if not stats.errors and all(
+                item["synchronized"] and item["fresh"]
+                for item in stats.summary()["books"].values()
+            ) else 1
+    except (MexcPublicAPIError, MexcStreamError, OSError, ValueError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
     return 0

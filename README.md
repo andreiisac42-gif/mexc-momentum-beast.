@@ -9,6 +9,8 @@
 - Python-пакет с CLI: `python -m mexc_beast status`
 - TOML-конфигурация и проверка параметров
 - публичный MEXC Futures REST-клиент без API-ключей
+- read-only Futures depth WebSocket runner с ограниченной очередью, heartbeat, reconnect/backoff и контролем freshness
+- snapshot resync при разрыве последовательности; локальная книга остаётся fail-closed до нового snapshot
 - read-only сканер активных USDT-settled perpetual contracts
 - фильтры качества стакана, минимального 24h turnover и максимального spread
 - вывод funding rate, open interest и 24h price change из тикеров, если биржа их возвращает
@@ -29,6 +31,7 @@ python -m unittest discover -s tests -v
 
 ```bash
 python -m mexc_beast market-scan
+python -m mexc_beast ws-soak --symbols BTC_USDT --duration-seconds 120
 ```
 
 Параметры фильтрации:
@@ -37,7 +40,7 @@ python -m mexc_beast market-scan
 python -m mexc_beast market-scan --min-turnover 250000 --max-spread-bps 20 --limit 30
 ```
 
-Python 3.11+. Runtime использует стандартную библиотеку Python; публичные endpoints не требуют API key.
+Python 3.11+. Runtime использует Python standard library и websocket-client; публичные endpoints не требуют API key.
 
 ## Структура
 
@@ -53,7 +56,7 @@ Python 3.11+. Runtime использует стандартную библиот
 ## Следующие этапы
 
 1. Проверить работу публичного REST-сканера на реальном ответе MEXC.
-2. Добавить WebSocket ticker/depth streams, reconnect, heartbeat и контроль последовательности стакана.
+2. Расширить текущий WebSocket depth runner: multi-symbol soak, диагностика reconnect и проверка реальной устойчивости в Termux.
 3. Добавить свечи и multi-timeframe momentum features.
 4. Реализовать paper fills с maker/taker fees, spread, slippage и funding.
 5. Добавить исторический replay, walk-forward, out-of-sample и стресс-тесты.
