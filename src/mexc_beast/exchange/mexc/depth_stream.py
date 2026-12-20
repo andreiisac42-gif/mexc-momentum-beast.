@@ -166,9 +166,15 @@ class MexcDepthStream:
             )
             worker.start()
 
-            if not opened.wait(self.connect_timeout_seconds) or (stop_event and stop_event.is_set()):
+            open_deadline = time.monotonic() + self.connect_timeout_seconds
+            while (not opened.is_set() and time.monotonic() < open_deadline
+                   and not (stop_event and stop_event.is_set())):
+                opened.wait(0.25)
+            if not opened.is_set() or (stop_event and stop_event.is_set()):
                 app.close()
                 worker.join(timeout=2)
+                if stop_event and stop_event.is_set():
+                    break
                 stats.errors.extend(callback_errors or ["WebSocket open timeout"])
                 if not self._can_reconnect(reconnect_attempt, max_reconnects, deadline):
                     break
@@ -286,7 +292,7 @@ class MexcDepthStream:
             app.close()
             worker.join(timeout=2)
 
-            if time.monotonic() >= deadline:
+            if time.monotonic() >= deadline or (stop_event and stop_event.is_set()):
                 break
             if not connection_failed and closed.is_set():
                 stats.errors.append("WebSocket connection closed")
