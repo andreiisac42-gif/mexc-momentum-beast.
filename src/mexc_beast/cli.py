@@ -322,7 +322,7 @@ def run_paper_status(config, args) -> int:
     print(f"Gross exposure: {portfolio.gross_exposure:.4f} | used margin: {portfolio.used_margin:.4f}")
     print(f"Circuit breaker: {'HALTED: ' + str(portfolio.halt_reason) if portfolio.halted else 'OK'}")
     for position in portfolio.positions.values():
-        print(f"{position.position_id} {position.symbol} {position.direction} qty_base={position.quantity_base} entry={position.entry_price} mark={position.mark_price} uPnL={position.unrealized_pnl:.4f}")
+        print(f"{position.position_id} {position.symbol} {position.direction} leverage={position.leverage}x margin={position.margin_used:.4f} qty_base={position.quantity_base} entry={position.entry_price} mark={position.mark_price} uPnL={position.unrealized_pnl:.4f}")
     print(f"Closed trades: {len(portfolio.closed_trades)}")
     return 0
 
@@ -384,7 +384,7 @@ def run_paper_close(config, args) -> int:
         quote = build_execution_quote(book, spec, now_ms=int(time.time() * 1000))
         trade = portfolio.close_position(position.position_id, quote, now_ms=int(time.time() * 1000))
         portfolio.save(state_path)
-        print(f"CLOSED {trade.position_id} {trade.symbol} {trade.direction} netPnL={trade.net_pnl:.4f} USDT")
+        print(f"CLOSED {trade.position_id} {trade.symbol} {trade.direction} leverage={trade.leverage}x margin={trade.margin_used:.4f} netPnL={trade.net_pnl:.4f} USDT")
     portfolio.save(state_path)
     print(f"Equity: {portfolio.equity:.4f} USDT | open positions: {len(portfolio.positions)}")
     return 0
