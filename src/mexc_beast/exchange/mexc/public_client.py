@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import threading
+import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
@@ -16,6 +18,12 @@ class MexcPublicClient:
     def __init__(self, base_url: str, timeout: int = 8) -> None:
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
+        # One shared limiter per client instance: monitor, stream snapshots and
+        # paper-cycle requests all use this same client.
+        self._depth_rate_lock = threading.Lock()
+        self._depth_next_request = 0.0
+        self._depth_min_interval = 1.10
+        self._depth_cooldown_until = 0.0
 
     def _get(self, path: str) -> object:
         request = Request(
@@ -61,7 +69,21 @@ class MexcPublicClient:
             raise ValueError("Invalid MEXC contract symbol")
         if limit < 1 or limit > 1000:
             raise ValueError("Depth snapshot limit must be between 1 and 1000")
-        data = self._get(f"/api/v1/contract/depth/{quote(symbol, safe='')}?limit={limit}")
+        # Serialize all depth REST calls and keep a conservative global pace.
+        # MEXC responds with code 510 when this endpoint is overused.
+        with self._depth_rate_lock:
+            now = time.monotonic()
+            wait_for = max(self._depth_next_request - now, self._depth_cooldown_until - now, 0.0)
+            if wait_for:
+                time.sleep(wait_for)
+            self._depth_next_request = time.monotonic() + self._depth_min_interval
+            try:
+                data = self._get(f"/api/v1/contract/depth/{quote(symbol, safe='')}?limit={limit}")
+            except MexcPublicAPIError as exc:
+                if "code=510" in str(exc):
+                    self._depth_cooldown_until = time.monotonic() + 8.0
+                    self._depth_next_request = self._depth_cooldown_until
+                raise
         if not isinstance(data, dict):
             raise MexcPublicAPIError("MEXC depth endpoint did not return an object")
         return data
