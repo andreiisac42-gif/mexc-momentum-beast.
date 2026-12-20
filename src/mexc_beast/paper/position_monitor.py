@@ -62,6 +62,7 @@ class MexcPositionMonitor:
         self._last_hold_report: dict[str, float] = {}
         self._last_chart_check: dict[str, float] = {}
         self._chart_opposite: dict[str, bool] = {}
+        self._chart_position_ids: dict[str, str] = {}
         self._last_chart_refresh = 0.0
         self._specs: dict[str, MexcContractSpec] = {}
         self._lock = threading.RLock()
@@ -79,6 +80,9 @@ class MexcPositionMonitor:
             )
             if position is None:
                 return
+            if self._chart_position_ids.get(symbol) != position.position_id:
+                self._chart_position_ids[symbol] = position.position_id
+                self._chart_opposite[symbol] = False
             spec = self._specs.get(symbol)
             if spec is None:
                 self.on_message(f"MONITOR {symbol}: contract specification unavailable")
@@ -135,7 +139,9 @@ class MexcPositionMonitor:
             )
         if position is None:
             self._chart_opposite[symbol] = False
+            self._chart_position_ids.pop(symbol, None)
             return
+        self._chart_position_ids[symbol] = position.position_id
         try:
             payload = self.client.get_klines(symbol, "Min1")
             candles = parse_mexc_klines(symbol, "Min1", payload)
