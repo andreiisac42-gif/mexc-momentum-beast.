@@ -93,6 +93,8 @@ class MexcPositionMonitor:
                     self.engine.portfolio.save(self.state_path)
                     self.on_message(
                         f"MONITOR EXIT {result.position_id} {result.reason} "
+                        f"leverage={result.trade.leverage}x "
+                        f"margin={result.trade.margin_used:.4f} "
                         f"net={result.trade.net_pnl:.4f} USDT"
                     )
                 elif result.reason != "HOLD":
