@@ -9,8 +9,10 @@ class AutoLeverageTests(unittest.TestCase):
         values = dict(
             score=95, volume_ratio=Decimal("3"), imbalance=Decimal("0.7"),
             spread_bps=Decimal("2"),
-            timeframe_returns_pct=(Decimal("0.1"), Decimal("0.2")),
+            timeframe_returns_pct=(Decimal("0.1"),) * 4,
             available_balance=Decimal("1000"), equity=Decimal("1000"),
+            timeframe_alignment=4, chart_alignment=3, flow_aligned=True,
+            microprice_edge_bps=Decimal("5"), atr_pct=Decimal("0.03"),
         )
         values.update(overrides)
         return choose_auto_leverage(**values)
