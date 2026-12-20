@@ -198,9 +198,9 @@ class MexcDepthStream:
                             stats.errors.append(f"{symbol} book callback failed: {exc}")
                     if index + 1 < len(self.symbols):
                         if stop_event is not None:
-                            stop_event.wait(0.21)
+                            stop_event.wait(1.10)
                         else:
-                            time.sleep(0.21)  # stay below the documented depth REST rate limit
+                            time.sleep(1.10)  # conservative pacing; shared client limiter is authoritative
             except Exception as exc:
                 stats.errors.append(f"snapshot initialization: {exc}")
                 app.close()
