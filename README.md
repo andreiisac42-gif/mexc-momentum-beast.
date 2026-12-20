@@ -1,26 +1,19 @@
 # MEXC MOMENTUM BEAST
 
-Агрессивная исследовательская и Paper Futures система для MEXC. Проект развивается поэтапно: сначала публичные данные, проверяемые сигналы и реалистичная симуляция, затем исторические и стресс-тесты. Реальные ордера сейчас не реализованы и отключены.
+Агрессивная исследовательская и Paper Futures система для MEXC. Сейчас система использует только публичные данные; реальные ордера не реализованы и отключены.
 
-Старая версия crypto-arb-paper сохранена в отдельной архивной ветке репозитория.
+## Реализовано
 
-## Уже создано
+- Публичный MEXC Futures REST-клиент и read-only depth WebSocket с reconnect, heartbeat, bounded queue и resnapshot после sequence gap.
+- Сканер активных USDT-settled perpetual contracts и ограниченный LONG/SHORT momentum scanner.
+- Min1/Min5/Min15/Min60 закрытые свечи, проверки целостности и мульти-таймфреймовая оценка.
+- Локальная книга ордеров с синхронизацией и freshness gate.
+- Order-flow imbalance, spread, microprice и fail-closed подтверждение направления.
+- Paper market-fill simulator: crossing spread, adverse slippage, ограниченное влияние размера заявки на глубину, taker fee.
+- Расчёт funding cashflow для LONG/SHORT по фактической ставке settlement.
+- Базовые risk guards и автоматические тесты.
 
-- Python-пакет с CLI и TOML-конфигурацией
-- публичный MEXC Futures REST-клиент без API-ключей
-- read-only Futures depth WebSocket runner с ограниченной очередью, heartbeat, reconnect/backoff и контролем freshness
-- snapshot resync при разрыве последовательности; локальная книга остаётся fail-closed до нового snapshot
-- read-only сканер активных USDT-settled perpetual contracts и bounded momentum candidate scanner
-- публичные OHLCV K-lines MEXC Futures для Min1, Min5, Min15 и Min60
-- контроль целостности свечных рядов и использование только закрытых свечей
-- мульти-таймфреймовая LONG/SHORT-оценка с причинами отклонения
-- расчёт top-of-book pressure: взвешенный дисбаланс глубины, spread и microprice edge
-- fail-closed подтверждение momentum-направления потоком стакана при контроле свежести, спреда и минимальной глубины
-- базовые fail-closed risk guards для плеча, размера позиции, общей экспозиции, дневного убытка и свежести данных
-- unit-тесты и GitHub Actions CI
-- секреты исключены из Git через .gitignore
-
-## Запуск в Termux / Linux
+## Установка и тесты
 
 ```bash
 python -m pip install -e .
@@ -28,7 +21,7 @@ python -m mexc_beast status
 python -m unittest discover -s tests -v
 ```
 
-Публичный сканер:
+## Публичные команды
 
 ```bash
 python -m mexc_beast market-scan
@@ -36,31 +29,29 @@ python -m mexc_beast momentum-scan --limit 10
 python -m mexc_beast ws-soak --symbols BTC_USDT --duration-seconds 120
 ```
 
-Python 3.11+. Runtime использует Python standard library и websocket-client; публичные endpoints не требуют API key.
+Python 3.11+. Runtime использует Python standard library и websocket-client. Для публичных endpoints API-ключи не требуются.
 
-## Структура
+## Paper execution API
 
-- src/mexc_beast/core — конфигурация и доменные модели
-- src/mexc_beast/exchange/mexc — публичный MEXC REST и WebSocket
-- src/mexc_beast/market — сканирование, стакан и рыночные признаки
-- src/mexc_beast/strategies — исследовательские стратегии
-- src/mexc_beast/risk — обязательные ограничения
-- src/mexc_beast/paper — симуляция исполнения (следующий этап)
-- tests — автоматические проверки
+Модуль `mexc_beast.paper.execution` предоставляет только локальную симуляцию:
+
+- `simulate_market_fill` — консервативная taker-модель с пересечением bid/ask, комиссией и bounded slippage/market impact;
+- `funding_cashflow` — signed cashflow по funding rate: отрицательное значение означает оплату, положительное — получение.
+
+Количество передаётся в base units. Глубина стакана для impact должна быть заранее переведена в USDT notional с учётом contract multiplier MEXC. Сырые contract counts нельзя использовать как USDT-глубину. Модуль не открывает позиции, не ведёт портфель и не отправляет ордера — это отдельные следующие этапы.
 
 ## Следующие этапы
 
-1. Соединить потоковый стакан и momentum scanner в единый read-only signal pipeline с диагностикой по каждому кандидату.
-2. Реализовать paper fills с maker/taker fees, spread, slippage и funding.
-3. Добавить исторический replay, walk-forward, out-of-sample и стресс-тесты.
-4. Добавить учёт портфеля, адаптивное сопровождение и аварийный circuit breaker.
-5. Проверить стратегию на длительном paper soak и только после этого оценивать её статистическое качество.
-6. Приватный API и live order placement не входят в текущую версию.
+1. Соединить live public market-data, order-flow и momentum в единый read-only signal pipeline.
+2. Добавить paper portfolio ledger: открытие/закрытие, реализованный и нереализованный PnL, комиссии и funding.
+3. Реализовать position sizing через risk gate, лимиты экспозиции, дневного убытка и аварийный circuit breaker.
+4. Добавить исторический replay, walk-forward, out-of-sample и стресс-тесты.
+5. Длительный paper soak и оценка статистики после всех расходов.
 
 ## Безопасность
 
-- Никогда не отправляй API key/secret в чат.
-- Не коммить .env; реальные ключи не нужны для публичного сканера и Paper.
-- Live trading отсутствует и должен оставаться отключённым.
-- Любое будущее исполнение обязано проходить risk gate и иметь аварийный выключатель.
+- Только MEXC Futures.
+- Никаких API-ключей для публичного режима; никогда не отправляй секреты в чат.
+- Live order placement отсутствует и остаётся отключённым.
+- Любой будущий режим исполнения обязан иметь обязательный risk gate и emergency circuit breaker.
 - Исследовательский сигнал не является торговым приказом и не доказывает прибыльность.
