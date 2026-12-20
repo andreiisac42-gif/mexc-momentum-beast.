@@ -284,6 +284,7 @@ def run_paper_loop(config, args, *, aggressive: bool = False) -> int:
                     if decision.accepted and decision.position:
                         p = decision.position
                         print(f"  OPENED {symbol} {p.direction} id={p.position_id} leverage={p.leverage}x notional={p.entry_notional:.4f} margin={p.margin_used:.4f} entry={p.entry_price}")
+                        print(f"    ANALYSIS {decision.reason}")
                     else:
                         print(f"  {symbol} REJECTED {decision.reason}")
                 for p in portfolio.positions.values():
@@ -341,7 +342,8 @@ def run_paper_report(args) -> int:
     print("Mode: PAPER ONLY / no exchange orders")
     print(f"Closed trades: {len(trades)} | wins: {wins} | losses: {losses} | flat: {len(trades) - wins - losses}")
     print(f"Realized net PnL: {portfolio.realized_net_pnl:.4f} USDT")
-    print(f"Leverage audit: known={len(known)} legacy_unknown={len(trades) - len(known)} average={average if average is not None else 'n/a'}x")
+    average_text = f"{average}x" if average is not None else "n/a"
+    print(f"Leverage audit: known={len(known)} legacy_unknown={len(trades) - len(known)} average={average_text}")
     if known:
         print(f"Leverage range: min={min(known)}x max={max(known)}x")
     print("TRADE HISTORY")
