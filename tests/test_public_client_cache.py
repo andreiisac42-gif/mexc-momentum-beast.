@@ -33,7 +33,7 @@ class PublicClientCacheTests(unittest.TestCase):
     def test_tickers_are_cached_for_fifteen_seconds(self):
         with patch(
             "mexc_beast.exchange.mexc.public_client.time.monotonic",
-            side_effect=[100.0, 100.1, 116.0, 116.1],
+            side_effect=[100.0, 100.1, 100.2, 116.0, 116.1],
         ):
             self.client._get = Mock(return_value=[])
             self.client.get_tickers()
