@@ -1,4 +1,5 @@
 import unittest
+from types import SimpleNamespace
 from decimal import Decimal
 
 from mexc_beast.exchange.mexc.contract_specs import MexcContractSpec
@@ -202,6 +203,62 @@ class PaperEngineTests(unittest.TestCase):
         )
         self.assertFalse(result.accepted)
         self.assertEqual(result.reason, "ORDER_FLOW_STRONGLY_OPPOSED")
+
+    def test_recovery_sizing_requires_strong_full_timeframe_signal(self):
+        from mexc_beast.paper.portfolio import PortfolioConfig
+        portfolio = PaperPortfolio(
+            Decimal("1000"),
+            config=PortfolioConfig(max_leverage=Decimal("500")),
+        )
+        portfolio.closed_trades.append(SimpleNamespace(net_pnl=Decimal("-2")))
+        engine = PaperTradingEngine(portfolio, PaperEngineConfig(
+            minimum_score=55, minimum_volume_ratio=Decimal("0.35"),
+            maximum_spread_bps=Decimal("75"), minimum_abs_imbalance=Decimal("0.03"),
+            auto_leverage=True, recovery_sizing=True,
+            recovery_multiplier=Decimal("1.75"), maximum_recovery_steps=3,
+            aggressive_order_flow=True,
+        ))
+        weak_frames = (
+            TimeframeMomentum("Min1", Decimal("0.5"), "LONG", True),
+            TimeframeMomentum("Min5", Decimal("0.5"), "LONG", True),
+            TimeframeMomentum("Min15", Decimal("0.5"), "LONG", True),
+            TimeframeMomentum("Min60", Decimal("-0.1"), "SHORT", False),
+        )
+        weak_signal = MomentumSignal(
+            "BTC_USDT", "LONG", 95, weak_frames, Decimal("2"),
+            ("THREE_OF_FOUR_TIMEFRAMES_ALIGNED",),
+        )
+        result = engine.evaluate_entry(
+            weak_signal, metrics(imbalance="0.7"), quote(),
+            contract_spec=SPEC, now_ms=NOW + 100,
+        )
+        self.assertTrue(result.accepted, result.reason)
+        self.assertIn("recovery_step=0", result.reason)
+
+    def test_recovery_sizing_applies_after_loss_only_to_confirmed_strong_signal(self):
+        from mexc_beast.paper.portfolio import PortfolioConfig
+        portfolio = PaperPortfolio(
+            Decimal("1000"),
+            config=PortfolioConfig(
+                max_leverage=Decimal("500"),
+                max_position_notional=Decimal("1000"),
+                max_gross_exposure=Decimal("3000"),
+            ),
+        )
+        portfolio.closed_trades.append(SimpleNamespace(net_pnl=Decimal("-2")))
+        engine = PaperTradingEngine(portfolio, PaperEngineConfig(
+            minimum_score=55, minimum_volume_ratio=Decimal("0.35"),
+            maximum_spread_bps=Decimal("75"), minimum_abs_imbalance=Decimal("0.03"),
+            auto_leverage=True, recovery_sizing=True,
+            recovery_multiplier=Decimal("1.75"), maximum_recovery_steps=3,
+            aggressive_order_flow=True,
+        ))
+        result = engine.evaluate_entry(
+            signal(score=95, volume="2"), metrics(imbalance="0.7"), quote(),
+            contract_spec=SPEC, now_ms=NOW + 100,
+        )
+        self.assertTrue(result.accepted, result.reason)
+        self.assertIn("recovery_step=1", result.reason)
 
 if __name__ == "__main__":
     unittest.main()
