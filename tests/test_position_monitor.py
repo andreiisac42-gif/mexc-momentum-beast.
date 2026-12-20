@@ -1,4 +1,5 @@
 import threading
+import time
 import unittest
 from decimal import Decimal
 from pathlib import Path
@@ -13,11 +14,14 @@ from mexc_beast.paper.position_monitor import MexcPositionMonitor
 
 
 class FakeClient:
+    def __init__(self, now_ms):
+        self.now_ms = now_ms
+
     def get_order_book_depth(self, symbol, limit=1000):
         return {
             "data": {
                 "version": 1,
-                "timestamp": 1_800_000_000_000,
+                "timestamp": self.now_ms,
                 "bids": [["94", "10000"]],
                 "asks": [["94.2", "10000"]],
             }
@@ -26,21 +30,22 @@ class FakeClient:
 
 class PositionMonitorTests(unittest.TestCase):
     def setUp(self):
+        self.now_ms = int(time.time() * 1000)
         self.portfolio = PaperPortfolio(Decimal("1000"))
         self.engine = PaperTradingEngine(self.portfolio)
         self.portfolio.open_position(
             ExecutionQuote(
                 "BTC_USDT", Decimal("100"), Decimal("100.2"),
-                1_800_000_000_000, Decimal("100000"), Decimal("100000"), True,
+                self.now_ms, Decimal("100000"), Decimal("100000"), True,
             ),
             direction="LONG", quantity_base=Decimal("1"),
-            leverage=Decimal("2"), now_ms=1_800_000_000_000,
+            leverage=Decimal("2"), now_ms=self.now_ms,
         )
         self.messages = []
         self.tmp = TemporaryDirectory()
         self.state_path = Path(self.tmp.name) / "paper.json"
         self.monitor = MexcPositionMonitor(
-            FakeClient(), self.engine, self.state_path,
+            FakeClient(self.now_ms), self.engine, self.state_path,
             on_message=self.messages.append,
         )
         self.monitor._specs["BTC_USDT"] = MexcContractSpec(
@@ -56,12 +61,12 @@ class PositionMonitorTests(unittest.TestCase):
             {
                 "data": {
                     "version": 1,
-                    "timestamp": 1_800_000_000_000,
+                    "timestamp": self.now_ms,
                     "bids": [["94", "10000"]],
                     "asks": [["94.2", "10000"]],
                 }
             },
-            received_at_ms=1_800_000_000_000,
+            received_at_ms=int(time.time() * 1000),
         )
         self.monitor._manage_book(book)
         self.assertEqual(len(self.portfolio.positions), 0)
@@ -76,7 +81,7 @@ class PositionMonitorTests(unittest.TestCase):
                 return {
                     "data": {
                         "version": 1,
-                        "timestamp": 1_800_000_000_000,
+                        "timestamp": self.now_ms,
                         "bids": [["100", "10000"]],
                         "asks": [["100.2", "10000"]],
                     }
