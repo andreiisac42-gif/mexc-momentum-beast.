@@ -244,7 +244,8 @@ def run_paper_loop(config, args, *, aggressive: bool = False) -> int:
         print("AGGRESSIVE: score>=55, volume>=0.35x, spread gate<=75bps, scan up to 20 symbols")
         print("MOMENTUM: 3-of-4 timeframe consensus allowed only when Min1/Min5 agree and the dissenting timeframe is weak")
         print("AUTO LEVERAGE: 1x-500x simulation ceiling; selected from signal and volatility")
-        print("RECOVERY: size multiplier 1.75x per consecutive loss, maximum 3 steps; paper drawdown breaker at 95%")
+        print("RECOVERY: 1.75x per loss, max 3 steps; only with score>=75, volume>=1.0x, all 4 timeframes aligned and order flow confirmed")
+        print("POSITION MONITOR: independent WebSocket depth updates per open position; REST fallback on stale/disconnected streams")
     while time.monotonic() < deadline:
         try:
             result = run_paper_cycle(
