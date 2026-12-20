@@ -17,6 +17,7 @@ class ExitPolicy:
     max_holding_ms: int = 14_400_000
     trailing_enabled: bool = True
     take_profit_pct: Decimal = ZERO
+    time_exit_enabled: bool = False
 
     def validate(self) -> None:
         for name in ("emergency_loss_pct", "trailing_activation_pct", "trailing_distance_pct"):
@@ -40,7 +41,7 @@ def evaluate_exit(position: PaperPosition, *, now_ms: int,
                   policy: ExitPolicy = ExitPolicy(),
                   opposite_signal: bool = False,
                   estimated_net_pnl: Decimal | None = None) -> ExitDecision:
-    """Evaluate market/risk exits; holding time is diagnostic, never a trigger."""
+    """Evaluate market/risk exits and an optional hard maximum holding time."""
     policy.validate()
     if now_ms < position.opened_at_ms:
         return ExitDecision(True, "INVALID_TIME_ORDER")
@@ -85,5 +86,7 @@ def evaluate_exit(position: PaperPosition, *, now_ms: int,
                 if position.mark_price >= trigger:
                     return ExitDecision(True, "TRAILING_PROFIT_RETRACE")
     if now_ms - position.opened_at_ms >= policy.max_holding_ms:
+        if policy.time_exit_enabled:
+            return ExitDecision(True, "MAX_HOLD_TIME_EXIT")
         return ExitDecision(False, "HOLD_TIME_DIAGNOSTIC")
     return ExitDecision(False, "HOLD")
