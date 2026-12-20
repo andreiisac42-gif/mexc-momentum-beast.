@@ -91,6 +91,45 @@ class PaperLiveCycleTests(unittest.TestCase):
         self.assertEqual(len(portfolio.closed_trades), 1)
         self.assertLess(portfolio.closed_trades[0].funding, Decimal("0"))
 
+    def test_each_exit_quote_is_managed_before_the_next_rest_fetch(self):
+        class MultiPositionClient(FakeClient):
+            def get_contracts(self):
+                rows = super().get_contracts()
+                rows.append({
+                    "symbol": "ETH_USDT", "state": 0, "futureType": 1, "type": 1,
+                    "quoteCoin": "USDT", "settleCoin": "USDT",
+                    "contractSize": "0.0001", "minVol": "1", "volUnit": "1",
+                    "maxVol": "1000000",
+                })
+                return rows
+
+        portfolio = PaperPortfolio(Decimal("1000"))
+        for symbol in ("BTC_USDT", "ETH_USDT"):
+            portfolio.open_position(
+                ExecutionQuote(symbol, Decimal("100"), Decimal("100.2"), NOW,
+                               Decimal("100000"), Decimal("100000"), True),
+                direction="LONG", quantity_base=Decimal("1"),
+                leverage=Decimal("2"), now_ms=NOW,
+            )
+        engine = PaperTradingEngine(portfolio)
+        # The second REST depth request takes five seconds. The first quote
+        # must already have been evaluated, rather than aging in a batch.
+        clock = [
+            (NOW + 14_400_001) / 1000, (NOW + 14_400_001) / 1000,
+            (NOW + 14_405_001) / 1000, (NOW + 14_405_001) / 1000,
+            (NOW + 14_405_001) / 1000,
+        ]
+        with patch("mexc_beast.paper.live.time.time", side_effect=clock):
+            with patch("mexc_beast.paper.live.scan_momentum_candidates",
+                       return_value=fake_scan(False)):
+                result = run_paper_cycle(
+                    MultiPositionClient(), engine, now_ms=NOW + 14_400_001,
+                )
+        self.assertEqual(len(portfolio.positions), 0)
+        self.assertEqual(len(portfolio.closed_trades), 2)
+        self.assertFalse(any("STALE_EXIT_QUOTE" in item.reason
+                             for item in result.exit_decisions))
+
     def test_missing_funding_history_blocks_new_entries_but_keeps_position(self):
         class FundingUnavailableClient(FakeClient):
             def get_funding_rate_history(self, symbol, page_num=1, page_size=1000):
