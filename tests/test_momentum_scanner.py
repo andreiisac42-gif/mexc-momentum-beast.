@@ -6,7 +6,7 @@ from decimal import Decimal
 from mexc_beast.exchange.mexc.public_client import MexcPublicAPIError
 from mexc_beast.market.candles import INTERVAL_SECONDS
 from mexc_beast.market.momentum_scanner import scan_momentum_candidates
-from mexc_beast.market.scanner import ScanRow
+from mexc_beast.market.scanner import ScanRow, rank_momentum_universe
 
 
 NOW = 1_800_000_000
@@ -166,6 +166,27 @@ class MomentumScannerTests(unittest.TestCase):
         self.assertEqual(len(calls), 3 * len(INTERVALS))
         self.assertGreater(peak_active, 1)
         self.assertLessEqual(peak_active, len(INTERVALS))
+
+    def test_universe_ranking_surfaces_hot_momentum_mover_not_only_top_turnover(self):
+        quiet_major = scan_row("MAJOR_USDT", turnover="10000000")
+        quiet_major = ScanRow(
+            quiet_major.symbol, quiet_major.last_price, quiet_major.bid, quiet_major.ask,
+            quiet_major.turnover_24h, quiet_major.spread_bps, quiet_major.funding_rate,
+            quiet_major.open_interest, Decimal("0.001"), False, False,
+        )
+        active_mover = scan_row("MOVER_USDT", turnover="3000000")
+        active_mover = ScanRow(
+            active_mover.symbol, active_mover.last_price, active_mover.bid, active_mover.ask,
+            active_mover.turnover_24h, active_mover.spread_bps, active_mover.funding_rate,
+            active_mover.open_interest, Decimal("0.18"), True, False,
+        )
+        middle = scan_row("MID_USDT", turnover="5000000")
+        selected = rank_momentum_universe([quiet_major, middle, active_mover], 1)
+        self.assertEqual([row.symbol for row in selected], ["MOVER_USDT"])
+
+    def test_universe_ranking_rejects_invalid_limit(self):
+        with self.assertRaises(ValueError):
+            rank_momentum_universe([scan_row()], 0)
 
     def test_max_symbols_above_safety_bound_is_rejected(self):
         with self.assertRaises(ValueError):
