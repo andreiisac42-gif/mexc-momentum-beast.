@@ -40,6 +40,7 @@ python -m mexc_beast market-scan
 python -m mexc_beast momentum-scan --limit 10
 python -m mexc_beast ws-soak --symbols BTC_USDT --duration-seconds 120
 python -m mexc_beast paper-scan --limit 5
+python -m mexc_beast paper-loop --duration-seconds 600 --interval-seconds 15 --limit 5
 python -m mexc_beast paper-status
 python -m mexc_beast paper-close --position-id P00000001
 python -m mexc_beast paper-close-all
@@ -51,6 +52,7 @@ Python 3.11+. Runtime использует Python standard library и websocket-
 ## Paper runtime commands
 
 - `paper-scan` performs one bounded public REST scan, manages existing exits first, then opens eligible paper positions.
+- `paper-loop` repeats the same cycle at a configurable interval and saves the portfolio after each cycle. It uses public REST polling, not a continuous WebSocket strategy feed.
 - `paper-status` reports equity, margin, exposure, PnL, open positions and circuit-breaker state.
 - `paper-close` closes one paper position against a fresh MEXC depth snapshot.
 - `paper-close-all` attempts to close all open paper positions, including when the entry circuit breaker is latched.
