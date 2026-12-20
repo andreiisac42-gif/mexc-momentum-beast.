@@ -142,6 +142,65 @@ class PaperEngineTests(unittest.TestCase):
         self.assertEqual(exits, ())
         self.assertEqual(len(self.portfolio.positions), 1)
 
+    def test_aggressive_entry_requires_four_timeframes_and_three_chart_votes(self):
+        strict = PaperTradingEngine(self.portfolio, PaperEngineConfig(
+            minimum_score=75, minimum_volume_ratio=Decimal("1.5"),
+            require_full_timeframe_alignment=True, minimum_chart_alignment=3,
+        ))
+        missing_chart = strict.evaluate_entry(
+            signal(), metrics(), quote(), contract_spec=SPEC, now_ms=NOW + 100,
+        )
+        self.assertFalse(missing_chart.accepted)
+        self.assertEqual(missing_chart.reason, "CHART_CONFLUENCE_BELOW_MINIMUM")
+
+        frames = tuple(TimeframeMomentum(x, Decimal("0.5"), "LONG", True)
+                       for x in ("Min1", "Min5", "Min15", "Min60"))
+        strong = MomentumSignal(
+            "BTC_USDT", "LONG", 95, frames, Decimal("2"),
+            ("ALL_TIMEFRAMES_ALIGNED",),
+            ("CHART_ALIGNMENT_3_OF_3", "RSI14=55.0", "ATR14_PCT=0.10"),
+        )
+        accepted = strict.evaluate_entry(
+            strong, metrics(), quote(), contract_spec=SPEC, now_ms=NOW + 100,
+        )
+        self.assertTrue(accepted.accepted, accepted.reason)
+
+    def test_aggressive_entry_rejects_overextended_directional_rsi(self):
+        strict = PaperTradingEngine(self.portfolio, PaperEngineConfig(
+            minimum_score=75, minimum_volume_ratio=Decimal("1.5"),
+            require_full_timeframe_alignment=True, minimum_chart_alignment=3,
+        ))
+        frames = tuple(TimeframeMomentum(x, Decimal("0.5"), "LONG", True)
+                       for x in ("Min1", "Min5", "Min15", "Min60"))
+        overbought = MomentumSignal(
+            "BTC_USDT", "LONG", 95, frames, Decimal("2"),
+            ("ALL_TIMEFRAMES_ALIGNED",),
+            ("CHART_ALIGNMENT_3_OF_3", "RSI14=78.0", "ATR14_PCT=0.10"),
+        )
+        result = strict.evaluate_entry(
+            overbought, metrics(), quote(), contract_spec=SPEC, now_ms=NOW + 100,
+        )
+        self.assertFalse(result.accepted)
+        self.assertEqual(result.reason, "RSI_ENTRY_ZONE_REJECTED")
+
+    def test_opposite_chart_signal_does_not_close_a_net_losing_position(self):
+        self.engine.evaluate_entry(signal(), metrics(), quote(), contract_spec=SPEC, now_ms=NOW + 100)
+        exits = self.engine.manage_exits(
+            {"BTC_USDT": quote(at=NOW + 200, bid="99", ask="99.2")},
+            now_ms=NOW + 200, opposite_signals={"BTC_USDT": True},
+        )
+        self.assertEqual(exits, ())
+        self.assertEqual(len(self.portfolio.positions), 1)
+
+    def test_opposite_chart_signal_can_close_when_net_pnl_is_nonnegative(self):
+        self.engine.evaluate_entry(signal(), metrics(), quote(), contract_spec=SPEC, now_ms=NOW + 100)
+        exits = self.engine.manage_exits(
+            {"BTC_USDT": quote(at=NOW + 200, bid="101", ask="101.2")},
+            now_ms=NOW + 200, opposite_signals={"BTC_USDT": True},
+        )
+        self.assertEqual(exits[0].reason, "OPPOSITE_MOMENTUM_SIGNAL")
+        self.assertIsNotNone(exits[0].trade)
+
     def test_circuit_breaker_attempts_to_flatten_all_positions(self):
         from mexc_beast.paper.portfolio import PortfolioConfig
         self.portfolio = PaperPortfolio(Decimal("1000"), config=PortfolioConfig(max_daily_loss_pct=Decimal("1")))
