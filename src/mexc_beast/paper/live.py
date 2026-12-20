@@ -218,7 +218,7 @@ def run_paper_cycle(
     if engine.portfolio.halted or exit_data_errors:
         return PaperCycleResult(active, len(rows), 0, 0, tuple(exit_results), ())
 
-    selected = rows[:max_symbols]
+    selected = rank_momentum_universe(rows, max_symbols)
     scan_started_ms = max(now_ms, int(time.time() * 1000))
     scan = scan_momentum_candidates(
         selected,
