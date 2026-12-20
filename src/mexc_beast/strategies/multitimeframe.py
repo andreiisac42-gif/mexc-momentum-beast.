@@ -313,7 +313,8 @@ def evaluate_momentum(
     chart_diagnostics, chart_alignment = _chart_context(
         closed_by_interval["Min1"], selected_direction
     )
-    if chart_alignment < 2:
+    minimum_chart_alignment = 1 if allow_three_timeframe_alignment else 2
+    if chart_alignment < minimum_chart_alignment:
         return MomentumEvaluation(None, ("CHART_CONTEXT_CONFLICT",))
 
     score = 60 if aligned_count == 4 else 55
