@@ -7,7 +7,7 @@ import re
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Callable
 
 from mexc_beast.exchange.mexc.public_client import MexcPublicClient
 from mexc_beast.market.order_book import OrderBook
@@ -90,7 +90,14 @@ class MexcDepthStream:
         self.reconnect_base_seconds = reconnect_base_seconds
         self.reconnect_max_seconds = reconnect_max_seconds
 
-    def run(self, duration_seconds: float, max_reconnects: int = 5) -> StreamStats:
+    def run(
+        self,
+        duration_seconds: float,
+        max_reconnects: int = 5,
+        *,
+        on_book_update: Callable[[OrderBook], None] | None = None,
+        stop_event: threading.Event | None = None,
+    ) -> StreamStats:
         if duration_seconds <= 0:
             raise ValueError("duration_seconds must be positive")
         if max_reconnects < 0:
@@ -106,7 +113,7 @@ class MexcDepthStream:
         deadline = time.monotonic() + duration_seconds
         reconnect_attempt = 0
 
-        while time.monotonic() < deadline:
+        while time.monotonic() < deadline and not (stop_event and stop_event.is_set()):
             incoming: queue.Queue[str] = queue.Queue(maxsize=self.queue_size)
             opened = threading.Event()
             closed = threading.Event()
@@ -159,7 +166,7 @@ class MexcDepthStream:
             )
             worker.start()
 
-            if not opened.wait(self.connect_timeout_seconds):
+            if not opened.wait(self.connect_timeout_seconds) or (stop_event and stop_event.is_set()):
                 app.close()
                 worker.join(timeout=2)
                 stats.errors.extend(callback_errors or ["WebSocket open timeout"])
@@ -167,7 +174,7 @@ class MexcDepthStream:
                     break
                 reconnect_attempt += 1
                 stats.reconnects += 1
-                self._backoff(reconnect_attempt, deadline)
+                self._backoff(reconnect_attempt, deadline, stop_event)
                 continue
 
             # Subscribe first, then snapshot. Updates arriving during REST snapshot
@@ -178,8 +185,16 @@ class MexcDepthStream:
                     book = OrderBook(symbol, stale_after_ms=self.stale_after_ms)
                     book.load_snapshot(snapshot, received_at_ms=int(time.time() * 1000))
                     stats.books[symbol] = book
+                    if on_book_update is not None:
+                        try:
+                            on_book_update(book)
+                        except Exception as exc:
+                            stats.errors.append(f"{symbol} book callback failed: {exc}")
                     if index + 1 < len(self.symbols):
-                        time.sleep(0.21)  # stay below the documented depth REST rate limit
+                        if stop_event is not None:
+                            stop_event.wait(0.21)
+                        else:
+                            time.sleep(0.21)  # stay below the documented depth REST rate limit
             except Exception as exc:
                 stats.errors.append(f"snapshot initialization: {exc}")
                 app.close()
@@ -195,7 +210,8 @@ class MexcDepthStream:
             last_depth_message = time.monotonic()
             connection_failed = False
 
-            while time.monotonic() < deadline and not closed.is_set():
+            while (time.monotonic() < deadline and not closed.is_set()
+                   and not (stop_event and stop_event.is_set())):
                 now = time.monotonic()
                 if now - last_heartbeat >= self.heartbeat_seconds:
                     try:
@@ -243,6 +259,11 @@ class MexcDepthStream:
                 result = book.apply_delta(payload, received_at_ms=received_ms)
                 if result.applied:
                     stats.depth_updates_applied += 1
+                    if on_book_update is not None:
+                        try:
+                            on_book_update(book)
+                        except Exception as exc:
+                            stats.errors.append(f"{symbol} book callback failed: {exc}")
                 elif result.reason == "DUPLICATE_OR_OLD":
                     stats.duplicate_updates_ignored += 1
                 else:
@@ -281,10 +302,14 @@ class MexcDepthStream:
     def _can_reconnect(attempts: int, maximum: int, deadline: float) -> bool:
         return attempts < maximum and time.monotonic() < deadline
 
-    def _backoff(self, attempt: int, deadline: float) -> None:
+    def _backoff(self, attempt: int, deadline: float, stop_event: threading.Event | None = None) -> None:
         ceiling = min(
             self.reconnect_max_seconds,
             self.reconnect_base_seconds * (2 ** max(0, attempt - 1)),
         )
         delay = random.uniform(ceiling * 0.5, ceiling)
-        time.sleep(min(delay, max(0.0, deadline - time.monotonic())))
+        wait_for = min(delay, max(0.0, deadline - time.monotonic()))
+        if stop_event is not None:
+            stop_event.wait(wait_for)
+        else:
+            time.sleep(wait_for)
