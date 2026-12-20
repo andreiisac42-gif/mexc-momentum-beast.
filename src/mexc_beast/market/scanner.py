@@ -5,6 +5,7 @@ from decimal import Decimal, InvalidOperation
 
 
 ZERO = Decimal("0")
+ONE = Decimal("1")
 BPS = Decimal("10000")
 
 
