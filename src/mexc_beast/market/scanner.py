@@ -102,3 +102,30 @@ def filter_scan_rows(
         row for row in rows
         if row.turnover_24h >= min_turnover and row.spread_bps <= max_spread_bps
     ]
+
+
+def rank_momentum_universe(rows: list[ScanRow], limit: int) -> list[ScanRow]:
+    """Select a liquid but momentum-aware universe instead of turnover-only top-N.
+
+    Percentile ranks keep the score scale stable across small and large universes.
+    Turnover remains the dominant factor; large 24h movers and exchange hot/new
+    flags help surface contracts where short-lived opportunities may be forming.
+    """
+    if not 1 <= limit <= 100:
+        raise ValueError("limit must be between 1 and 100")
+    if not rows:
+        return []
+    count = len(rows)
+    liquidity = sorted(rows, key=lambda row: row.turnover_24h, reverse=True)
+    momentum = sorted(rows, key=lambda row: abs(row.change_24h), reverse=True)
+    liquidity_rank = {row.symbol: index for index, row in enumerate(liquidity)}
+    momentum_rank = {row.symbol: index for index, row in enumerate(momentum)}
+    denominator = Decimal(max(1, count - 1))
+    def score(row: ScanRow) -> Decimal:
+        liquidity_score = ONE - Decimal(liquidity_rank[row.symbol]) / denominator
+        momentum_score = ONE - Decimal(momentum_rank[row.symbol]) / denominator
+        activity_bonus = Decimal("1") if row.is_hot or row.is_new else ZERO
+        return (liquidity_score * Decimal("0.55")
+                + momentum_score * Decimal("0.35")
+                + activity_bonus * Decimal("0.10"))
+    return sorted(rows, key=lambda row: (score(row), row.turnover_24h), reverse=True)[:limit]
