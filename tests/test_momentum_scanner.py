@@ -2,6 +2,7 @@ import threading
 import time
 import unittest
 from decimal import Decimal
+from unittest.mock import patch
 
 from mexc_beast.exchange.mexc.public_client import MexcPublicAPIError
 from mexc_beast.market.candles import INTERVAL_SECONDS
@@ -98,6 +99,25 @@ class MomentumScannerTests(unittest.TestCase):
         self.assertEqual(result.signals[0].signal.direction, "LONG")
         self.assertIn("THREE_OF_FOUR_TIMEFRAMES_ALIGNED",
                       result.signals[0].signal.reasons)
+
+    def test_aggressive_mode_accepts_one_chart_vote_for_early_setup(self):
+        with patch(
+            "mexc_beast.strategies.multitimeframe._chart_context",
+            return_value=(("CHART_ALIGNMENT_1_OF_3", "RSI14=55"), 1),
+        ):
+            result = scan_momentum_candidates(
+                [scan_row()],
+                lambda symbol, interval: payload(interval),
+                now_seconds=NOW,
+                minimum_score=70,
+                minimum_volume_ratio=Decimal("1.2"),
+                allow_three_timeframe_alignment=True,
+            )
+        self.assertEqual(len(result.signals), 1)
+        self.assertIn(
+            "CHART_ALIGNMENT_1_OF_3",
+            result.signals[0].signal.chart_diagnostics,
+        )
 
     def test_aggressive_mode_still_rejects_strong_opposing_timeframe(self):
         def fetch(symbol, interval):
