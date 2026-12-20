@@ -105,6 +105,18 @@ class PaperEngineTests(unittest.TestCase):
         self.assertIsNotNone(exits[0].trade)
         self.assertEqual(len(self.portfolio.positions), 0)
 
+    def test_take_profit_target_closes_position(self):
+        self.engine.evaluate_entry(signal(), metrics(), quote(), contract_spec=SPEC, now_ms=NOW + 100)
+        self.portfolio.mark_prices({"BTC_USDT": Decimal("101.1")}, now_ms=NOW + 200)
+        exits = self.engine.manage_exits(
+            {"BTC_USDT": quote(at=NOW + 300, bid="101.0", ask="101.2")},
+            now_ms=NOW + 300,
+            policy=ExitPolicy(take_profit_pct=Decimal("0.8")),
+        )
+        self.assertEqual(exits[0].reason, "TAKE_PROFIT_TARGET")
+        self.assertIsNotNone(exits[0].trade)
+        self.assertEqual(len(self.portfolio.positions), 0)
+
     def test_emergency_loss_exit_closes_position(self):
         self.engine.evaluate_entry(signal(), metrics(), quote(), contract_spec=SPEC, now_ms=NOW + 100)
         exits = self.engine.manage_exits({"BTC_USDT": quote(at=NOW + 200, bid="96", ask="96.2")}, now_ms=NOW + 200)
