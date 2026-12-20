@@ -11,6 +11,7 @@ from mexc_beast.market.order_flow import (
 )
 from mexc_beast.paper.execution import ExecutionQuote, PaperExecutionError
 from mexc_beast.paper.exits import ExitPolicy, evaluate_exit
+from mexc_beast.paper.leverage import choose_auto_leverage
 from mexc_beast.paper.portfolio import (
     ClosedTrade, PaperPortfolio, PaperPosition, PortfolioError,
 )
@@ -51,12 +52,16 @@ class PaperEngineConfig:
     maximum_spread_bps: Decimal = Decimal("30")
     minimum_abs_imbalance: Decimal = Decimal("0.10")
     maximum_book_age_ms: int = 2_000
+    auto_leverage: bool = False
+    recovery_sizing: bool = False
+    recovery_multiplier: Decimal = Decimal("1.5")
+    maximum_recovery_steps: int = 2
 
     def validate(self) -> None:
         if not 1 <= self.minimum_score <= 100:
             raise ValueError("minimum_score must be between 1 and 100")
         for name in ("minimum_volume_ratio", "position_equity_fraction", "leverage",
-                     "maximum_spread_bps", "minimum_abs_imbalance"):
+                     "maximum_spread_bps", "minimum_abs_imbalance", "recovery_multiplier"):
             value = getattr(self, name)
             if not value.is_finite() or value <= ZERO:
                 raise ValueError(f"{name} must be positive and finite")
@@ -64,6 +69,8 @@ class PaperEngineConfig:
             raise ValueError("position_equity_fraction cannot exceed 1")
         if self.minimum_abs_imbalance > ONE:
             raise ValueError("minimum_abs_imbalance cannot exceed 1")
+        if self.maximum_recovery_steps < 0 or self.maximum_recovery_steps > 3:
+            raise ValueError("maximum_recovery_steps must be between 0 and 3")
         if self.maximum_book_age_ms < 1:
             raise ValueError("maximum_book_age_ms must be positive")
 
@@ -122,18 +129,36 @@ class PaperTradingEngine:
         mid = (quote.bid + quote.ask) / Decimal("2")
         if mid <= ZERO or quote.ask <= quote.bid:
             return PaperEntryDecision(False, "INVALID_EXECUTION_QUOTE")
-        # Keep position sizing independent from signal score: score is a gate,
-        # not a reason to increase leverage or capital at risk.
-        equity_budget = self.portfolio.equity * cfg.position_equity_fraction
+        leverage = cfg.leverage
+        recovery_step = 0
+        if cfg.auto_leverage:
+            returns = tuple(abs(item.percent_return) for item in signal.timeframe_returns)
+            loss_streak = 0
+            for trade in reversed(self.portfolio.closed_trades):
+                if trade.net_pnl < ZERO:
+                    loss_streak += 1
+                else:
+                    break
+            decision = choose_auto_leverage(
+                score=signal.score, volume_ratio=signal.volume_ratio,
+                imbalance=metrics.imbalance, spread_bps=metrics.spread_bps,
+                timeframe_returns_pct=returns,
+                available_balance=self.portfolio.available_balance,
+                equity=self.portfolio.equity,
+                requested_cap=Decimal("500"),
+                contract_cap=self.portfolio.config.max_leverage,
+                drawdown_pct=(max(ZERO, self.portfolio.peak_equity - self.portfolio.equity)
+                              / max(ONE, self.portfolio.peak_equity) * Decimal("100")),
+                loss_streak=loss_streak,
+            )
+            leverage = decision.leverage
+            recovery_step = min(loss_streak, cfg.maximum_recovery_steps) if cfg.recovery_sizing else 0
+        recovery_factor = cfg.recovery_multiplier ** recovery_step
+        equity_budget = self.portfolio.equity * cfg.position_equity_fraction * recovery_factor
         exposure_room = self.portfolio.config.max_gross_exposure - self.portfolio.gross_exposure
-        margin_room = max(ZERO, self.portfolio.available_balance) * cfg.leverage
-        target = min(
-            equity_budget,
-            self.portfolio.config.max_position_notional,
-            exposure_room,
-            margin_room,
-        )
-        # A small buffer covers spread, fees and slippage between sizing and fill.
+        margin_room = max(ZERO, self.portfolio.available_balance) * leverage
+        target = min(equity_budget, self.portfolio.config.max_position_notional,
+                     exposure_room, margin_room)
         target *= Decimal("0.98")
         if target <= ZERO:
             return PaperEntryDecision(False, "NO_AVAILABLE_RISK_BUDGET")
@@ -144,11 +169,11 @@ class PaperTradingEngine:
         try:
             position = self.portfolio.open_position(
                 quote, direction=signal.direction, quantity_base=quantity,
-                leverage=cfg.leverage, now_ms=now_ms,
+                leverage=leverage, now_ms=now_ms,
             )
         except (PortfolioError, PaperExecutionError) as exc:
             return PaperEntryDecision(False, str(exc))
-        return PaperEntryDecision(True, "PAPER_POSITION_OPENED", position, position.entry_notional)
+        return PaperEntryDecision(True, f"PAPER_POSITION_OPENED leverage={leverage}x recovery_step={recovery_step}", position, position.entry_notional)
     def manage_exits(self, quotes: Mapping[str, ExecutionQuote], *, now_ms: int,
                      policy: ExitPolicy = ExitPolicy(),
                      opposite_signals: Mapping[str, bool] | None = None) -> tuple[PaperExitExecution, ...]:
