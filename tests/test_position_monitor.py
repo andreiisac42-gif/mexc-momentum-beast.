@@ -110,6 +110,30 @@ class PositionMonitorTests(unittest.TestCase):
         self.assertEqual(len(self.portfolio.closed_trades), 1)
         self.assertTrue(any("TAKE_PROFIT_TARGET" in item for item in self.messages))
 
+    def test_aggressive_time_exit_closes_position_after_max_holding_time(self):
+        position = next(iter(self.portfolio.positions.values()))
+        object.__setattr__(position, "opened_at_ms", self.now_ms - 2_000)
+        self.monitor.exit_policy = ExitPolicy(
+            max_holding_ms=1_000,
+            time_exit_enabled=True,
+        )
+        book = OrderBook("BTC_USDT")
+        book.load_snapshot(
+            {
+                "data": {
+                    "version": 4,
+                    "timestamp": self.now_ms,
+                    "bids": [["100", "10000"]],
+                    "asks": [["100.2", "10000"]],
+                }
+            },
+            received_at_ms=int(time.time() * 1000),
+        )
+        self.monitor._manage_book(book)
+        self.assertEqual(len(self.portfolio.positions), 0)
+        self.assertEqual(len(self.portfolio.closed_trades), 1)
+        self.assertTrue(any("MAX_HOLD_TIME_EXIT" in item for item in self.messages))
+
     def test_monitor_refreshes_opposing_chart_signal_from_fresh_min1_candles(self):
         self.monitor._refresh_chart_signal("BTC_USDT")
         self.assertTrue(self.monitor._chart_opposite["BTC_USDT"])
