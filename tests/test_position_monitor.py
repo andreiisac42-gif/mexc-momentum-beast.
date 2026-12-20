@@ -1,0 +1,91 @@
+import threading
+import unittest
+from decimal import Decimal
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from mexc_beast.exchange.mexc.contract_specs import MexcContractSpec
+from mexc_beast.market.order_book import OrderBook
+from mexc_beast.paper.engine import PaperTradingEngine
+from mexc_beast.paper.execution import ExecutionQuote
+from mexc_beast.paper.portfolio import PaperPortfolio
+from mexc_beast.paper.position_monitor import MexcPositionMonitor
+
+
+class FakeClient:
+    def get_order_book_depth(self, symbol, limit=1000):
+        return {
+            "data": {
+                "version": 1,
+                "timestamp": 1_800_000_000_000,
+                "bids": [["94", "10000"]],
+                "asks": [["94.2", "10000"]],
+            }
+        }
+
+
+class PositionMonitorTests(unittest.TestCase):
+    def setUp(self):
+        self.portfolio = PaperPortfolio(Decimal("1000"))
+        self.engine = PaperTradingEngine(self.portfolio)
+        self.portfolio.open_position(
+            ExecutionQuote(
+                "BTC_USDT", Decimal("100"), Decimal("100.2"),
+                1_800_000_000_000, Decimal("100000"), Decimal("100000"), True,
+            ),
+            direction="LONG", quantity_base=Decimal("1"),
+            leverage=Decimal("2"), now_ms=1_800_000_000_000,
+        )
+        self.messages = []
+        self.tmp = TemporaryDirectory()
+        self.state_path = Path(self.tmp.name) / "paper.json"
+        self.monitor = MexcPositionMonitor(
+            FakeClient(), self.engine, self.state_path,
+            on_message=self.messages.append,
+        )
+        self.monitor._specs["BTC_USDT"] = MexcContractSpec(
+            "BTC_USDT", Decimal("1"), Decimal("1"), Decimal("1"), Decimal("1000000")
+        )
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_fresh_depth_update_manages_and_closes_position(self):
+        book = OrderBook("BTC_USDT")
+        book.load_snapshot(
+            {
+                "data": {
+                    "version": 1,
+                    "timestamp": 1_800_000_000_000,
+                    "bids": [["94", "10000"]],
+                    "asks": [["94.2", "10000"]],
+                }
+            },
+            received_at_ms=1_800_000_000_000,
+        )
+        self.monitor._manage_book(book)
+        self.assertEqual(len(self.portfolio.positions), 0)
+        self.assertEqual(len(self.portfolio.closed_trades), 1)
+        self.assertTrue(any("MONITOR EXIT" in item for item in self.messages))
+        self.assertTrue(self.state_path.exists())
+
+    def test_rest_fallback_updates_position_mark_when_stream_is_stale(self):
+        # Use a quote close to entry so no exit condition is triggered.
+        class FlatClient:
+            def get_order_book_depth(self, symbol, limit=1000):
+                return {
+                    "data": {
+                        "version": 1,
+                        "timestamp": 1_800_000_000_000,
+                        "bids": [["100", "10000"]],
+                        "asks": [["100.2", "10000"]],
+                    }
+                }
+        self.monitor.client = FlatClient()
+        self.monitor._rest_fallback("BTC_USDT")
+        self.assertEqual(len(self.portfolio.positions), 1)
+        self.assertGreater(self.monitor._last_update_ms["BTC_USDT"], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
