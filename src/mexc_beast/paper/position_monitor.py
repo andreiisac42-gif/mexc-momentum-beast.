@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Callable
 
@@ -30,7 +29,7 @@ class MexcPositionMonitor:
         state_path: str | Path,
         *,
         stale_after_ms: int = 2_000,
-        fallback_interval_seconds: float = 1.0,
+        fallback_interval_seconds: float = 3.0,
         on_message: Callable[[str], None] | None = None,
     ) -> None:
         if stale_after_ms < 250:
@@ -48,6 +47,7 @@ class MexcPositionMonitor:
         self._specs: dict[str, MexcContractSpec] = {}
         self._lock = threading.RLock()
         self._last_save = 0.0
+        self._fallback_cursor = 0
 
     def _manage_book(self, book: OrderBook) -> None:
         symbol = book.symbol
@@ -154,11 +154,14 @@ class MexcPositionMonitor:
                         )
                         stream_thread.start()
                         active_symbols = symbols
-                        fallback_started = time.monotonic()
+                        # Give the paced WS snapshot bootstrap time to initialize
+                        # all books before REST fallback is allowed to compete.
+                        fallback_started = time.monotonic() + max(20.0, len(symbols) * 1.2)
                         for symbol in symbols:
                             self._last_fallback[symbol] = fallback_started
                         self.on_message(
-                            "POSITION MONITOR WebSocket started for " + ", ".join(symbols)
+                            "POSITION MONITOR WebSocket worker launched; awaiting per-symbol book synchronization: "
+                            + ", ".join(symbols)
                         )
                     except (MexcPublicAPIError, ContractSpecError, MexcStreamError, ValueError) as exc:
                         self.on_message(f"POSITION MONITOR WebSocket setup failed: {exc}")
@@ -167,23 +170,20 @@ class MexcPositionMonitor:
             now = time.monotonic()
             stale_symbols = [
                 symbol for symbol in symbols
-                if now - self._last_fallback.get(symbol, 0.0) >= self.fallback_interval_seconds
-                and (
-                    int(time.time() * 1000) - self._last_update_ms.get(symbol, 0)
-                    > self.stale_after_ms
-                )
+                if now >= self._last_fallback.get(symbol, float("inf"))
+                and int(time.time() * 1000) - self._last_update_ms.get(symbol, 0)
+                > self.stale_after_ms
             ]
             if stale_symbols:
-                for symbol in stale_symbols:
-                    self._last_fallback[symbol] = now
-                # Bound concurrent REST fallbacks to avoid request bursts.
-                with ThreadPoolExecutor(max_workers=min(4, len(stale_symbols))) as pool:
-                    futures = [pool.submit(self._rest_fallback, symbol) for symbol in stale_symbols]
-                    for future in as_completed(futures):
-                        try:
-                            future.result()
-                        except Exception as exc:
-                            self.on_message(f"MONITOR fallback worker failed: {exc}")
+                # Exactly one fallback request at a time. Rotate across stale
+                # positions so a dead stream cannot create a 12-request burst.
+                symbol = stale_symbols[self._fallback_cursor % len(stale_symbols)]
+                self._fallback_cursor += 1
+                self._last_fallback[symbol] = now + self.fallback_interval_seconds
+                try:
+                    self._rest_fallback(symbol)
+                except Exception as exc:
+                    self.on_message(f"MONITOR fallback worker failed for {symbol}: {exc}")
 
             if now - self._last_save >= 5.0:
                 with self._lock, self.engine._lock:
