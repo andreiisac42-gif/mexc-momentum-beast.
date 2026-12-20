@@ -95,6 +95,25 @@ class PositionMonitorTests(unittest.TestCase):
         self.assertEqual(len(self.portfolio.closed_trades), 1)
         self.assertTrue(any("TAKE_PROFIT_TARGET" in item for item in self.messages))
 
+    def test_confirmed_chart_reversal_is_passed_to_exit_engine(self):
+        self.monitor._chart_opposite["BTC_USDT"] = True
+        book = OrderBook("BTC_USDT")
+        book.load_snapshot(
+            {
+                "data": {
+                    "version": 3,
+                    "timestamp": self.now_ms,
+                    "bids": [["100", "10000"]],
+                    "asks": [["100.2", "10000"]],
+                }
+            },
+            received_at_ms=int(time.time() * 1000),
+        )
+        self.monitor._manage_book(book)
+        self.assertEqual(len(self.portfolio.positions), 0)
+        self.assertEqual(len(self.portfolio.closed_trades), 1)
+        self.assertTrue(any("OPPOSITE_MOMENTUM_SIGNAL" in item for item in self.messages))
+
     def test_rest_fallback_updates_position_mark_when_stream_is_stale(self):
         # Use a quote close to entry so no exit condition is triggered.
         class FlatClient:
