@@ -209,7 +209,6 @@ def run_paper_loop(config, args) -> int:
     print("MEXC FUTURES CONTINUOUS PAPER LOOP")
     print("Mode: PUBLIC REST POLLING / PAPER ONLY; no exchange orders are sent")
     while time.monotonic() < deadline:
-        cycle_started = time.monotonic()
         try:
             result = run_paper_cycle(
                 client, engine, now_ms=int(time.time() * 1000),
@@ -330,8 +329,6 @@ def main() -> int:
         parser.error("paper-close requires --position-id")
     if args.duration_seconds <= 0 or args.interval_seconds <= 0:
         parser.error("--duration-seconds and --interval-seconds must be positive")
-    if args.duration_seconds <= 0:
-        parser.error("--duration-seconds must be positive")
     if args.max_reconnects < 0:
         parser.error("--max-reconnects cannot be negative")
 
