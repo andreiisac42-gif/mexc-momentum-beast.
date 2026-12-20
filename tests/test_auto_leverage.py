@@ -38,5 +38,12 @@ class AutoLeverageTests(unittest.TestCase):
             self.choose(spread_bps=Decimal("NaN"))
 
 
+    def test_very_strong_low_volatility_signal_can_reach_500x_simulation_cap(self):
+        result = self.choose(
+            score=100, volume_ratio=Decimal("3"), imbalance=Decimal("1"),
+            timeframe_returns_pct=(Decimal("0.01"), Decimal("0.01")),
+        )
+        self.assertEqual(result.leverage, Decimal("500.00"))
+
 if __name__ == "__main__":
     unittest.main()
