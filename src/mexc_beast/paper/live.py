@@ -17,6 +17,8 @@ from mexc_beast.paper.engine import (
 from mexc_beast.paper.execution import PaperExecutionError
 from mexc_beast.paper.portfolio import PortfolioError
 
+_FUNDING_LAST_CHECKED: dict[str, float] = {}
+
 
 @dataclass(frozen=True, slots=True)
 class PaperCycleResult:
@@ -84,12 +86,15 @@ def run_paper_cycle(
     minimum_volume_ratio: Decimal = Decimal("1.5"),
     max_symbols: int = 10,
     aggressive_mode: bool = False,
+    manage_existing_positions: bool = True,
+    funding_poll_interval_seconds: float = 60.0,
 ) -> PaperCycleResult:
     """Run one bounded public MEXC scan, settle funding, manage exits, then enter.
 
-    Existing positions are marked and evaluated before new entries. Funding
-    history is applied once per settlement; its notional uses the latest saved
-    mark, so missed historical settlements remain an estimate. No orders are sent.
+    Existing positions are normally marked and evaluated before new entries.
+    When a continuous position monitor owns exits, manage_existing_positions=False
+    prevents duplicate REST depth polling; funding history is independently throttled.
+    No orders are sent.
     """
     if not 1 <= max_symbols <= 20:
         raise ValueError("max_symbols must be between 1 and 20")
