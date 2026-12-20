@@ -2,6 +2,7 @@ from decimal import Decimal
 import json
 from pathlib import Path
 import argparse
+from dataclasses import replace
 import sys
 import time
 from datetime import datetime, timezone
@@ -192,37 +193,63 @@ def run_paper_scan(config, args) -> int:
 
 
 
-def run_paper_loop(config, args) -> int:
+def run_paper_loop(config, args, *, aggressive: bool = False) -> int:
+    if aggressive and args.paper_state == "reports/paper_portfolio.json":
+        args.paper_state = "reports/aggressive_paper.json"
     state_path = Path(args.paper_state)
     portfolio = load_paper_portfolio(state_path, args.paper_balance, config)
+    if aggressive:
+        portfolio.config = replace(
+            portfolio.config,
+            max_leverage=Decimal("500"),
+            max_positions=max(portfolio.config.max_positions, 5),
+            max_position_notional=max(portfolio.config.max_position_notional, args.paper_balance * Decimal("0.35")),
+            max_gross_exposure=max(portfolio.config.max_gross_exposure, args.paper_balance * Decimal("1.5")),
+        )
     engine = PaperTradingEngine(portfolio, PaperEngineConfig(
-        minimum_score=config.minimum_signal_score,
-        minimum_volume_ratio=args.min_volume_ratio,
-        position_equity_fraction=Decimal("0.10"),
+        minimum_score=60 if aggressive else config.minimum_signal_score,
+        minimum_volume_ratio=Decimal("0.50") if aggressive else args.min_volume_ratio,
+        position_equity_fraction=Decimal("0.25") if aggressive else Decimal("0.10"),
         leverage=Decimal(config.max_leverage),
-        maximum_spread_bps=args.max_spread_bps,
+        maximum_spread_bps=max(args.max_spread_bps, Decimal("50")) if aggressive else args.max_spread_bps,
+        minimum_abs_imbalance=Decimal("0.03") if aggressive else Decimal("0.10"),
+        auto_leverage=aggressive,
+        recovery_sizing=aggressive,
+        recovery_multiplier=Decimal("1.5"),
+        maximum_recovery_steps=2,
     ))
     client = MexcPublicClient(config.base_url, config.timeout)
     deadline = time.monotonic() + args.duration_seconds
     cycles = 0
     had_error = False
-    print("MEXC FUTURES CONTINUOUS PAPER LOOP")
-    print("Mode: PUBLIC REST POLLING / PAPER ONLY; no exchange orders are sent")
+    print("MEXC FUTURES AGGRESSIVE PAPER LOOP" if aggressive else "MEXC FUTURES CONTINUOUS PAPER LOOP")
+    print("Mode: PUBLIC MEXC DATA / PAPER ONLY; no API keys and no exchange orders")
+    if aggressive:
+        print("AGGRESSIVE: score>=60, volume>=0.50x, spread gate<=50bps, auto leverage <=500x simulation cap")
+        print("RECOVERY: size multiplier 1.5x per consecutive loss, maximum 2 steps; circuit breakers remain active")
     while time.monotonic() < deadline:
         try:
             result = run_paper_cycle(
                 client, engine, now_ms=int(time.time() * 1000),
-                min_turnover=args.min_turnover, max_spread_bps=args.max_spread_bps,
-                minimum_volume_ratio=args.min_volume_ratio, max_symbols=args.limit,
+                min_turnover=args.min_turnover,
+                max_spread_bps=max(args.max_spread_bps, Decimal("50")) if aggressive else args.max_spread_bps,
+                minimum_volume_ratio=Decimal("0.50") if aggressive else args.min_volume_ratio,
+                max_symbols=args.limit,
             )
             print(f"Cycle {cycles + 1}: signals={result.momentum_signals}, exits={len(result.exit_decisions)}, entries={len(result.decisions)}, open={len(portfolio.positions)}, equity={portfolio.equity:.4f} USDT")
             for exit_result in result.exit_decisions:
                 if exit_result.trade:
-                    print(f"  EXIT {exit_result.position_id} {exit_result.reason} net={exit_result.trade.net_pnl:.4f}")
+                    print(f"  EXIT {exit_result.position_id} {exit_result.reason} net={exit_result.trade.net_pnl:.4f} USDT")
                 elif "UNAVAILABLE" in exit_result.reason or "PENDING" in exit_result.reason:
                     print(f"  EXIT WARNING {exit_result.position_id} {exit_result.reason}")
             for symbol, decision in result.decisions:
-                print(f"  {symbol} {'OPENED' if decision.accepted else 'REJECTED'} {decision.reason}")
+                if decision.accepted and decision.position:
+                    p = decision.position
+                    print(f"  OPENED {symbol} {p.direction} id={p.position_id} leverage={p.leverage}x notional={p.entry_notional:.4f} margin={p.margin_used:.4f} entry={p.entry_price}")
+                else:
+                    print(f"  {symbol} REJECTED {decision.reason}")
+            for p in portfolio.positions.values():
+                print(f"  POSITION {p.position_id} {p.symbol} {p.direction} lev={p.leverage}x entry={p.entry_price} mark={p.mark_price} uPnL={p.unrealized_pnl:.4f} USDT")
         except (MexcPublicAPIError, OSError, ValueError) as exc:
             had_error = True
             print(f"Cycle {cycles + 1} ERROR: {exc}", file=sys.stderr)
@@ -299,7 +326,7 @@ def run_paper_reset_breaker(args) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(prog="mexc-beast")
     parser.add_argument(
-        "command", choices=("status", "config-check", "market-scan", "momentum-scan", "market-data", "ws-soak", "paper-scan", "paper-loop", "paper-status", "paper-close", "paper-close-all", "paper-reset-breaker")
+        "command", choices=("status", "config-check", "market-scan", "momentum-scan", "market-data", "ws-soak", "paper-scan", "paper-loop", "aggressive-paper-loop", "paper-status", "paper-close", "paper-close-all", "paper-reset-breaker")
     )
     parser.add_argument("--config", default="config/default.toml")
     parser.add_argument("--min-turnover", type=Decimal, default=Decimal("100000"))
@@ -319,7 +346,7 @@ def main() -> int:
 
     if args.limit < 1 or args.limit > 100:
         parser.error("--limit must be between 1 and 100")
-    if args.command in {"momentum-scan", "paper-scan", "paper-loop"} and args.limit > 20:
+    if args.command in {"momentum-scan", "paper-scan", "paper-loop", "aggressive-paper-loop"} and args.limit > 20:
         parser.error("momentum-scan --limit must be between 1 and 20")
     if not args.min_volume_ratio.is_finite() or args.min_volume_ratio <= 0:
         parser.error("--min-volume-ratio must be positive and finite")
@@ -358,6 +385,8 @@ def main() -> int:
             return run_paper_scan(config, args)
         elif args.command == "paper-loop":
             return run_paper_loop(config, args)
+        elif args.command == "aggressive-paper-loop":
+            return run_paper_loop(config, args, aggressive=True)
         elif args.command == "paper-status":
             return run_paper_status(config, args)
         elif args.command in {"paper-close", "paper-close-all"}:
