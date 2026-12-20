@@ -5,7 +5,7 @@ import unittest
 
 class PaperCliTests(unittest.TestCase):
     def test_paper_commands_are_registered_and_help_is_available(self):
-        for command in ("paper-scan", "paper-loop", "paper-status",
+        for command in ("paper-scan", "paper-loop", "paper-status", "paper-report",
                         "paper-close", "paper-close-all", "paper-reset-breaker"):
             result = subprocess.run(
                 [sys.executable, "-m", "mexc_beast", command, "--help"],
