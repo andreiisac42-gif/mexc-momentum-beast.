@@ -12,6 +12,9 @@
 - read-only Futures depth WebSocket runner с ограниченной очередью, heartbeat, reconnect/backoff и контролем freshness
 - snapshot resync при разрыве последовательности; локальная книга остаётся fail-closed до нового snapshot
 - read-only сканер активных USDT-settled perpetual contracts
+- публичные OHLCV K-lines MEXC Futures для Min1, Min5, Min15 и Min60
+- контроль целостности свечных рядов: пропуски, дубликаты, порядок, незакрытые и устаревшие бары
+- агрегация полных последовательных Min1 свечей в Min5/Min15/Min30/Min60 без синтетического заполнения пропусков
 - фильтры качества стакана, минимального 24h turnover и максимального spread
 - вывод funding rate, open interest и 24h price change из тикеров, если биржа их возвращает
 - базовые momentum-признаки и прототип LONG/SHORT scoring

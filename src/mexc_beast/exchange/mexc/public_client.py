@@ -23,7 +23,7 @@ class MexcPublicClient:
             headers={
                 "Accept": "application/json",
                 "Accept-Language": "en",
-                "User-Agent": "mexc-momentum-beast/0.3.0",
+                "User-Agent": "mexc-momentum-beast/0.4.0",
             },
             method="GET",
         )
@@ -65,6 +65,32 @@ class MexcPublicClient:
         data = self._get(f"/api/v1/contract/depth/{quote(symbol, safe='')}?limit={limit}")
         if not isinstance(data, dict):
             raise MexcPublicAPIError("MEXC depth endpoint did not return an object")
+        return data
+
+    def get_klines(
+        self, symbol: str, interval: str = "Min1",
+        start: int | None = None, end: int | None = None,
+    ) -> dict:
+        """Fetch public Futures OHLCV candles; start/end are Unix seconds."""
+        allowed = {"Min1", "Min5", "Min15", "Min30", "Min60", "Hour4", "Hour8", "Day1", "Week1"}
+        if not symbol or any(ch not in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_" for ch in symbol):
+            raise ValueError("Invalid MEXC contract symbol")
+        if interval not in allowed:
+            raise ValueError(f"Unsupported MEXC candle interval: {interval}")
+        if start is not None and start <= 0:
+            raise ValueError("Candle start must be a positive Unix timestamp in seconds")
+        if end is not None and end <= 0:
+            raise ValueError("Candle end must be a positive Unix timestamp in seconds")
+        if start is not None and end is not None and start >= end:
+            raise ValueError("Candle start must be earlier than end")
+        query = f"?interval={interval}"
+        if start is not None:
+            query += f"&start={int(start)}"
+        if end is not None:
+            query += f"&end={int(end)}"
+        data = self._get(f"/api/v1/contract/kline/{quote(symbol, safe='')}{query}")
+        if not isinstance(data, dict):
+            raise MexcPublicAPIError("MEXC K-line endpoint did not return an object")
         return data
 
     def get_contracts(self) -> list[dict]:

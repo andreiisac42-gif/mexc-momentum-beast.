@@ -3,6 +3,8 @@ import json
 from pathlib import Path
 import argparse
 import sys
+import time
+from datetime import datetime, timezone
 
 from mexc_beast import __version__
 from mexc_beast.core.config import load_config
@@ -10,6 +12,12 @@ from mexc_beast.exchange.mexc.depth_stream import MexcDepthStream, MexcStreamErr
 from mexc_beast.exchange.mexc.public_client import (
     MexcPublicAPIError,
     MexcPublicClient,
+)
+from mexc_beast.market.candles import (
+    INTERVAL_SECONDS,
+    MOMENTUM_INTERVALS,
+    assess_candle_quality,
+    parse_mexc_klines,
 )
 from mexc_beast.market.scanner import (
     build_scan_rows,
@@ -47,15 +55,47 @@ def run_market_scan(config, min_turnover: Decimal, max_spread_bps: Decimal, limi
     return 0
 
 
+def run_market_data(config, symbol: str) -> int:
+    client = MexcPublicClient(config.base_url, config.timeout)
+    now = int(time.time())
+    print("MEXC FUTURES MULTI-TIMEFRAME MARKET DATA")
+    print(f"Symbol: {symbol}")
+    print("Source: public REST K-lines; closed candles are used for analysis")
+    print("Mode: READ-ONLY / PAPER; no orders are sent")
+    print(f"{'INTERVAL':<10} {'ROWS':>6} {'CLOSED':>7} {'GAPS':>6} {'DUP':>5} {'ORDER':>6} {'LATEST CLOSED (UTC)':>22}  STATUS")
+    failed = False
+    for interval in MOMENTUM_INTERVALS:
+        raw = client.get_klines(symbol, interval)
+        candles = parse_mexc_klines(symbol, interval, raw)
+        max_age = max(INTERVAL_SECONDS[interval] * 2, 180)
+        quality = assess_candle_quality(
+            candles, now_seconds=now, max_age_seconds=max_age, require_closed=False
+        )
+        closed = [row for row in candles if row.close_timestamp <= now]
+        latest = (
+            datetime.fromtimestamp(closed[-1].timestamp, timezone.utc).strftime("%Y-%m-%d %H:%M")
+            if closed else "none"
+        )
+        status = "OK" if quality.valid else ",".join(quality.issues)
+        failed = failed or not quality.valid or not closed
+        print(
+            f"{interval:<10} {quality.count:>6} {quality.closed_count:>7} "
+            f"{quality.gaps:>6} {quality.duplicates:>5} {quality.out_of_order:>6} "
+            f"{latest:>22}  {status}"
+        )
+    return 1 if failed else 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(prog="mexc-beast")
     parser.add_argument(
-        "command", choices=("status", "config-check", "market-scan", "ws-soak")
+        "command", choices=("status", "config-check", "market-scan", "market-data", "ws-soak")
     )
     parser.add_argument("--config", default="config/default.toml")
     parser.add_argument("--min-turnover", type=Decimal, default=Decimal("100000"))
     parser.add_argument("--max-spread-bps", type=Decimal, default=Decimal("30"))
     parser.add_argument("--limit", type=int, default=20)
+    parser.add_argument("--symbol", default="BTC_USDT", help="MEXC Futures contract symbol for market-data")
     parser.add_argument("--symbols", default="BTC_USDT", help="Comma-separated MEXC Futures symbols")
     parser.add_argument("--duration-seconds", type=float, default=60.0)
     parser.add_argument("--max-reconnects", type=int, default=5)
@@ -83,6 +123,8 @@ def main() -> int:
             return run_market_scan(
                 config, args.min_turnover, args.max_spread_bps, args.limit
             )
+        elif args.command == "market-data":
+            return run_market_data(config, args.symbol.strip().upper())
         else:
             symbols = [item.strip().upper() for item in args.symbols.split(",") if item.strip()]
             stream = MexcDepthStream(
