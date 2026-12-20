@@ -228,6 +228,8 @@ def run_paper_loop(config, args, *, aggressive: bool = False) -> int:
         aggressive_order_flow=False,
         require_full_timeframe_alignment=aggressive,
         minimum_chart_alignment=3 if aggressive else 0,
+        minimum_extra_indicator_votes=4 if aggressive else 0,
+        minimum_auto_leverage=Decimal("50") if aggressive else Decimal("1"),
     ))
     client = MexcPublicClient(config.base_url, config.timeout)
     monitor_stop = threading.Event()
@@ -257,10 +259,12 @@ def run_paper_loop(config, args, *, aggressive: bool = False) -> int:
     print("Mode: PUBLIC MEXC DATA / PAPER ONLY; no API keys and no exchange orders")
     if aggressive:
         print("ENTRY QUALITY: score>=75, volume>=1.5x, all 4 timeframes + 3/3 chart alignment, directional order-flow required")
+        print("CHART INDICATORS: EMA9/21/20/50, MACD, RSI, ATR, VWAP, Bollinger, Stochastic, DMI, CCI, OBV, breakout structure")
+        print("INDICATOR CONFLUENCE: at least 4 of 6 additional votes; unavailable indicator data blocks entry")
         print("RSI FILTER: LONG 40-68; SHORT 32-60; overextended entries are rejected")
         print("SCALPING: spread gate<=20bps, scan up to 10 liquid symbols; rescan pause<=2s")
         print("MOMENTUM: 3-of-4 may be scanned, but entries require all 4 timeframes aligned")
-        print("AUTO LEVERAGE: 1x-500x PAPER ceiling; 100x/200x/500x require exceptional chart, timeframe, flow and spread confluence")
+        print("AUTO LEVERAGE: minimum 50x for accepted PAPER entries; if risk/volatility caps allow less, entry is rejected; maximum 500x")
         print("RISK BUDGET: 0.50% equity per trade; recovery capped at 0.75% total risk budget (not an unlimited martingale)")
         print("RECOVERY: up to 3 qualifying steps; total size multiplier capped at 1.5x and leverage is reduced after losses")
         print("PORTFOLIO GUARDS: max daily loss 5%; max drawdown 10%; gross exposure <=2x initial paper balance")
