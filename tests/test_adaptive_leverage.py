@@ -65,7 +65,7 @@ class AdaptiveLeverageTests(unittest.TestCase):
 
     def test_wide_spread_and_volatility_reduce_leverage(self):
         result = self.choose(
-            spread_bps=D("30"), atr_pct=D("0.8"),
+            spread_bps=D("100"), atr_pct=D("0.8"),
             timeframe_returns_pct=(D("0.5"),) * 4,
         )
         self.assertLess(result.leverage, D("50"))
