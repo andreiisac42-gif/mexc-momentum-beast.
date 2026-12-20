@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from mexc_beast.exchange.mexc.public_client import MexcPublicClient
 
@@ -31,7 +31,7 @@ class PublicClientCacheTests(unittest.TestCase):
         self.assertEqual(self.client._get.call_count, 2)
 
     def test_tickers_are_cached_for_fifteen_seconds(self):
-        with __import__("unittest").mock.patch(
+        with patch(
             "mexc_beast.exchange.mexc.public_client.time.monotonic",
             side_effect=[100.0, 100.1, 116.0, 116.1],
         ):
