@@ -45,7 +45,9 @@ class AutoLeverageTests(unittest.TestCase):
             score=95, volume_ratio=Decimal("3"), imbalance=Decimal("1"),
             timeframe_returns_pct=(Decimal("0.01"), Decimal("0.01")),
         )
-        self.assertEqual(result.tier, "EXTREME_500")\n        self.assertGreater(result.leverage, Decimal("400"))\n        self.assertLessEqual(result.leverage, Decimal("500"))
+        self.assertEqual(result.tier, "EXTREME_500")
+        self.assertGreater(result.leverage, Decimal("400"))
+        self.assertLessEqual(result.leverage, Decimal("500"))
 
 if __name__ == "__main__":
     unittest.main()
