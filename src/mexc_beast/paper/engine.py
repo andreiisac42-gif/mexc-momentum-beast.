@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import wraps
+import threading
 from decimal import Decimal
 from typing import Mapping
 
@@ -19,6 +21,15 @@ from mexc_beast.strategies.multitimeframe import MomentumSignal
 
 ZERO = Decimal("0")
 ONE = Decimal("1")
+
+
+def _synchronized(method):
+    @wraps(method)
+    def wrapped(self, *args, **kwargs):
+        with self._lock:
+            return method(self, *args, **kwargs)
+    return wrapped
+
 
 
 def build_execution_quote(book: OrderBook, contract_spec: MexcContractSpec, *, now_ms: int, depth_levels: int = 10) -> ExecutionQuote:
@@ -57,12 +68,17 @@ class PaperEngineConfig:
     recovery_multiplier: Decimal = Decimal("1.5")
     maximum_recovery_steps: int = 2
     aggressive_order_flow: bool = False
+    recovery_minimum_score: int = 75
+    recovery_minimum_volume_ratio: Decimal = Decimal("1.0")
 
     def validate(self) -> None:
         if not 1 <= self.minimum_score <= 100:
             raise ValueError("minimum_score must be between 1 and 100")
+        if not 1 <= self.recovery_minimum_score <= 100:
+            raise ValueError("recovery_minimum_score must be between 1 and 100")
         for name in ("minimum_volume_ratio", "position_equity_fraction", "leverage",
-                     "maximum_spread_bps", "minimum_abs_imbalance", "recovery_multiplier"):
+                     "maximum_spread_bps", "minimum_abs_imbalance", "recovery_multiplier",
+                     "recovery_minimum_volume_ratio"):
             value = getattr(self, name)
             if not value.is_finite() or value <= ZERO:
                 raise ValueError(f"{name} must be positive and finite")
@@ -97,9 +113,11 @@ class PaperTradingEngine:
     def __init__(self, portfolio: PaperPortfolio,
                  config: PaperEngineConfig = PaperEngineConfig()) -> None:
         config.validate()
+        self._lock = threading.RLock()
         self.portfolio = portfolio
         self.config = config
 
+    @_synchronized
     def evaluate_entry(self, signal: MomentumSignal, metrics: OrderFlowMetrics,
                        quote: ExecutionQuote, *, contract_spec: MexcContractSpec,
                        now_ms: int) -> PaperEntryDecision:
@@ -167,7 +185,20 @@ class PaperTradingEngine:
                 loss_streak=loss_streak,
             )
             leverage = decision.leverage
-            recovery_step = min(loss_streak, cfg.maximum_recovery_steps) if cfg.recovery_sizing else 0
+            full_timeframe_alignment = (
+                len(signal.timeframe_returns) == 4
+                and all(frame.direction == signal.direction for frame in signal.timeframe_returns)
+            )
+            recovery_eligible = (
+                signal.score >= cfg.recovery_minimum_score
+                and signal.volume_ratio >= cfg.recovery_minimum_volume_ratio
+                and full_timeframe_alignment
+                and confirmation.confirmed
+            )
+            recovery_step = (
+                min(loss_streak, cfg.maximum_recovery_steps)
+                if cfg.recovery_sizing and recovery_eligible else 0
+            )
         recovery_factor = cfg.recovery_multiplier ** recovery_step
         equity_budget = self.portfolio.equity * cfg.position_equity_fraction * recovery_factor
         exposure_room = self.portfolio.config.max_gross_exposure - self.portfolio.gross_exposure
@@ -192,6 +223,7 @@ class PaperTradingEngine:
                   if cfg.auto_leverage else "PAPER_POSITION_OPENED")
         return PaperEntryDecision(True, reason, position, position.entry_notional)
 
+    @_synchronized
     def manage_exits(self, quotes: Mapping[str, ExecutionQuote], *, now_ms: int,
                      policy: ExitPolicy = ExitPolicy(),
                      opposite_signals: Mapping[str, bool] | None = None,
