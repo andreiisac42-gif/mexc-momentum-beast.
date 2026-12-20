@@ -4,7 +4,7 @@ mode = "paper"
 
 [exchange]
 name = "mexc"
-base_url = "https://contract.mexc.com"
+base_url = "https://api.mexc.com"
 request_timeout_seconds = 8
 market_data_max_age_seconds = 5
 
