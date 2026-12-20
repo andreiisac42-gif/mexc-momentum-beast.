@@ -38,8 +38,9 @@ class ExitDecision:
 
 def evaluate_exit(position: PaperPosition, *, now_ms: int,
                   policy: ExitPolicy = ExitPolicy(),
-                  opposite_signal: bool = False) -> ExitDecision:
-    """Evaluate emergency, trailing-profit and time-based paper exits."""
+                  opposite_signal: bool = False,
+                  estimated_net_pnl: Decimal | None = None) -> ExitDecision:
+    """Evaluate market/risk exits; holding time is diagnostic, never a trigger."""
     policy.validate()
     if now_ms < position.opened_at_ms:
         return ExitDecision(True, "INVALID_TIME_ORDER")
@@ -58,9 +59,11 @@ def evaluate_exit(position: PaperPosition, *, now_ms: int,
         direction_sign * (position.mark_price - position.entry_price)
         / position.entry_price * HUNDRED
     )
-    if policy.take_profit_pct > ZERO and current_move_pct >= policy.take_profit_pct:
+    if (policy.take_profit_pct > ZERO and current_move_pct >= policy.take_profit_pct
+            and estimated_net_pnl is not None and estimated_net_pnl > ZERO):
         return ExitDecision(True, "TAKE_PROFIT_TARGET")
-    if policy.trailing_enabled and position.best_favorable_price is not None:
+    if (policy.trailing_enabled and position.best_favorable_price is not None
+            and estimated_net_pnl is not None and estimated_net_pnl > ZERO):
         entry = position.entry_price
         best = position.best_favorable_price
         favorable_pct = (
@@ -78,5 +81,5 @@ def evaluate_exit(position: PaperPosition, *, now_ms: int,
                 if position.mark_price >= trigger:
                     return ExitDecision(True, "TRAILING_PROFIT_RETRACE")
     if now_ms - position.opened_at_ms >= policy.max_holding_ms:
-        return ExitDecision(True, "MAX_HOLDING_TIME")
+        return ExitDecision(False, "HOLD_TIME_DIAGNOSTIC")
     return ExitDecision(False, "HOLD")
