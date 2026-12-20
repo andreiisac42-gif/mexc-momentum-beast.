@@ -256,6 +256,7 @@ def run_paper_loop(config, args, *, aggressive: bool = False) -> int:
                 max_symbols=max(args.limit, 20) if aggressive else args.limit,
                 aggressive_mode=aggressive,
                 manage_existing_positions=False,
+                funding_poll_interval_seconds=60.0,
             )
             print(f"Cycle {cycles + 1}: signals={result.momentum_signals}, exits={len(result.exit_decisions)}, entries={len(result.decisions)}, open={len(portfolio.positions)}, equity={portfolio.equity:.4f} USDT")
             for exit_result in result.exit_decisions:
