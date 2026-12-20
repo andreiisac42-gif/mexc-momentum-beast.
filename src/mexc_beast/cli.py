@@ -212,8 +212,8 @@ def run_paper_loop(config, args, *, aggressive: bool = False) -> int:
             max_drawdown_pct=min(portfolio.config.max_drawdown_pct, Decimal("10")),
         )
     engine = PaperTradingEngine(portfolio, PaperEngineConfig(
-        minimum_score=55 if aggressive else config.minimum_signal_score,
-        minimum_volume_ratio=Decimal("0.35") if aggressive else args.min_volume_ratio,
+        minimum_score=75 if aggressive else config.minimum_signal_score,
+        minimum_volume_ratio=Decimal("1.5") if aggressive else args.min_volume_ratio,
         position_equity_fraction=Decimal("0.15") if aggressive else Decimal("0.10"),
         leverage=Decimal(config.max_leverage),
         maximum_spread_bps=min(args.max_spread_bps, Decimal("20")) if aggressive else args.max_spread_bps,
@@ -225,7 +225,9 @@ def run_paper_loop(config, args, *, aggressive: bool = False) -> int:
         maximum_recovery_total_multiplier=Decimal("1.5"),
         max_trade_risk_fraction=Decimal("0.005"),
         max_recovery_risk_fraction=Decimal("0.0075"),
-        aggressive_order_flow=aggressive,
+        aggressive_order_flow=False if aggressive else False,
+        require_full_timeframe_alignment=aggressive,
+        minimum_chart_alignment=3 if aggressive else 0,
     ))
     client = MexcPublicClient(config.base_url, config.timeout)
     monitor_stop = threading.Event()
@@ -254,7 +256,9 @@ def run_paper_loop(config, args, *, aggressive: bool = False) -> int:
     print("MEXC FUTURES AGGRESSIVE PAPER LOOP" if aggressive else "MEXC FUTURES CONTINUOUS PAPER LOOP")
     print("Mode: PUBLIC MEXC DATA / PAPER ONLY; no API keys and no exchange orders")
     if aggressive:
-        print("SCALPING: score>=55, volume>=0.35x, spread gate<=20bps, scan up to 10 liquid symbols; rescan pause<=2s")
+        print("ENTRY QUALITY: score>=75, volume>=1.5x, all 4 timeframes + 3/3 chart alignment, directional order-flow required")
+        print("RSI FILTER: LONG 40-68; SHORT 32-60; overextended entries are rejected")
+        print("SCALPING: spread gate<=20bps, scan up to 10 liquid symbols; rescan pause<=2s")
         print("MOMENTUM: 3-of-4 timeframe consensus allowed only when Min1/Min5 agree and the dissenting timeframe is weak")
         print("AUTO LEVERAGE: 1x-500x PAPER ceiling; 100x/200x/500x require exceptional chart, timeframe, flow and spread confluence")
         print("RISK BUDGET: 0.50% equity per trade; recovery capped at 0.75% total risk budget (not an unlimited martingale)")
@@ -270,7 +274,7 @@ def run_paper_loop(config, args, *, aggressive: bool = False) -> int:
                     client, engine, now_ms=int(time.time() * 1000),
                     min_turnover=min(args.min_turnover, Decimal("25000")) if aggressive else args.min_turnover,
                     max_spread_bps=min(args.max_spread_bps, Decimal("20")) if aggressive else args.max_spread_bps,
-                    minimum_volume_ratio=Decimal("0.35") if aggressive else args.min_volume_ratio,
+                    minimum_volume_ratio=Decimal("1.5") if aggressive else args.min_volume_ratio,
                     max_symbols=min(args.limit, 10) if aggressive else args.limit,
                     aggressive_mode=aggressive,
                     manage_existing_positions=False,
