@@ -16,8 +16,8 @@ class MexcPublicClient:
     """Public MEXC client with bounded REST pacing and short market-data caches."""
 
     _KLINE_CACHE_TTL = {
-        "Min1": 10.0, "Min5": 20.0, "Min15": 45.0, "Min30": 60.0,
-        "Min60": 90.0, "Hour4": 180.0, "Hour8": 300.0,
+        "Min1": 30.0, "Min5": 60.0, "Min15": 90.0, "Min30": 120.0,
+        "Min60": 180.0, "Hour4": 300.0, "Hour8": 600.0,
         "Day1": 600.0, "Week1": 900.0,
     }
 
@@ -32,7 +32,7 @@ class MexcPublicClient:
         self._request_lock = threading.Lock()
         self._next_request_at = 0.0
         self._cooldown_until = 0.0
-        self._request_min_interval = 0.20
+        self._request_min_interval = 0.50
         self._cache_lock = threading.Lock()
         self._cache: dict[tuple, tuple[float, object]] = {}
 
@@ -50,7 +50,12 @@ class MexcPublicClient:
     def _get(self, path: str) -> object:
         with self._request_lock:
             now = time.monotonic()
-            wait_for = max(self._next_request_at - now, self._cooldown_until - now, 0.0)
+            if now < self._cooldown_until:
+                remaining = self._cooldown_until - now
+                raise MexcPublicAPIError(
+                    f"MEXC REST cooldown active for {remaining:.1f}s after rate limit (code=510)"
+                )
+            wait_for = max(self._next_request_at - now, 0.0)
             if wait_for:
                 time.sleep(wait_for)
             self._next_request_at = time.monotonic() + self._request_min_interval
@@ -87,7 +92,7 @@ class MexcPublicClient:
                 code = payload.get("code") if isinstance(payload, dict) else "UNKNOWN"
                 message = payload.get("message") if isinstance(payload, dict) else ""
                 if str(code) == "510":
-                    self._cooldown_until = time.monotonic() + 20.0
+                    self._cooldown_until = time.monotonic() + 60.0
                     self._next_request_at = self._cooldown_until
                 raise MexcPublicAPIError(
                     f"MEXC rejected {path}: code={code}, message={message}"
@@ -177,4 +182,4 @@ class MexcPublicClient:
             if not isinstance(data, list):
                 raise MexcPublicAPIError("MEXC ticker endpoint did not return a list")
             return [item for item in data if isinstance(item, dict)]
-        return self._cached(("tickers",), 15.0, load)
+        return self._cached(("tickers",), 45.0, load)
