@@ -42,6 +42,8 @@ class PublicClientCacheTests(unittest.TestCase):
         self.assertEqual(self.client._get.call_count, 2)
 
     def test_rate_limit_cooldown_fails_fast_without_more_http_requests(self):
+        # Use a real client here: setUp replaces _get with a market-data stub.
+        client = MexcPublicClient("https://example.invalid")
         response = MagicMock()
         response.__enter__.return_value = response
         response.read.return_value = (
@@ -52,9 +54,9 @@ class PublicClientCacheTests(unittest.TestCase):
             return_value=response,
         ) as urlopen:
             with self.assertRaisesRegex(Exception, "code=510"):
-                self.client._get("/api/v1/contract/ticker")
+                client._get("/api/v1/contract/ticker")
             with self.assertRaisesRegex(Exception, "cooldown active"):
-                self.client._get("/api/v1/contract/kline/BTC_USDT?interval=Min1")
+                client._get("/api/v1/contract/kline/BTC_USDT?interval=Min1")
         self.assertEqual(urlopen.call_count, 1)
 
     def test_contracts_and_tickers_have_separate_cache_keys(self):
