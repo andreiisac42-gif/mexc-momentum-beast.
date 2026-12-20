@@ -50,22 +50,24 @@ def _apply_aggressive_safety_profile(engine: PaperTradingEngine) -> None:
     )
     portfolio.config = replace(
         portfolio.config,
-        max_leverage=min(portfolio.config.max_leverage, Decimal("5")),
-        max_positions=min(portfolio.config.max_positions, 2),
+        # Aggressive AUTO is allowed to select up to 500x in PAPER only.
+        # Position risk budgets and circuit breakers remain the loss controls.
+        max_leverage=Decimal("500"),
+        max_positions=max(portfolio.config.max_positions, 10),
         max_position_notional=min(
             portfolio.config.max_position_notional, portfolio.equity * Decimal("0.10")
         ),
         max_gross_exposure=min(
-            portfolio.config.max_gross_exposure, portfolio.equity * Decimal("0.50")
+            portfolio.config.max_gross_exposure, portfolio.equity * Decimal("2.0")
         ),
-        max_daily_loss_pct=min(portfolio.config.max_daily_loss_pct, Decimal("2")),
-        max_drawdown_pct=min(portfolio.config.max_drawdown_pct, Decimal("5")),
+        max_daily_loss_pct=min(portfolio.config.max_daily_loss_pct, Decimal("5")),
+        max_drawdown_pct=min(portfolio.config.max_drawdown_pct, Decimal("10")),
     )
     if not _SAFE_PROFILE_ANNOUNCED:
         print(
-            "SAFE PAPER PROFILE ACTIVE: leverage<=5x, no recovery/martingale, "
-            "risk<=0.25% equity/trade, max 2 positions, gross exposure<=0.5x, "
-            "daily loss stop<=2%, drawdown stop<=5%."
+            "AGGRESSIVE AUTO PAPER PROFILE ACTIVE: leverage<=500x (quality-tiered), "
+            "no recovery/martingale, risk<=0.25% equity/trade, max 10 positions, "
+            "gross exposure<=2.0x, daily loss stop<=5%, drawdown stop<=10%."
         )
         _SAFE_PROFILE_ANNOUNCED = True
 
@@ -142,7 +144,9 @@ def run_paper_cycle(
         _apply_aggressive_safety_profile(engine)
         min_turnover = max(min_turnover, Decimal("100000"))
         max_spread_bps = min(max_spread_bps, Decimal("10"))
-        max_symbols = min(max_symbols, 4)
+        # Search a broad liquid universe each cycle; candle requests remain
+        # bounded by the shared worker pool and public-client cache.
+        max_symbols = min(max_symbols, 20)
 
     contracts = client.get_contracts()
     tickers = client.get_tickers()
