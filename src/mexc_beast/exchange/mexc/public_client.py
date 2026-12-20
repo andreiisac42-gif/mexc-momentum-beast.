@@ -32,7 +32,7 @@ class MexcPublicClient:
         self._request_lock = threading.Lock()
         self._next_request_at = 0.0
         self._cooldown_until = 0.0
-        self._request_min_interval = 0.12
+        self._request_min_interval = 0.20
         self._cache_lock = threading.Lock()
         self._cache: dict[tuple, tuple[float, object]] = {}
 
@@ -177,4 +177,4 @@ class MexcPublicClient:
             if not isinstance(data, list):
                 raise MexcPublicAPIError("MEXC ticker endpoint did not return a list")
             return [item for item in data if isinstance(item, dict)]
-        return self._cached(("tickers",), 2.5, load)
+        return self._cached(("tickers",), 15.0, load)
