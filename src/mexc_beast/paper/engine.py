@@ -72,6 +72,10 @@ class PaperEngineConfig:
     aggressive_order_flow: bool = False
     recovery_minimum_score: int = 75
     recovery_minimum_volume_ratio: Decimal = Decimal("1.0")
+    max_trade_risk_fraction: Decimal = Decimal("0.005")
+    max_recovery_risk_fraction: Decimal = Decimal("0.0075")
+    minimum_stop_distance_pct: Decimal = Decimal("0.16")
+    maximum_recovery_total_multiplier: Decimal = Decimal("1.5")
 
     def validate(self) -> None:
         if not 1 <= self.minimum_score <= 100:
@@ -80,12 +84,20 @@ class PaperEngineConfig:
             raise ValueError("recovery_minimum_score must be between 1 and 100")
         for name in ("minimum_volume_ratio", "position_equity_fraction", "leverage",
                      "maximum_spread_bps", "minimum_abs_imbalance", "recovery_multiplier",
-                     "recovery_minimum_volume_ratio"):
+                     "recovery_minimum_volume_ratio", "max_trade_risk_fraction",
+                     "max_recovery_risk_fraction", "minimum_stop_distance_pct",
+                     "maximum_recovery_total_multiplier"):
             value = getattr(self, name)
             if not value.is_finite() or value <= ZERO:
                 raise ValueError(f"{name} must be positive and finite")
         if self.position_equity_fraction > ONE:
             raise ValueError("position_equity_fraction cannot exceed 1")
+        if self.max_trade_risk_fraction > Decimal("0.02"):
+            raise ValueError("max_trade_risk_fraction cannot exceed 2%")
+        if self.max_recovery_risk_fraction > Decimal("0.02"):
+            raise ValueError("max_recovery_risk_fraction cannot exceed 2%")
+        if self.max_recovery_risk_fraction < self.max_trade_risk_fraction:
+            raise ValueError("max_recovery_risk_fraction cannot be below max_trade_risk_fraction")
         if self.minimum_abs_imbalance > ONE:
             raise ValueError("minimum_abs_imbalance cannot exceed 1")
         if self.maximum_recovery_steps < 0 or self.maximum_recovery_steps > 3:
@@ -174,6 +186,33 @@ class PaperTradingEngine:
                     loss_streak += 1
                 else:
                     break
+            timeframe_alignment = sum(
+                1 for frame in signal.timeframe_returns
+                if frame.direction == signal.direction
+            )
+            chart_alignment = 0
+            atr_pct = ZERO
+            for diagnostic in signal.chart_diagnostics:
+                if diagnostic.startswith("CHART_ALIGNMENT_"):
+                    try:
+                        chart_alignment = int(diagnostic.split("_")[2])
+                    except (ValueError, IndexError):
+                        chart_alignment = 0
+                elif diagnostic.startswith("ATR14_PCT="):
+                    try:
+                        atr_pct = Decimal(diagnostic.split("=", 1)[1])
+                    except Exception:
+                        atr_pct = ZERO
+            direction_sign = ONE if signal.direction == "LONG" else -ONE
+            flow_aligned = (
+                metrics.imbalance * direction_sign > ZERO
+                and metrics.microprice_edge_bps * direction_sign > ZERO
+            )
+            signed_microprice_edge = metrics.microprice_edge_bps * direction_sign
+            drawdown_pct = (
+                max(ZERO, self.portfolio.peak_equity - self.portfolio.equity)
+                / max(ONE, self.portfolio.peak_equity) * Decimal("100")
+            )
             decision = choose_auto_leverage(
                 score=signal.score, volume_ratio=signal.volume_ratio,
                 imbalance=metrics.imbalance, spread_bps=metrics.spread_bps,
@@ -182,9 +221,10 @@ class PaperTradingEngine:
                 equity=self.portfolio.equity,
                 requested_cap=Decimal("500"),
                 contract_cap=self.portfolio.config.max_leverage,
-                drawdown_pct=(max(ZERO, self.portfolio.peak_equity - self.portfolio.equity)
-                              / max(ONE, self.portfolio.peak_equity) * Decimal("100")),
-                loss_streak=loss_streak,
+                drawdown_pct=drawdown_pct, loss_streak=loss_streak,
+                timeframe_alignment=timeframe_alignment,
+                chart_alignment=chart_alignment, flow_aligned=flow_aligned,
+                microprice_edge_bps=signed_microprice_edge, atr_pct=atr_pct,
             )
             leverage = decision.leverage
             full_timeframe_alignment = (
@@ -201,8 +241,26 @@ class PaperTradingEngine:
                 min(loss_streak, cfg.maximum_recovery_steps)
                 if cfg.recovery_sizing and recovery_eligible else 0
             )
-        recovery_factor = cfg.recovery_multiplier ** recovery_step
+        # Bound recovery to a small total risk-budget increase; never compound
+        # 1.75x repeatedly into an unbounded martingale.
+        recovery_factor = min(
+            cfg.maximum_recovery_total_multiplier,
+            cfg.recovery_multiplier ** recovery_step,
+        )
         equity_budget = self.portfolio.equity * cfg.position_equity_fraction * recovery_factor
+        max_return = max((abs(item.percent_return) for item in signal.timeframe_returns), default=ZERO)
+        stop_distance_fraction = max(
+            cfg.minimum_stop_distance_pct / Decimal("100"),
+            max_return / Decimal("100") * Decimal("2"),
+            atr_pct / Decimal("100") * Decimal("1.5"),
+            metrics.spread_bps / Decimal("10000") * Decimal("4"),
+        )
+        risk_fraction = min(
+            cfg.max_trade_risk_fraction * recovery_factor,
+            cfg.max_recovery_risk_fraction,
+        )
+        risk_limited_notional = self.portfolio.equity * risk_fraction / stop_distance_fraction
+        equity_budget = min(equity_budget, risk_limited_notional)
         exposure_room = self.portfolio.config.max_gross_exposure - self.portfolio.gross_exposure
         margin_room = max(ZERO, self.portfolio.available_balance) * leverage
         target = min(equity_budget, self.portfolio.config.max_position_notional,
@@ -226,7 +284,8 @@ class PaperTradingEngine:
             if signal.chart_diagnostics else ""
         )
         reason = (
-            f"PAPER_POSITION_OPENED leverage={leverage}x recovery_step={recovery_step}{chart_summary}"
+            f"PAPER_POSITION_OPENED leverage={leverage}x recovery_step={recovery_step} "
+            f"risk_budget={risk_fraction * Decimal('100'):.3f}% stop_distance={stop_distance_fraction * Decimal('100'):.3f}%{chart_summary}"
             if cfg.auto_leverage else f"PAPER_POSITION_OPENED{chart_summary}"
         )
         return PaperEntryDecision(True, reason, position, position.entry_notional)
