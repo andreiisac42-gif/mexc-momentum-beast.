@@ -156,5 +156,35 @@ class PaperLiveCycleTests(unittest.TestCase):
         self.assertEqual(len(engine.portfolio.positions), 0)
 
 
+    def test_continuous_monitor_mode_skips_duplicate_exit_depth_requests(self):
+        class CountingClient(FakeClient):
+            def __init__(self):
+                super().__init__()
+                self.depth_calls = 0
+            def get_order_book_depth(self, symbol, limit=1000):
+                self.depth_calls += 1
+                return super().get_order_book_depth(symbol, limit)
+
+        client = CountingClient()
+        portfolio = PaperPortfolio(Decimal("1000"))
+        portfolio.open_position(
+            ExecutionQuote("BTC_USDT", Decimal("100"), Decimal("100.2"), NOW,
+                           Decimal("100000"), Decimal("100000"), True),
+            direction="LONG", quantity_base=Decimal("1"),
+            leverage=Decimal("2"), now_ms=NOW,
+        )
+        engine = PaperTradingEngine(portfolio)
+        with patch("mexc_beast.paper.live.scan_momentum_candidates",
+                   return_value=fake_scan(False)):
+            result = run_paper_cycle(
+                client, engine, now_ms=NOW + 1000,
+                manage_existing_positions=False,
+                funding_poll_interval_seconds=0,
+            )
+        self.assertEqual(client.depth_calls, 0)
+        self.assertEqual(len(portfolio.positions), 1)
+        self.assertEqual(result.exit_decisions, ())
+
+
 if __name__ == "__main__":
     unittest.main()
