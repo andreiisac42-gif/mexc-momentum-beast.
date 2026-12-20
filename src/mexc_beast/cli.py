@@ -5,6 +5,7 @@ import argparse
 from dataclasses import replace
 import sys
 import time
+import threading
 from datetime import datetime, timezone
 
 from mexc_beast import __version__
@@ -25,6 +26,7 @@ from mexc_beast.market.momentum_scanner import scan_momentum_candidates
 from mexc_beast.market.order_book import OrderBook
 from mexc_beast.paper.engine import PaperEngineConfig, PaperTradingEngine, build_execution_quote
 from mexc_beast.paper.live import run_paper_cycle
+from mexc_beast.paper.position_monitor import MexcPositionMonitor
 from mexc_beast.paper.portfolio import PaperPortfolio, PortfolioConfig
 from mexc_beast.market.scanner import (
     build_scan_rows,
@@ -222,6 +224,17 @@ def run_paper_loop(config, args, *, aggressive: bool = False) -> int:
         aggressive_order_flow=aggressive,
     ))
     client = MexcPublicClient(config.base_url, config.timeout)
+    monitor_stop = threading.Event()
+    monitor = MexcPositionMonitor(
+        client, engine, state_path,
+        stale_after_ms=engine.config.maximum_book_age_ms,
+        on_message=lambda message: print(f"  {message}"),
+    )
+    monitor_thread = threading.Thread(
+        target=monitor.run, args=(monitor_stop,),
+        name="mexc-paper-position-monitor", daemon=True,
+    )
+    monitor_thread.start()
     deadline = time.monotonic() + args.duration_seconds
     cycles = 0
     had_error = False
@@ -260,11 +273,17 @@ def run_paper_loop(config, args, *, aggressive: bool = False) -> int:
             had_error = True
             print(f"Cycle {cycles + 1} ERROR: {exc}", file=sys.stderr)
         finally:
-            portfolio.save(state_path)
+            with engine._lock:
+                portfolio.save(state_path)
         cycles += 1
         remaining = deadline - time.monotonic()
         if remaining > 0:
             time.sleep(min(args.interval_seconds, remaining))
+    monitor_stop.set()
+    monitor_thread.join(timeout=6.0)
+    with engine._lock:
+        portfolio.save(state_path)
+    print("POSITION MONITOR stopped; final paper state saved")
     print(f"Completed cycles: {cycles}; equity={portfolio.equity:.4f} USDT; open positions={len(portfolio.positions)}")
     print(f"State: {state_path}")
     return 1 if had_error else 0
