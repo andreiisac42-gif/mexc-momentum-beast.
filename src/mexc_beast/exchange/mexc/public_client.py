@@ -98,6 +98,19 @@ class MexcPublicClient:
             raise MexcPublicAPIError("MEXC contract endpoint did not return a list")
         return [item for item in data if isinstance(item, dict)]
 
+    def get_funding_rate_history(self, symbol: str, page_num: int = 1, page_size: int = 1000) -> dict:
+        """Fetch public historical funding rates and settlement timestamps."""
+        if not symbol or any(ch not in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_" for ch in symbol):
+            raise ValueError("Invalid MEXC contract symbol")
+        if page_num < 1 or page_size < 1 or page_size > 1000:
+            raise ValueError("Funding history page must be positive and page_size <= 1000")
+        path = (f"/api/v1/contract/funding_rate/history?symbol={quote(symbol, safe='')}"
+                f"&page_num={page_num}&page_size={page_size}")
+        data = self._get(path)
+        if not isinstance(data, dict) or not isinstance(data.get("resultList"), list):
+            raise MexcPublicAPIError("MEXC funding history endpoint returned an invalid payload")
+        return data
+
     def get_tickers(self) -> list[dict]:
         data = self._get("/api/v1/contract/ticker")
         if isinstance(data, dict):
