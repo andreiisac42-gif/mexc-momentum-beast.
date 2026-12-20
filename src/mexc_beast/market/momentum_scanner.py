@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Callable
@@ -60,18 +61,28 @@ def scan_momentum_candidates(
     for row in selected:
         by_interval = {}
         rejection: tuple[str, ...] = ()
-        for interval in MOMENTUM_INTERVALS:
-            try:
-                payload = fetch_klines(row.symbol, interval)
-                by_interval[interval] = parse_mexc_klines(
-                    row.symbol, interval, payload
-                )
-            except MexcPublicAPIError:
-                rejection = (f"{interval}_PUBLIC_API_ERROR",)
-                break
-            except (CandleDataError, TypeError, ValueError):
-                rejection = (f"{interval}_INVALID_CANDLE_PAYLOAD",)
-                break
+        # The four independent timeframe requests are the latency bottleneck.
+        # Fetch them concurrently, but keep the worker count fixed and small so
+        # scanning more symbols cannot create an unbounded request burst.
+        with ThreadPoolExecutor(max_workers=len(MOMENTUM_INTERVALS)) as executor:
+            pending = {
+                interval: executor.submit(fetch_klines, row.symbol, interval)
+                for interval in MOMENTUM_INTERVALS
+            }
+            # Consume in canonical interval order for deterministic rejection
+            # reasons even when network requests complete in a different order.
+            for interval in MOMENTUM_INTERVALS:
+                try:
+                    payload = pending[interval].result()
+                    by_interval[interval] = parse_mexc_klines(
+                        row.symbol, interval, payload
+                    )
+                except MexcPublicAPIError:
+                    rejection = (f"{interval}_PUBLIC_API_ERROR",)
+                    break
+                except (CandleDataError, TypeError, ValueError):
+                    rejection = (f"{interval}_INVALID_CANDLE_PAYLOAD",)
+                    break
 
         if rejection:
             results.append(MomentumScanItem(
