@@ -229,8 +229,14 @@ def run_paper_loop(config, args, *, aggressive: bool = False) -> int:
         # Three-of-four timeframe agreement is accepted in aggressive mode;
         # 100x-500x tiers still require exceptional confluence in leverage.py.
         require_full_timeframe_alignment=False,
-        minimum_chart_alignment=2 if aggressive else 0,
-        minimum_extra_indicator_votes=3 if aggressive else 0,
+        # Aggressive mode accepts an early setup with one chart vote,
+        # while two independent extra indicators must still confirm it.
+        minimum_chart_alignment=1 if aggressive else 0,
+        minimum_extra_indicator_votes=2 if aggressive else 0,
+        long_rsi_min=Decimal("35") if aggressive else Decimal("40"),
+        long_rsi_max=Decimal("78") if aggressive else Decimal("68"),
+        short_rsi_min=Decimal("22") if aggressive else Decimal("32"),
+        short_rsi_max=Decimal("65") if aggressive else Decimal("60"),
         minimum_auto_leverage=Decimal("1"),
     ))
     client = MexcPublicClient(config.base_url, config.timeout)
