@@ -76,6 +76,12 @@ class PaperEngineConfig:
     max_recovery_risk_fraction: Decimal = Decimal("0.0075")
     minimum_stop_distance_pct: Decimal = Decimal("0.16")
     maximum_recovery_total_multiplier: Decimal = Decimal("1.5")
+    require_full_timeframe_alignment: bool = False
+    minimum_chart_alignment: int = 0
+    long_rsi_min: Decimal = Decimal("40")
+    long_rsi_max: Decimal = Decimal("68")
+    short_rsi_min: Decimal = Decimal("32")
+    short_rsi_max: Decimal = Decimal("60")
 
     def validate(self) -> None:
         if not 1 <= self.minimum_score <= 100:
@@ -86,10 +92,17 @@ class PaperEngineConfig:
                      "maximum_spread_bps", "minimum_abs_imbalance", "recovery_multiplier",
                      "recovery_minimum_volume_ratio", "max_trade_risk_fraction",
                      "max_recovery_risk_fraction", "minimum_stop_distance_pct",
-                     "maximum_recovery_total_multiplier"):
+                     "maximum_recovery_total_multiplier", "long_rsi_min", "long_rsi_max",
+                     "short_rsi_min", "short_rsi_max"):
             value = getattr(self, name)
             if not value.is_finite() or value <= ZERO:
                 raise ValueError(f"{name} must be positive and finite")
+        if (self.long_rsi_min >= self.long_rsi_max or self.short_rsi_min >= self.short_rsi_max
+                or self.long_rsi_min < ZERO or self.long_rsi_max > Decimal("100")
+                or self.short_rsi_min < ZERO or self.short_rsi_max > Decimal("100")):
+            raise ValueError("directional RSI bounds must be ordered within 0..100")
+        if self.minimum_chart_alignment < 0 or self.minimum_chart_alignment > 3:
+            raise ValueError("minimum_chart_alignment must be between 0 and 3")
         if self.position_equity_fraction > ONE:
             raise ValueError("position_equity_fraction cannot exceed 1")
         if self.max_trade_risk_fraction > Decimal("0.02"):
@@ -173,6 +186,35 @@ class PaperTradingEngine:
             if strongly_opposed_depth and strongly_opposed_microprice:
                 return PaperEntryDecision(False, "ORDER_FLOW_STRONGLY_OPPOSED")
         
+        chart_alignment = 0
+        rsi_value = None
+        for diagnostic in signal.chart_diagnostics:
+            if diagnostic.startswith("CHART_ALIGNMENT_"):
+                try:
+                    chart_alignment = int(diagnostic.split("_")[2])
+                except (ValueError, IndexError):
+                    chart_alignment = 0
+            elif diagnostic.startswith("RSI14="):
+                try:
+                    rsi_value = Decimal(diagnostic.split("=", 1)[1])
+                except Exception:
+                    rsi_value = None
+        if cfg.require_full_timeframe_alignment and (
+            len(signal.timeframe_returns) != 4
+            or any(frame.direction != signal.direction for frame in signal.timeframe_returns)
+        ):
+            return PaperEntryDecision(False, "FULL_TIMEFRAME_CONFLUENCE_REQUIRED")
+        if chart_alignment < cfg.minimum_chart_alignment:
+            return PaperEntryDecision(False, "CHART_CONFLUENCE_BELOW_MINIMUM")
+        if cfg.minimum_chart_alignment and rsi_value is None:
+            return PaperEntryDecision(False, "CHART_RSI_UNAVAILABLE")
+        if rsi_value is not None:
+            rsi_min, rsi_max = (
+                (cfg.long_rsi_min, cfg.long_rsi_max) if signal.direction == "LONG"
+                else (cfg.short_rsi_min, cfg.short_rsi_max)
+            )
+            if not rsi_min <= rsi_value <= rsi_max:
+                return PaperEntryDecision(False, "RSI_ENTRY_ZONE_REJECTED")
         mid = (quote.bid + quote.ask) / Decimal("2")
         if mid <= ZERO or quote.ask <= quote.bid:
             return PaperEntryDecision(False, "INVALID_EXECUTION_QUOTE")
@@ -191,15 +233,9 @@ class PaperTradingEngine:
                 1 for frame in signal.timeframe_returns
                 if frame.direction == signal.direction
             )
-            chart_alignment = 0
             atr_pct = ZERO
             for diagnostic in signal.chart_diagnostics:
-                if diagnostic.startswith("CHART_ALIGNMENT_"):
-                    try:
-                        chart_alignment = int(diagnostic.split("_")[2])
-                    except (ValueError, IndexError):
-                        chart_alignment = 0
-                elif diagnostic.startswith("ATR14_PCT="):
+                if diagnostic.startswith("ATR14_PCT="):
                     try:
                         atr_pct = Decimal(diagnostic.split("=", 1)[1])
                     except Exception:
