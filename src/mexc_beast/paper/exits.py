@@ -53,7 +53,11 @@ def evaluate_exit(position: PaperPosition, *, now_ms: int,
     if position.unrealized_pnl <= -loss_limit:
         return ExitDecision(True, "EMERGENCY_LOSS_LIMIT")
     if opposite_signal:
-        return ExitDecision(True, "OPPOSITE_MOMENTUM_SIGNAL")
+        # A single chart-reversal flag must not crystallize a fee/slippage loss.
+        # Emergency loss protection above remains active regardless of this gate.
+        if estimated_net_pnl is not None and estimated_net_pnl >= ZERO:
+            return ExitDecision(True, "OPPOSITE_MOMENTUM_SIGNAL")
+        return ExitDecision(False, "OPPOSITE_SIGNAL_LOSS_GUARD")
     direction_sign = Decimal("1") if position.direction == "LONG" else Decimal("-1")
     current_move_pct = (
         direction_sign * (position.mark_price - position.entry_price)
