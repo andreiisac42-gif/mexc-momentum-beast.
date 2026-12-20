@@ -246,46 +246,48 @@ def run_paper_loop(config, args, *, aggressive: bool = False) -> int:
         print("AUTO LEVERAGE: 1x-500x simulation ceiling; selected from signal and volatility")
         print("RECOVERY: 1.75x per loss, max 3 steps; only with score>=75, volume>=1.0x, all 4 timeframes aligned and order flow confirmed")
         print("POSITION MONITOR: independent WebSocket exits; paced single-request REST fallback; scan loop does not duplicate exit depth requests")
-    while time.monotonic() < deadline:
-        try:
-            result = run_paper_cycle(
-                client, engine, now_ms=int(time.time() * 1000),
-                min_turnover=min(args.min_turnover, Decimal("25000")) if aggressive else args.min_turnover,
-                max_spread_bps=max(args.max_spread_bps, Decimal("75")) if aggressive else args.max_spread_bps,
-                minimum_volume_ratio=Decimal("0.35") if aggressive else args.min_volume_ratio,
-                max_symbols=max(args.limit, 20) if aggressive else args.limit,
-                aggressive_mode=aggressive,
-                manage_existing_positions=False,
-                funding_poll_interval_seconds=60.0,
-            )
-            print(f"Cycle {cycles + 1}: signals={result.momentum_signals}, exits={len(result.exit_decisions)}, entries={len(result.decisions)}, open={len(portfolio.positions)}, equity={portfolio.equity:.4f} USDT")
-            for exit_result in result.exit_decisions:
-                if exit_result.trade:
-                    print(f"  EXIT {exit_result.position_id} {exit_result.reason} net={exit_result.trade.net_pnl:.4f} USDT")
-                elif "UNAVAILABLE" in exit_result.reason or "PENDING" in exit_result.reason:
-                    print(f"  EXIT WARNING {exit_result.position_id} {exit_result.reason}")
-            for symbol, decision in result.decisions:
-                if decision.accepted and decision.position:
-                    p = decision.position
-                    print(f"  OPENED {symbol} {p.direction} id={p.position_id} leverage={p.leverage}x notional={p.entry_notional:.4f} margin={p.margin_used:.4f} entry={p.entry_price}")
-                else:
-                    print(f"  {symbol} REJECTED {decision.reason}")
-            for p in portfolio.positions.values():
-                print(f"  POSITION {p.position_id} {p.symbol} {p.direction} lev={p.leverage}x entry={p.entry_price} mark={p.mark_price} uPnL={p.unrealized_pnl:.4f} USDT")
-        except (MexcPublicAPIError, OSError, ValueError) as exc:
-            had_error = True
-            print(f"Cycle {cycles + 1} ERROR: {exc}", file=sys.stderr)
-        finally:
-            with engine._lock:
-                portfolio.save(state_path)
-        cycles += 1
-        remaining = deadline - time.monotonic()
-        if remaining > 0:
-            time.sleep(min(args.interval_seconds, remaining))
-    monitor_stop.set()
-    monitor_thread.join(timeout=6.0)
-    with engine._lock:
-        portfolio.save(state_path)
+    try:
+        while time.monotonic() < deadline:
+            try:
+                result = run_paper_cycle(
+                    client, engine, now_ms=int(time.time() * 1000),
+                    min_turnover=min(args.min_turnover, Decimal("25000")) if aggressive else args.min_turnover,
+                    max_spread_bps=max(args.max_spread_bps, Decimal("75")) if aggressive else args.max_spread_bps,
+                    minimum_volume_ratio=Decimal("0.35") if aggressive else args.min_volume_ratio,
+                    max_symbols=max(args.limit, 20) if aggressive else args.limit,
+                    aggressive_mode=aggressive,
+                    manage_existing_positions=False,
+                    funding_poll_interval_seconds=60.0,
+                )
+                print(f"Cycle {cycles + 1}: signals={result.momentum_signals}, exits={len(result.exit_decisions)}, entries={len(result.decisions)}, open={len(portfolio.positions)}, equity={portfolio.equity:.4f} USDT")
+                for exit_result in result.exit_decisions:
+                    if exit_result.trade:
+                        print(f"  EXIT {exit_result.position_id} {exit_result.reason} net={exit_result.trade.net_pnl:.4f} USDT")
+                    elif "UNAVAILABLE" in exit_result.reason or "PENDING" in exit_result.reason:
+                        print(f"  EXIT WARNING {exit_result.position_id} {exit_result.reason}")
+                for symbol, decision in result.decisions:
+                    if decision.accepted and decision.position:
+                        p = decision.position
+                        print(f"  OPENED {symbol} {p.direction} id={p.position_id} leverage={p.leverage}x notional={p.entry_notional:.4f} margin={p.margin_used:.4f} entry={p.entry_price}")
+                    else:
+                        print(f"  {symbol} REJECTED {decision.reason}")
+                for p in portfolio.positions.values():
+                    print(f"  POSITION {p.position_id} {p.symbol} {p.direction} lev={p.leverage}x entry={p.entry_price} mark={p.mark_price} uPnL={p.unrealized_pnl:.4f} USDT")
+            except (MexcPublicAPIError, OSError, ValueError) as exc:
+                had_error = True
+                print(f"Cycle {cycles + 1} ERROR: {exc}", file=sys.stderr)
+            finally:
+                with engine._lock:
+                    portfolio.save(state_path)
+            cycles += 1
+            remaining = deadline - time.monotonic()
+            if remaining > 0:
+                time.sleep(min(args.interval_seconds, remaining))
+    finally:
+        monitor_stop.set()
+        monitor_thread.join(timeout=6.0)
+        with engine._lock:
+            portfolio.save(state_path)
     print("POSITION MONITOR stopped; final paper state saved")
     print(f"Completed cycles: {cycles}; equity={portfolio.equity:.4f} USDT; open positions={len(portfolio.positions)}")
     print(f"State: {state_path}")
