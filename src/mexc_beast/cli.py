@@ -212,8 +212,8 @@ def run_paper_loop(config, args, *, aggressive: bool = False) -> int:
             max_drawdown_pct=min(portfolio.config.max_drawdown_pct, Decimal("10")),
         )
     engine = PaperTradingEngine(portfolio, PaperEngineConfig(
-        minimum_score=75 if aggressive else config.minimum_signal_score,
-        minimum_volume_ratio=Decimal("1.5") if aggressive else args.min_volume_ratio,
+        minimum_score=70 if aggressive else config.minimum_signal_score,
+        minimum_volume_ratio=Decimal("1.2") if aggressive else args.min_volume_ratio,
         position_equity_fraction=Decimal("0.15") if aggressive else Decimal("0.10"),
         leverage=Decimal(config.max_leverage),
         maximum_spread_bps=min(args.max_spread_bps, Decimal("20")) if aggressive else args.max_spread_bps,
@@ -225,11 +225,13 @@ def run_paper_loop(config, args, *, aggressive: bool = False) -> int:
         maximum_recovery_total_multiplier=Decimal("1.5"),
         max_trade_risk_fraction=Decimal("0.005"),
         max_recovery_risk_fraction=Decimal("0.0075"),
-        aggressive_order_flow=False,
-        require_full_timeframe_alignment=aggressive,
-        minimum_chart_alignment=3 if aggressive else 0,
-        minimum_extra_indicator_votes=4 if aggressive else 0,
-        minimum_auto_leverage=Decimal("50") if aggressive else Decimal("1"),
+        aggressive_order_flow=aggressive,
+        # Three-of-four timeframe agreement is accepted in aggressive mode;
+        # 100x-500x tiers still require exceptional confluence in leverage.py.
+        require_full_timeframe_alignment=False,
+        minimum_chart_alignment=2 if aggressive else 0,
+        minimum_extra_indicator_votes=3 if aggressive else 0,
+        minimum_auto_leverage=Decimal("1"),
     ))
     client = MexcPublicClient(config.base_url, config.timeout)
     monitor_stop = threading.Event()
@@ -258,10 +260,10 @@ def run_paper_loop(config, args, *, aggressive: bool = False) -> int:
     print("MEXC FUTURES AGGRESSIVE PAPER LOOP" if aggressive else "MEXC FUTURES CONTINUOUS PAPER LOOP")
     print("Mode: PUBLIC MEXC DATA / PAPER ONLY; no API keys and no exchange orders")
     if aggressive:
-        print("ENTRY GATES: score>=75, volume>=1.5x, 4 timeframes, chart/indicator confluence and order-flow checks")
+        print("ENTRY GATES: score>=70, volume>=1.2x, 3-of-4 timeframes, chart/indicator confluence and directional order-flow checks")
         print("CHART INPUTS: EMA, MACD, RSI, ATR, VWAP, Bollinger, Stochastic, DMI, CCI, OBV and breakout structure")
-        print("EFFECTIVE PAPER RISK: leverage<=5x, minimum auto leverage 1x, no recovery sizing, risk<=0.25% equity/trade")
-        print("PORTFOLIO LIMITS: max 2 positions, gross exposure<=0.5x equity, daily loss<=2%, drawdown<=5%")
+        print("EFFECTIVE PAPER RISK: AUTO leverage 1x-500x by signal quality, no recovery/martingale, risk<=0.25% equity/trade")
+        print("PORTFOLIO LIMITS: max 10 positions, gross exposure<=2.0x equity, daily loss<=5%, drawdown<=10%")
         print("MARKET EXITS: net-positive take-profit/trailing; 60s is diagnostic only, never a time exit")
         print("POSITION MONITOR: independent exits with paced REST fallback; paper-only, no exchange orders")
     try:
@@ -272,8 +274,8 @@ def run_paper_loop(config, args, *, aggressive: bool = False) -> int:
                     client, engine, now_ms=int(time.time() * 1000),
                     min_turnover=min(args.min_turnover, Decimal("25000")) if aggressive else args.min_turnover,
                     max_spread_bps=min(args.max_spread_bps, Decimal("20")) if aggressive else args.max_spread_bps,
-                    minimum_volume_ratio=Decimal("1.5") if aggressive else args.min_volume_ratio,
-                    max_symbols=min(args.limit, 10) if aggressive else args.limit,
+                    minimum_volume_ratio=Decimal("1.2") if aggressive else args.min_volume_ratio,
+                    max_symbols=20 if aggressive else args.limit,
                     aggressive_mode=aggressive,
                     manage_existing_positions=False,
                     funding_poll_interval_seconds=60.0,
