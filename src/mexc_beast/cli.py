@@ -225,7 +225,7 @@ def run_paper_loop(config, args, *, aggressive: bool = False) -> int:
         maximum_recovery_total_multiplier=Decimal("1.5"),
         max_trade_risk_fraction=Decimal("0.005"),
         max_recovery_risk_fraction=Decimal("0.0075"),
-        aggressive_order_flow=False if aggressive else False,
+        aggressive_order_flow=False,
         require_full_timeframe_alignment=aggressive,
         minimum_chart_alignment=3 if aggressive else 0,
     ))
@@ -259,7 +259,7 @@ def run_paper_loop(config, args, *, aggressive: bool = False) -> int:
         print("ENTRY QUALITY: score>=75, volume>=1.5x, all 4 timeframes + 3/3 chart alignment, directional order-flow required")
         print("RSI FILTER: LONG 40-68; SHORT 32-60; overextended entries are rejected")
         print("SCALPING: spread gate<=20bps, scan up to 10 liquid symbols; rescan pause<=2s")
-        print("MOMENTUM: 3-of-4 timeframe consensus allowed only when Min1/Min5 agree and the dissenting timeframe is weak")
+        print("MOMENTUM: 3-of-4 may be scanned, but entries require all 4 timeframes aligned")
         print("AUTO LEVERAGE: 1x-500x PAPER ceiling; 100x/200x/500x require exceptional chart, timeframe, flow and spread confluence")
         print("RISK BUDGET: 0.50% equity per trade; recovery capped at 0.75% total risk budget (not an unlimited martingale)")
         print("RECOVERY: up to 3 qualifying steps; total size multiplier capped at 1.5x and leverage is reduced after losses")
