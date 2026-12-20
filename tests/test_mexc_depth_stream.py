@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import Mock
 
-from mexc_beast.exchange.mexc.public_client import MexcPublicClient
+from mexc_beast.exchange.mexc.public_client import MexcPublicClient, MexcPublicAPIError
 from mexc_beast.exchange.mexc.depth_stream import MexcDepthStream
 
 
@@ -57,6 +57,20 @@ class MexcDepthStreamConfigTests(unittest.TestCase):
                 client=MexcPublicClient("https://api.mexc.com"),
                 symbols=symbols,
             )
+
+
+    def test_rate_limit_response_activates_shared_depth_cooldown(self):
+        from unittest.mock import patch
+        client = MexcPublicClient("https://api.mexc.com")
+        client._get = Mock(side_effect=MexcPublicAPIError(
+            "MEXC rejected depth: code=510, message=Endpoint rate limit exceeded"
+        ))
+        with patch("mexc_beast.exchange.mexc.public_client.time.monotonic",
+                   side_effect=[100.0, 100.0, 100.0]):
+            with self.assertRaises(MexcPublicAPIError):
+                client.get_order_book_depth("BTC_USDT")
+        self.assertEqual(client._depth_cooldown_until, 108.0)
+        self.assertEqual(client._depth_next_request, 108.0)
 
 
 if __name__ == "__main__":
