@@ -10,6 +10,7 @@ from mexc_beast.exchange.mexc.depth_stream import MexcDepthStream, MexcStreamErr
 from mexc_beast.exchange.mexc.public_client import MexcPublicAPIError
 from mexc_beast.market.order_book import OrderBook, OrderBookError
 from mexc_beast.paper.engine import PaperTradingEngine, build_execution_quote
+from mexc_beast.paper.exits import ExitPolicy, evaluate_exit
 from mexc_beast.paper.execution import PaperExecutionError
 from mexc_beast.paper.portfolio import PortfolioError
 
@@ -30,20 +31,28 @@ class MexcPositionMonitor:
         *,
         stale_after_ms: int = 2_000,
         fallback_interval_seconds: float = 1.2,
+        exit_policy: ExitPolicy = ExitPolicy(),
+        hold_report_interval_seconds: float = 15.0,
         on_message: Callable[[str], None] | None = None,
     ) -> None:
         if stale_after_ms < 250:
             raise ValueError("stale_after_ms must be at least 250")
         if fallback_interval_seconds <= 0:
             raise ValueError("fallback_interval_seconds must be positive")
+        if hold_report_interval_seconds <= 0:
+            raise ValueError("hold_report_interval_seconds must be positive")
+        exit_policy.validate()
         self.client = client
         self.engine = engine
         self.state_path = Path(state_path)
         self.stale_after_ms = stale_after_ms
         self.fallback_interval_seconds = fallback_interval_seconds
+        self.exit_policy = exit_policy
+        self.hold_report_interval_seconds = hold_report_interval_seconds
         self.on_message = on_message or (lambda message: None)
         self._last_update_ms: dict[str, int] = {}
         self._last_fallback: dict[str, float] = {}
+        self._last_hold_report: dict[str, float] = {}
         self._specs: dict[str, MexcContractSpec] = {}
         self._lock = threading.RLock()
         self._last_save = 0.0
@@ -68,6 +77,7 @@ class MexcPositionMonitor:
                 quote = build_execution_quote(book, spec, now_ms=now_ms)
                 exits = self.engine.manage_exits(
                     {symbol: quote}, now_ms=now_ms,
+                    policy=self.exit_policy,
                     position_ids={position.position_id},
                 )
             except (ContractSpecError, OrderBookError, PaperExecutionError, PortfolioError) as exc:
@@ -86,6 +96,21 @@ class MexcPositionMonitor:
                     )
                 elif result.reason != "HOLD":
                     self.on_message(f"MONITOR EXIT PENDING {result.position_id}: {result.reason}")
+            if not exits:
+                decision = evaluate_exit(position, now_ms=now_ms, policy=self.exit_policy)
+                last_report = self._last_hold_report.get(position.position_id, 0.0)
+                if time.monotonic() - last_report >= self.hold_report_interval_seconds:
+                    pnl_pct = (
+                        position.unrealized_pnl / position.entry_notional * Decimal("100")
+                        if position.entry_notional else Decimal("0")
+                    )
+                    age_seconds = max(0, now_ms - position.opened_at_ms) // 1000
+                    self.on_message(
+                        f"MONITOR HOLD {position.position_id} {symbol}: {decision.reason} "
+                        f"uPnL={position.unrealized_pnl:.4f} USDT "
+                        f"move={pnl_pct:.3f}% age={age_seconds}s"
+                    )
+                    self._last_hold_report[position.position_id] = time.monotonic()
 
     def _rest_fallback(self, symbol: str) -> None:
         try:
