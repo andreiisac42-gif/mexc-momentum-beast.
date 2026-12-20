@@ -133,6 +133,22 @@ def _chart_context(rows: list[Candle], direction: str) -> tuple[tuple[str, ...],
     return tuple(diagnostics), aligned
 
 
+
+def evaluate_chart_reversal(
+    symbol: str, candles: list[Candle], *, now_seconds: int,
+    position_direction: str,
+) -> bool:
+    """Return True only when fresh Min1 chart indicators strongly oppose a position."""
+    if position_direction not in {"LONG", "SHORT"}:
+        raise ValueError("position_direction must be LONG or SHORT")
+    closed, error = _closed_candles("Min1", candles, now_seconds)
+    if error or any(row.symbol != symbol or row.interval != "Min1" for row in closed):
+        return False
+    opposite = "SHORT" if position_direction == "LONG" else "LONG"
+    _, aligned = _chart_context(closed, opposite)
+    return aligned >= 3
+
+
 def evaluate_momentum(
     symbol: str,
     candles_by_interval: Mapping[str, list[Candle]],
