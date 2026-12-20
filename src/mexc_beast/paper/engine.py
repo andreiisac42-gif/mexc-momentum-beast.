@@ -82,6 +82,8 @@ class PaperEngineConfig:
     long_rsi_max: Decimal = Decimal("68")
     short_rsi_min: Decimal = Decimal("32")
     short_rsi_max: Decimal = Decimal("60")
+    minimum_extra_indicator_votes: int = 0
+    minimum_auto_leverage: Decimal = Decimal("1")
 
     def validate(self) -> None:
         if not 1 <= self.minimum_score <= 100:
@@ -103,6 +105,10 @@ class PaperEngineConfig:
             raise ValueError("directional RSI bounds must be ordered within 0..100")
         if self.minimum_chart_alignment < 0 or self.minimum_chart_alignment > 3:
             raise ValueError("minimum_chart_alignment must be between 0 and 3")
+        if not 0 <= self.minimum_extra_indicator_votes <= 6:
+            raise ValueError("minimum_extra_indicator_votes must be between 0 and 6")
+        if self.minimum_auto_leverage < ONE or self.minimum_auto_leverage > Decimal("500"):
+            raise ValueError("minimum_auto_leverage must be between 1 and 500")
         if self.position_equity_fraction > ONE:
             raise ValueError("position_equity_fraction cannot exceed 1")
         if self.max_trade_risk_fraction > Decimal("0.02"):
@@ -187,6 +193,7 @@ class PaperTradingEngine:
                 return PaperEntryDecision(False, "ORDER_FLOW_STRONGLY_OPPOSED")
         
         chart_alignment = 0
+        extra_indicator_votes = None
         rsi_value = None
         for diagnostic in signal.chart_diagnostics:
             if diagnostic.startswith("CHART_ALIGNMENT_"):
@@ -194,6 +201,11 @@ class PaperTradingEngine:
                     chart_alignment = int(diagnostic.split("_")[2])
                 except (ValueError, IndexError):
                     chart_alignment = 0
+            elif diagnostic.startswith("INDICATOR_ALIGNMENT_"):
+                try:
+                    extra_indicator_votes = int(diagnostic.split("_")[2])
+                except (ValueError, IndexError):
+                    extra_indicator_votes = None
             elif diagnostic.startswith("RSI14="):
                 try:
                     rsi_value = Decimal(diagnostic.split("=", 1)[1])
@@ -208,6 +220,11 @@ class PaperTradingEngine:
             return PaperEntryDecision(False, "CHART_CONFLUENCE_BELOW_MINIMUM")
         if cfg.minimum_chart_alignment and rsi_value is None:
             return PaperEntryDecision(False, "CHART_RSI_UNAVAILABLE")
+        if cfg.minimum_extra_indicator_votes and extra_indicator_votes is None:
+            return PaperEntryDecision(False, "EXTRA_INDICATOR_DATA_UNAVAILABLE")
+        if (cfg.minimum_extra_indicator_votes
+                and extra_indicator_votes < cfg.minimum_extra_indicator_votes):
+            return PaperEntryDecision(False, "EXTRA_INDICATOR_CONFLUENCE_BELOW_MINIMUM")
         if rsi_value is not None:
             rsi_min, rsi_max = (
                 (cfg.long_rsi_min, cfg.long_rsi_max) if signal.direction == "LONG"
@@ -264,6 +281,11 @@ class PaperTradingEngine:
                 microprice_edge_bps=signed_microprice_edge, atr_pct=atr_pct,
             )
             leverage = decision.leverage
+            if leverage < cfg.minimum_auto_leverage:
+                return PaperEntryDecision(
+                    False,
+                    f"AUTO_LEVERAGE_BELOW_MINIMUM:{leverage}x<{cfg.minimum_auto_leverage}x",
+                )
             full_timeframe_alignment = (
                 len(signal.timeframe_returns) == 4
                 and all(frame.direction == signal.direction for frame in signal.timeframe_returns)
