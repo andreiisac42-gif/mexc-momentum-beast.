@@ -125,7 +125,7 @@ def rank_momentum_universe(rows: list[ScanRow], limit: int) -> list[ScanRow]:
         liquidity_score = ONE - Decimal(liquidity_rank[row.symbol]) / denominator
         momentum_score = ONE - Decimal(momentum_rank[row.symbol]) / denominator
         activity_bonus = Decimal("1") if row.is_hot or row.is_new else ZERO
-        return (liquidity_score * Decimal("0.55")
-                + momentum_score * Decimal("0.35")
-                + activity_bonus * Decimal("0.10"))
+        return (liquidity_score * Decimal("0.40")
+                + momentum_score * Decimal("0.45")
+                + activity_bonus * Decimal("0.15"))
     return sorted(rows, key=lambda row: (score(row), row.turnover_24h), reverse=True)[:limit]
