@@ -251,7 +251,7 @@ def run_paper_loop(config, args, *, aggressive: bool = False) -> int:
     print("MEXC FUTURES AGGRESSIVE PAPER LOOP" if aggressive else "MEXC FUTURES CONTINUOUS PAPER LOOP")
     print("Mode: PUBLIC MEXC DATA / PAPER ONLY; no API keys and no exchange orders")
     if aggressive:
-        print("SCALPING: score>=55, volume>=0.35x, spread gate<=20bps, scan up to 20 symbols")
+        print("SCALPING: score>=55, volume>=0.35x, spread gate<=20bps, scan up to 10 liquid symbols; rescan pause<=2s")
         print("MOMENTUM: 3-of-4 timeframe consensus allowed only when Min1/Min5 agree and the dissenting timeframe is weak")
         print("AUTO LEVERAGE: 1x-500x simulation ceiling; selected from signal and volatility")
         print("RECOVERY: 1.75x per loss, max 3 steps; only with score>=75, volume>=1.0x, all 4 timeframes aligned and order flow confirmed")
