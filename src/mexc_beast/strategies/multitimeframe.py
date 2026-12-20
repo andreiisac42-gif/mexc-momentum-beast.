@@ -84,10 +84,10 @@ def _chart_context(rows: list[Candle], direction: str) -> tuple[tuple[str, ...],
     closes = [row.close for row in rows]
     if len(closes) < 26:
         return ("CHART_DATA_INSUFFICIENT",), 0
-    ema9 = _ema(closes[-40:], 9)
-    ema21 = _ema(closes[-60:], 21)
+    ema9 = _ema(closes, 9)
+    ema21 = _ema(closes, 21)
     ema_bull = ema9 > ema21
-    macd_line = _ema(closes[-60:], 12) - _ema(closes[-60:], 26)
+    macd_line = _ema(closes, 12) - _ema(closes, 26)
     macd_values = []
     for end in range(26, len(closes) + 1):
         sample = closes[max(0, end - 60):end]
@@ -107,7 +107,8 @@ def _chart_context(rows: list[Candle], direction: str) -> tuple[tuple[str, ...],
     recent = rows[-20:]
     volume_sum = sum((row.volume for row in recent), ZERO)
     vwap = (
-        sum((row.close * row.volume for row in recent), ZERO) / volume_sum
+        sum((((row.high + row.low + row.close) / Decimal("3")) * row.volume
+              for row in recent), ZERO) / volume_sum
         if volume_sum > ZERO else closes[-1]
     )
     above_vwap = closes[-1] > vwap
