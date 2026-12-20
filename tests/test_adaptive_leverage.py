@@ -70,6 +70,14 @@ class AdaptiveLeverageTests(unittest.TestCase):
         )
         self.assertLess(result.leverage, D("50"))
 
+    def test_minimum_leverage_is_not_allowed_to_override_hard_caps(self):
+        result = self.choose(
+            contract_cap=D("20"), minimum_leverage=D("50"),
+            timeframe_returns_pct=(D("0.01"),) * 4,
+        )
+        self.assertLess(result.leverage, D("50"))
+        self.assertLessEqual(result.leverage, D("20"))
+
     def test_contract_cap_is_never_exceeded(self):
         result = self.choose(contract_cap=D("20"))
         self.assertLessEqual(result.leverage, D("20"))
