@@ -110,7 +110,7 @@ class MexcPublicClient:
                 data = self._get(f"/api/v1/contract/depth/{quote(symbol, safe='')}?limit={limit}")
             except MexcPublicAPIError as exc:
                 if "code=510" in str(exc):
-                    self._depth_cooldown_until = time.monotonic() + 20.0
+                    self._depth_cooldown_until = time.monotonic() + 8.0
                     self._depth_next_request = self._depth_cooldown_until
                 raise
         if not isinstance(data, dict):
