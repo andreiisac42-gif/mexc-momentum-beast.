@@ -1,0 +1,97 @@
+import unittest
+from decimal import Decimal
+
+from mexc_beast.market.candles import Candle
+from mexc_beast.strategies.multitimeframe import evaluate_momentum
+
+
+NOW = 1_800_000_000
+SYMBOL = "BTC_USDT"
+STEPS = {"Min1": 60, "Min5": 300, "Min15": 900, "Min60": 3600}
+
+
+def make_rows(interval, direction="up", count=30, volume_spike=False):
+    step = STEPS[interval]
+    end = (NOW // step) * step - step
+    rows = []
+    for index in range(count):
+        timestamp = end - (count - index - 1) * step
+        if direction == "up":
+            close = Decimal("100") + Decimal(index) * Decimal("0.5")
+        else:
+            close = Decimal("115") - Decimal(index) * Decimal("0.5")
+        volume = Decimal("100")
+        if volume_spike and index == count - 1:
+            volume = Decimal("250")
+        rows.append(Candle(
+            SYMBOL, interval, timestamp,
+            close - Decimal("0.1"), close + Decimal("0.2"),
+            close - Decimal("0.2"), close, volume,
+        ))
+    return rows
+
+
+def dataset(direction="up", volume_spike=True):
+    return {
+        interval: make_rows(interval, direction, volume_spike=volume_spike)
+        for interval in STEPS
+    }
+
+
+class MultiTimeframeMomentumTests(unittest.TestCase):
+    def test_aligned_bullish_setup_produces_long(self):
+        result = evaluate_momentum(
+            SYMBOL, dataset(), now_seconds=NOW, minimum_score=75
+        )
+        self.assertIsNotNone(result.signal)
+        self.assertEqual(result.signal.direction, "LONG")
+        self.assertGreaterEqual(result.signal.score, 75)
+        self.assertIn("ALL_TIMEFRAMES_ALIGNED", result.signal.reasons)
+
+    def test_aligned_bearish_setup_produces_short(self):
+        result = evaluate_momentum(
+            SYMBOL, dataset("down"), now_seconds=NOW, minimum_score=75
+        )
+        self.assertIsNotNone(result.signal)
+        self.assertEqual(result.signal.direction, "SHORT")
+
+    def test_timeframe_divergence_is_rejected(self):
+        rows = dataset()
+        rows["Min60"] = make_rows("Min60", "down")
+        result = evaluate_momentum(SYMBOL, rows, now_seconds=NOW)
+        self.assertIsNone(result.signal)
+        self.assertEqual(result.rejection_reasons, ("TIMEFRAME_DIVERGENCE",))
+
+    def test_incomplete_current_candle_is_not_used(self):
+        rows = dataset(volume_spike=False)
+        last = rows["Min1"][-1]
+        rows["Min1"].append(Candle(
+            last.symbol, last.interval, NOW, last.open, last.high,
+            last.low, last.close, Decimal("10000")
+        ))
+        result = evaluate_momentum(SYMBOL, rows, now_seconds=NOW)
+        self.assertIsNotNone(result.signal)
+        self.assertLess(result.signal.volume_ratio, Decimal("1.5"))
+        self.assertNotIn("VOLUME_EXPANSION", result.signal.reasons)
+
+    def test_missing_timeframe_fails_closed(self):
+        rows = dataset()
+        rows["Min15"] = []
+        result = evaluate_momentum(SYMBOL, rows, now_seconds=NOW)
+        self.assertIsNone(result.signal)
+        self.assertTrue(any(reason.startswith("Min15_NO_CANDLES") for reason in result.rejection_reasons))
+
+    def test_gap_in_timeframe_fails_closed(self):
+        rows = dataset()
+        rows["Min5"].pop(10)
+        result = evaluate_momentum(SYMBOL, rows, now_seconds=NOW)
+        self.assertIsNone(result.signal)
+        self.assertTrue(any("CANDLE_GAPS" in reason for reason in result.rejection_reasons))
+
+    def test_invalid_score_configuration_is_rejected(self):
+        with self.assertRaises(ValueError):
+            evaluate_momentum(SYMBOL, dataset(), now_seconds=NOW, minimum_score=0)
+
+
+if __name__ == "__main__":
+    unittest.main()
