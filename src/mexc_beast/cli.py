@@ -216,7 +216,7 @@ def run_paper_loop(config, args, *, aggressive: bool = False) -> int:
         minimum_volume_ratio=Decimal("0.35") if aggressive else args.min_volume_ratio,
         position_equity_fraction=Decimal("0.15") if aggressive else Decimal("0.10"),
         leverage=Decimal(config.max_leverage),
-        maximum_spread_bps=max(args.max_spread_bps, Decimal("75")) if aggressive else args.max_spread_bps,
+        maximum_spread_bps=min(args.max_spread_bps, Decimal("20")) if aggressive else args.max_spread_bps,
         minimum_abs_imbalance=Decimal("0.03") if aggressive else Decimal("0.10"),
         auto_leverage=aggressive,
         recovery_sizing=aggressive,
@@ -227,12 +227,12 @@ def run_paper_loop(config, args, *, aggressive: bool = False) -> int:
     client = MexcPublicClient(config.base_url, config.timeout)
     monitor_stop = threading.Event()
     aggressive_exit_policy = ExitPolicy(
-        emergency_loss_pct=Decimal("3.0"),
-        trailing_activation_pct=Decimal("0.35"),
-        trailing_distance_pct=Decimal("0.18"),
-        max_holding_ms=20 * 60 * 1000,
+        emergency_loss_pct=Decimal("1.5"),
+        trailing_activation_pct=Decimal("0.22"),
+        trailing_distance_pct=Decimal("0.10"),
+        max_holding_ms=60 * 1000,
         trailing_enabled=True,
-        take_profit_pct=Decimal("0.80"),
+        take_profit_pct=Decimal("0.45"),
     )
     monitor = MexcPositionMonitor(
         client, engine, state_path,
@@ -251,11 +251,11 @@ def run_paper_loop(config, args, *, aggressive: bool = False) -> int:
     print("MEXC FUTURES AGGRESSIVE PAPER LOOP" if aggressive else "MEXC FUTURES CONTINUOUS PAPER LOOP")
     print("Mode: PUBLIC MEXC DATA / PAPER ONLY; no API keys and no exchange orders")
     if aggressive:
-        print("AGGRESSIVE: score>=55, volume>=0.35x, spread gate<=75bps, scan up to 20 symbols")
+        print("SCALPING: score>=55, volume>=0.35x, spread gate<=20bps, scan up to 20 symbols")
         print("MOMENTUM: 3-of-4 timeframe consensus allowed only when Min1/Min5 agree and the dissenting timeframe is weak")
         print("AUTO LEVERAGE: 1x-500x simulation ceiling; selected from signal and volatility")
         print("RECOVERY: 1.75x per loss, max 3 steps; only with score>=75, volume>=1.0x, all 4 timeframes aligned and order flow confirmed")
-        print("AGGRESSIVE EXITS: take-profit 0.80% price move; trailing activates at 0.35%, distance 0.18%; max hold 20 min")
+        print("FAST SCALP EXITS: take-profit 0.45% price move; trailing activates at 0.22%, distance 0.10%; max hold 60 sec")
         print("POSITION MONITOR: independent WebSocket exits; paced single-request REST fallback; periodic HOLD reasons")
     try:
         while time.monotonic() < deadline:
@@ -263,7 +263,7 @@ def run_paper_loop(config, args, *, aggressive: bool = False) -> int:
                 result = run_paper_cycle(
                     client, engine, now_ms=int(time.time() * 1000),
                     min_turnover=min(args.min_turnover, Decimal("25000")) if aggressive else args.min_turnover,
-                    max_spread_bps=max(args.max_spread_bps, Decimal("75")) if aggressive else args.max_spread_bps,
+                    max_spread_bps=min(args.max_spread_bps, Decimal("20")) if aggressive else args.max_spread_bps,
                     minimum_volume_ratio=Decimal("0.35") if aggressive else args.min_volume_ratio,
                     max_symbols=max(args.limit, 20) if aggressive else args.limit,
                     aggressive_mode=aggressive,
