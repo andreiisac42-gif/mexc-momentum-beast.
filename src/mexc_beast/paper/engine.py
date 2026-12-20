@@ -56,6 +56,7 @@ class PaperEngineConfig:
     recovery_sizing: bool = False
     recovery_multiplier: Decimal = Decimal("1.5")
     maximum_recovery_steps: int = 2
+    aggressive_order_flow: bool = False
 
     def validate(self) -> None:
         if not 1 <= self.minimum_score <= 100:
@@ -124,8 +125,22 @@ class PaperTradingEngine:
             maximum_spread_bps=cfg.maximum_spread_bps,
         )
         if not confirmation.confirmed:
-            return PaperEntryDecision(False, confirmation.reason)
-
+            if not cfg.aggressive_order_flow or confirmation.reason != "ORDER_FLOW_NOT_ALIGNED":
+                return PaperEntryDecision(False, confirmation.reason)
+            # Aggressive paper profile: do not reject a valid momentum setup for
+            # merely neutral/mildly opposing depth. Reject only when both depth
+            # imbalance and microprice independently show strong opposition.
+            strongly_opposed_depth = (
+                metrics.imbalance <= Decimal("-0.25") if signal.direction == "LONG"
+                else metrics.imbalance >= Decimal("0.25")
+            )
+            strongly_opposed_microprice = (
+                metrics.microprice_edge_bps <= Decimal("-1.5") if signal.direction == "LONG"
+                else metrics.microprice_edge_bps >= Decimal("1.5")
+            )
+            if strongly_opposed_depth and strongly_opposed_microprice:
+                return PaperEntryDecision(False, "ORDER_FLOW_STRONGLY_OPPOSED")
+        
         mid = (quote.bid + quote.ask) / Decimal("2")
         if mid <= ZERO or quote.ask <= quote.bid:
             return PaperEntryDecision(False, "INVALID_EXECUTION_QUOTE")
@@ -176,6 +191,7 @@ class PaperTradingEngine:
         reason = (f"PAPER_POSITION_OPENED leverage={leverage}x recovery_step={recovery_step}"
                   if cfg.auto_leverage else "PAPER_POSITION_OPENED")
         return PaperEntryDecision(True, reason, position, position.entry_notional)
+
     def manage_exits(self, quotes: Mapping[str, ExecutionQuote], *, now_ms: int,
                      policy: ExitPolicy = ExitPolicy(),
                      opposite_signals: Mapping[str, bool] | None = None) -> tuple[PaperExitExecution, ...]:
