@@ -87,7 +87,7 @@ def run_paper_cycle(
     max_symbols: int = 10,
     aggressive_mode: bool = False,
     manage_existing_positions: bool = True,
-    funding_poll_interval_seconds: float = 60.0,
+    funding_poll_interval_seconds: float = 0.0,
 ) -> PaperCycleResult:
     """Run one bounded public MEXC scan, settle funding, manage exits, then enter.
 
