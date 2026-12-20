@@ -16,12 +16,16 @@ class ExitPolicy:
     trailing_distance_pct: Decimal = Decimal("0.75")
     max_holding_ms: int = 14_400_000
     trailing_enabled: bool = True
+    take_profit_pct: Decimal = ZERO
 
     def validate(self) -> None:
         for name in ("emergency_loss_pct", "trailing_activation_pct", "trailing_distance_pct"):
             value = getattr(self, name)
             if not value.is_finite() or value <= ZERO or value >= HUNDRED:
                 raise ValueError(f"{name} must be between 0 and 100")
+        if (not self.take_profit_pct.is_finite()
+                or self.take_profit_pct < ZERO or self.take_profit_pct >= HUNDRED):
+            raise ValueError("take_profit_pct must be zero (disabled) or between 0 and 100")
         if self.max_holding_ms < 1:
             raise ValueError("max_holding_ms must be positive")
 
@@ -49,6 +53,13 @@ def evaluate_exit(position: PaperPosition, *, now_ms: int,
         return ExitDecision(True, "EMERGENCY_LOSS_LIMIT")
     if opposite_signal:
         return ExitDecision(True, "OPPOSITE_MOMENTUM_SIGNAL")
+    direction_sign = Decimal("1") if position.direction == "LONG" else Decimal("-1")
+    current_move_pct = (
+        direction_sign * (position.mark_price - position.entry_price)
+        / position.entry_price * HUNDRED
+    )
+    if policy.take_profit_pct > ZERO and current_move_pct >= policy.take_profit_pct:
+        return ExitDecision(True, "TAKE_PROFIT_TARGET")
     if policy.trailing_enabled and position.best_favorable_price is not None:
         entry = position.entry_price
         best = position.best_favorable_price
