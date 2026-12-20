@@ -35,6 +35,7 @@ def choose_auto_leverage(
     flow_aligned: bool = False,
     microprice_edge_bps: Decimal = ZERO,
     atr_pct: Decimal = ZERO,
+    minimum_leverage: Decimal = ONE,
 ) -> LeverageDecision:
     """Choose a tiered leverage for PAPER simulation from signal and market quality.
 
@@ -46,7 +47,7 @@ def choose_auto_leverage(
     """
     values = (
         volume_ratio, imbalance, spread_bps, available_balance, equity,
-        requested_cap, contract_cap, drawdown_pct, microprice_edge_bps, atr_pct,
+        requested_cap, contract_cap, drawdown_pct, microprice_edge_bps, atr_pct, minimum_leverage,
         *timeframe_returns_pct,
     )
     if any(not value.is_finite() for value in values):
@@ -55,7 +56,8 @@ def choose_auto_leverage(
         raise ValueError("invalid signal or market inputs")
     if available_balance <= ZERO or equity <= ZERO:
         raise ValueError("available balance and equity must be positive")
-    if requested_cap < ONE or contract_cap < ONE or drawdown_pct < ZERO or loss_streak < 0:
+    if (requested_cap < ONE or contract_cap < ONE or drawdown_pct < ZERO or loss_streak < 0
+            or minimum_leverage < ONE or minimum_leverage > MAX_LEVERAGE):
         raise ValueError("invalid leverage/risk limits")
     if not 0 <= timeframe_alignment <= 4 or not 0 <= chart_alignment <= 3:
         raise ValueError("invalid confluence counts")
@@ -123,7 +125,10 @@ def choose_auto_leverage(
     )
     volatility_cap = Decimal("0.80") / adverse_move
     effective_cap = min(hard_cap, tier_cap, volatility_cap)
-    leverage = max(ONE, min(effective_cap, target)).quantize(Decimal("0.01"))
+    if effective_cap < minimum_leverage:
+        leverage = effective_cap.quantize(Decimal("0.01"))
+    else:
+        leverage = max(minimum_leverage, min(effective_cap, target)).quantize(Decimal("0.01"))
     reason = (
         f"AUTO tier={tier} tier_cap={tier_cap}x score={score} "
         f"volume={volume_ratio} tf={timeframe_alignment}/4 chart={chart_alignment}/3 "
@@ -131,6 +136,6 @@ def choose_auto_leverage(
         f"microprice_edge_bps={microprice_edge_bps} spread_bps={spread_bps} "
         f"atr_pct={atr_pct} volatility_cap={volatility_cap:.2f} "
         f"drawdown={drawdown_pct}% loss_streak={loss_streak} "
-        f"contract_cap={hard_cap}x"
+        f"contract_cap={hard_cap}x minimum_leverage={minimum_leverage}x"
     )
     return LeverageDecision(leverage, reason, volatility_cap, tier_cap, tier)
