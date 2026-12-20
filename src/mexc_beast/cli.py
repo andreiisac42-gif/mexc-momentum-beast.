@@ -205,11 +205,11 @@ def run_paper_loop(config, args, *, aggressive: bool = False) -> int:
         portfolio.config = replace(
             portfolio.config,
             max_leverage=Decimal("500"),
-            max_positions=max(portfolio.config.max_positions, 16),
-            max_position_notional=max(portfolio.config.max_position_notional, args.paper_balance * Decimal("0.35")),
-            max_gross_exposure=max(portfolio.config.max_gross_exposure, args.paper_balance * Decimal("3.0")),
-            max_daily_loss_pct=max(portfolio.config.max_daily_loss_pct, Decimal("95")),
-            max_drawdown_pct=max(portfolio.config.max_drawdown_pct, Decimal("95")),
+            max_positions=max(portfolio.config.max_positions, 10),
+            max_position_notional=min(portfolio.config.max_position_notional, args.paper_balance * Decimal("0.20")),
+            max_gross_exposure=min(portfolio.config.max_gross_exposure, args.paper_balance * Decimal("2.0")),
+            max_daily_loss_pct=min(portfolio.config.max_daily_loss_pct, Decimal("5")),
+            max_drawdown_pct=min(portfolio.config.max_drawdown_pct, Decimal("10")),
         )
     engine = PaperTradingEngine(portfolio, PaperEngineConfig(
         minimum_score=55 if aggressive else config.minimum_signal_score,
@@ -222,6 +222,9 @@ def run_paper_loop(config, args, *, aggressive: bool = False) -> int:
         recovery_sizing=aggressive,
         recovery_multiplier=Decimal("1.75"),
         maximum_recovery_steps=3,
+        maximum_recovery_total_multiplier=Decimal("1.5"),
+        max_trade_risk_fraction=Decimal("0.005"),
+        max_recovery_risk_fraction=Decimal("0.0075"),
         aggressive_order_flow=aggressive,
     ))
     client = MexcPublicClient(config.base_url, config.timeout)
@@ -253,8 +256,10 @@ def run_paper_loop(config, args, *, aggressive: bool = False) -> int:
     if aggressive:
         print("SCALPING: score>=55, volume>=0.35x, spread gate<=20bps, scan up to 10 liquid symbols; rescan pause<=2s")
         print("MOMENTUM: 3-of-4 timeframe consensus allowed only when Min1/Min5 agree and the dissenting timeframe is weak")
-        print("AUTO LEVERAGE: 1x-500x simulation ceiling; selected from signal and volatility")
-        print("RECOVERY: 1.75x per loss, max 3 steps; only with score>=75, volume>=1.0x, all 4 timeframes aligned and order flow confirmed")
+        print("AUTO LEVERAGE: 1x-500x PAPER ceiling; 100x/200x/500x require exceptional chart, timeframe, flow and spread confluence")
+        print("RISK BUDGET: 0.50% equity per trade; recovery capped at 0.75% total risk budget (not an unlimited martingale)")
+        print("RECOVERY: up to 3 qualifying steps; total size multiplier capped at 1.5x and leverage is reduced after losses")
+        print("PORTFOLIO GUARDS: max daily loss 5%; max drawdown 10%; gross exposure <=2x initial paper balance")
         print("MARKET EXITS: net-positive take-profit/trailing; 60s is HOLD DIAGNOSTIC ONLY (never a time exit)")
         print("POSITION MONITOR: independent WebSocket exits; paced single-request REST fallback; periodic HOLD reasons")
     try:
