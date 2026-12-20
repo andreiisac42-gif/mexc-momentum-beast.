@@ -258,18 +258,12 @@ def run_paper_loop(config, args, *, aggressive: bool = False) -> int:
     print("MEXC FUTURES AGGRESSIVE PAPER LOOP" if aggressive else "MEXC FUTURES CONTINUOUS PAPER LOOP")
     print("Mode: PUBLIC MEXC DATA / PAPER ONLY; no API keys and no exchange orders")
     if aggressive:
-        print("ENTRY QUALITY: score>=75, volume>=1.5x, all 4 timeframes + 3/3 chart alignment, directional order-flow required")
-        print("CHART INDICATORS: EMA9/21/20/50, MACD, RSI, ATR, VWAP, Bollinger, Stochastic, DMI, CCI, OBV, breakout structure")
-        print("INDICATOR CONFLUENCE: at least 4 of 6 additional votes; unavailable indicator data blocks entry")
-        print("RSI FILTER: LONG 40-68; SHORT 32-60; overextended entries are rejected")
-        print("SCALPING: spread gate<=20bps, scan up to 10 liquid symbols; rescan pause<=2s")
-        print("MOMENTUM: 3-of-4 may be scanned, but entries require all 4 timeframes aligned")
-        print("AUTO LEVERAGE: minimum 50x for accepted PAPER entries; if risk/volatility caps allow less, entry is rejected; maximum 500x")
-        print("RISK BUDGET: 0.50% equity per trade; recovery capped at 0.75% total risk budget (not an unlimited martingale)")
-        print("RECOVERY: up to 3 qualifying steps; total size multiplier capped at 1.5x and leverage is reduced after losses")
-        print("PORTFOLIO GUARDS: max daily loss 5%; max drawdown 10%; gross exposure <=2x initial paper balance")
-        print("MARKET EXITS: net-positive take-profit/trailing; 60s is HOLD DIAGNOSTIC ONLY (never a time exit)")
-        print("POSITION MONITOR: independent WebSocket exits; paced single-request REST fallback; periodic HOLD reasons")
+        print("ENTRY GATES: score>=75, volume>=1.5x, 4 timeframes, chart/indicator confluence and order-flow checks")
+        print("CHART INPUTS: EMA, MACD, RSI, ATR, VWAP, Bollinger, Stochastic, DMI, CCI, OBV and breakout structure")
+        print("EFFECTIVE PAPER RISK: leverage<=5x, minimum auto leverage 1x, no recovery sizing, risk<=0.25% equity/trade")
+        print("PORTFOLIO LIMITS: max 2 positions, gross exposure<=0.5x equity, daily loss<=2%, drawdown<=5%")
+        print("MARKET EXITS: net-positive take-profit/trailing; 60s is diagnostic only, never a time exit")
+        print("POSITION MONITOR: independent exits with paced REST fallback; paper-only, no exchange orders")
     try:
         while time.monotonic() < deadline:
             try:
