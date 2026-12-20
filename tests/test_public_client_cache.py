@@ -30,6 +30,17 @@ class PublicClientCacheTests(unittest.TestCase):
         self.client.get_klines("BTC_USDT", "Min1", start=60, end=120)
         self.assertEqual(self.client._get.call_count, 2)
 
+    def test_tickers_are_cached_for_fifteen_seconds(self):
+        with __import__("unittest").mock.patch(
+            "mexc_beast.exchange.mexc.public_client.time.monotonic",
+            side_effect=[100.0, 100.1, 116.0, 116.1],
+        ):
+            self.client._get = Mock(return_value=[])
+            self.client.get_tickers()
+            self.client.get_tickers()
+            self.client.get_tickers()
+        self.assertEqual(self.client._get.call_count, 2)
+
     def test_contracts_and_tickers_have_separate_cache_keys(self):
         self.client._get = Mock(side_effect=[[], []])
         self.client.get_contracts()
