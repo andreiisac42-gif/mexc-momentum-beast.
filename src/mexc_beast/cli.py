@@ -27,6 +27,7 @@ from mexc_beast.market.order_book import OrderBook
 from mexc_beast.paper.engine import PaperEngineConfig, PaperTradingEngine, build_execution_quote
 from mexc_beast.paper.live import run_paper_cycle
 from mexc_beast.paper.position_monitor import MexcPositionMonitor
+from mexc_beast.paper.exits import ExitPolicy
 from mexc_beast.paper.portfolio import PaperPortfolio, PortfolioConfig
 from mexc_beast.market.scanner import (
     build_scan_rows,
@@ -204,7 +205,7 @@ def run_paper_loop(config, args, *, aggressive: bool = False) -> int:
         portfolio.config = replace(
             portfolio.config,
             max_leverage=Decimal("500"),
-            max_positions=max(portfolio.config.max_positions, 12),
+            max_positions=max(portfolio.config.max_positions, 16),
             max_position_notional=max(portfolio.config.max_position_notional, args.paper_balance * Decimal("0.35")),
             max_gross_exposure=max(portfolio.config.max_gross_exposure, args.paper_balance * Decimal("3.0")),
             max_daily_loss_pct=max(portfolio.config.max_daily_loss_pct, Decimal("95")),
@@ -225,9 +226,18 @@ def run_paper_loop(config, args, *, aggressive: bool = False) -> int:
     ))
     client = MexcPublicClient(config.base_url, config.timeout)
     monitor_stop = threading.Event()
+    aggressive_exit_policy = ExitPolicy(
+        emergency_loss_pct=Decimal("3.0"),
+        trailing_activation_pct=Decimal("0.35"),
+        trailing_distance_pct=Decimal("0.18"),
+        max_holding_ms=20 * 60 * 1000,
+        trailing_enabled=True,
+        take_profit_pct=Decimal("0.80"),
+    )
     monitor = MexcPositionMonitor(
         client, engine, state_path,
         stale_after_ms=engine.config.maximum_book_age_ms,
+        exit_policy=aggressive_exit_policy if aggressive else ExitPolicy(),
         on_message=lambda message: print(f"  {message}"),
     )
     monitor_thread = threading.Thread(
@@ -245,7 +255,8 @@ def run_paper_loop(config, args, *, aggressive: bool = False) -> int:
         print("MOMENTUM: 3-of-4 timeframe consensus allowed only when Min1/Min5 agree and the dissenting timeframe is weak")
         print("AUTO LEVERAGE: 1x-500x simulation ceiling; selected from signal and volatility")
         print("RECOVERY: 1.75x per loss, max 3 steps; only with score>=75, volume>=1.0x, all 4 timeframes aligned and order flow confirmed")
-        print("POSITION MONITOR: independent WebSocket exits; paced single-request REST fallback; scan loop does not duplicate exit depth requests")
+        print("AGGRESSIVE EXITS: take-profit 0.80% price move; trailing activates at 0.35%, distance 0.18%; max hold 20 min")
+        print("POSITION MONITOR: independent WebSocket exits; paced single-request REST fallback; periodic HOLD reasons")
     try:
         while time.monotonic() < deadline:
             try:
@@ -259,7 +270,8 @@ def run_paper_loop(config, args, *, aggressive: bool = False) -> int:
                     manage_existing_positions=False,
                     funding_poll_interval_seconds=60.0,
                 )
-                print(f"Cycle {cycles + 1}: signals={result.momentum_signals}, exits={len(result.exit_decisions)}, entries={len(result.decisions)}, open={len(portfolio.positions)}, equity={portfolio.equity:.4f} USDT")
+                opened_count = sum(1 for _, decision in result.decisions if decision.accepted)
+                print(f"Cycle {cycles + 1}: signals={result.momentum_signals}, exits={len(result.exit_decisions)}, entries_opened={opened_count}, entry_attempts={len(result.decisions)}, open={len(portfolio.positions)}, equity={portfolio.equity:.4f} USDT")
                 for exit_result in result.exit_decisions:
                     if exit_result.trade:
                         print(f"  EXIT {exit_result.position_id} {exit_result.reason} net={exit_result.trade.net_pnl:.4f} USDT")
