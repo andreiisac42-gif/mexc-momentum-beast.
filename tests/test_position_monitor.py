@@ -8,6 +8,7 @@ from tempfile import TemporaryDirectory
 from mexc_beast.exchange.mexc.contract_specs import MexcContractSpec
 from mexc_beast.market.order_book import OrderBook
 from mexc_beast.paper.engine import PaperTradingEngine
+from mexc_beast.paper.exits import ExitPolicy
 from mexc_beast.paper.execution import ExecutionQuote
 from mexc_beast.paper.portfolio import PaperPortfolio
 from mexc_beast.paper.position_monitor import MexcPositionMonitor
@@ -74,6 +75,25 @@ class PositionMonitorTests(unittest.TestCase):
         self.assertTrue(any("MONITOR EXIT" in item for item in self.messages))
         self.assertTrue(any("POSITION MONITOR READY BTC_USDT" in item for item in self.messages))
         self.assertTrue(self.state_path.exists())
+
+    def test_monitor_uses_aggressive_take_profit_policy(self):
+        self.monitor.exit_policy = ExitPolicy(take_profit_pct=Decimal("0.5"))
+        book = OrderBook("BTC_USDT")
+        book.load_snapshot(
+            {
+                "data": {
+                    "version": 2,
+                    "timestamp": self.now_ms,
+                    "bids": [["101", "10000"]],
+                    "asks": [["101.2", "10000"]],
+                }
+            },
+            received_at_ms=int(time.time() * 1000),
+        )
+        self.monitor._manage_book(book)
+        self.assertEqual(len(self.portfolio.positions), 0)
+        self.assertEqual(len(self.portfolio.closed_trades), 1)
+        self.assertTrue(any("TAKE_PROFIT_TARGET" in item for item in self.messages))
 
     def test_rest_fallback_updates_position_mark_when_stream_is_stale(self):
         # Use a quote close to entry so no exit condition is triggered.
