@@ -2,7 +2,7 @@ import unittest
 from decimal import Decimal
 
 from mexc_beast.market.candles import Candle
-from mexc_beast.strategies.multitimeframe import evaluate_momentum
+from mexc_beast.strategies.multitimeframe import evaluate_chart_reversal, evaluate_momentum
 
 
 NOW = 1_800_000_000
@@ -52,6 +52,15 @@ class MultiTimeframeMomentumTests(unittest.TestCase):
         self.assertIn("PRICE_ABOVE_VWAP", result.signal.chart_diagnostics)
         self.assertTrue(any(item.startswith("RSI14=") for item in result.signal.chart_diagnostics))
         self.assertTrue(any(item.startswith("ATR14_PCT=") for item in result.signal.chart_diagnostics))
+
+    def test_chart_reversal_requires_full_opposing_indicator_confluence(self):
+        bearish = make_rows("Min1", "down")
+        self.assertTrue(evaluate_chart_reversal(
+            SYMBOL, bearish, now_seconds=NOW, position_direction="LONG",
+        ))
+        self.assertFalse(evaluate_chart_reversal(
+            SYMBOL, bearish, now_seconds=NOW, position_direction="SHORT",
+        ))
 
     def test_aligned_bearish_setup_produces_short(self):
         result = evaluate_momentum(
