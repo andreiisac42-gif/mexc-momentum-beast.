@@ -34,6 +34,7 @@ python -m unittest discover -s tests -v
 
 ```bash
 python -m mexc_beast market-scan
+python -m mexc_beast momentum-scan --limit 10
 python -m mexc_beast ws-soak --symbols BTC_USDT --duration-seconds 120
 ```
 
@@ -58,12 +59,11 @@ Python 3.11+. Runtime использует Python standard library и websocket-
 
 ## Следующие этапы
 
-1. Проверить работу публичного REST-сканера на реальном ответе MEXC.
-2. Расширить текущий WebSocket depth runner: multi-symbol soak, диагностика reconnect и проверка реальной устойчивости в Termux.
-3. Добавить свечи и multi-timeframe momentum features.
-4. Реализовать paper fills с maker/taker fees, spread, slippage и funding.
-5. Добавить исторический replay, walk-forward, out-of-sample и стресс-тесты.
-6. Только после устойчивых результатов отдельно обсуждать приватный API. Live order placement не входит в текущую версию.
+1. Подключить потоковый стакан к подтверждению momentum-сигналов и измерять глубину/дисбаланс.
+2. Реализовать paper fills с maker/taker fees, spread, slippage и funding.
+3. Добавить исторический replay, walk-forward, out-of-sample и стресс-тесты.
+4. Проверить стратегию на длительном paper soak и только после этого оценивать её статистическое качество.
+5. Приватный API и live order placement не входят в текущую версию.
 
 ## Безопасность
 

@@ -1,0 +1,116 @@
+import unittest
+from decimal import Decimal
+
+from mexc_beast.exchange.mexc.public_client import MexcPublicAPIError
+from mexc_beast.market.candles import INTERVAL_SECONDS
+from mexc_beast.market.momentum_scanner import scan_momentum_candidates
+from mexc_beast.market.scanner import ScanRow
+
+
+NOW = 1_800_000_000
+SYMBOL = "BTC_USDT"
+INTERVALS = ("Min1", "Min5", "Min15", "Min60")
+
+
+def payload(interval, direction="up", count=30, volume_spike=True):
+    step = INTERVAL_SECONDS[interval]
+    end = (NOW // step) * step - step
+    rows = [
+        end - (count - index - 1) * step
+        for index in range(count)
+    ]
+    closes = [
+        Decimal("100") + Decimal(index) * Decimal("0.5")
+        if direction == "up"
+        else Decimal("115") - Decimal(index) * Decimal("0.5")
+        for index in range(count)
+    ]
+    volumes = [Decimal("100") for _ in range(count)]
+    if volume_spike:
+        volumes[-1] = Decimal("250")
+    return {
+        "time": rows,
+        "open": [str(value - Decimal("0.1")) for value in closes],
+        "high": [str(value + Decimal("0.2")) for value in closes],
+        "low": [str(value - Decimal("0.2")) for value in closes],
+        "close": [str(value) for value in closes],
+        "vol": [str(value) for value in volumes],
+    }
+
+
+def scan_row(symbol=SYMBOL, turnover="2500000"):
+    return ScanRow(
+        symbol, Decimal("100"), Decimal("99.9"), Decimal("100.1"),
+        Decimal(turnover), Decimal("20"), Decimal("0.0001"),
+        Decimal("50000"), Decimal("0.025"), False, False,
+    )
+
+
+class MomentumScannerTests(unittest.TestCase):
+    def test_fetches_all_four_intervals_and_emits_long(self):
+        calls = []
+
+        def fetch(symbol, interval):
+            calls.append((symbol, interval))
+            return payload(interval)
+
+        result = scan_momentum_candidates(
+            [scan_row()], fetch, now_seconds=NOW
+        )
+        self.assertEqual(calls, [(SYMBOL, item) for item in INTERVALS])
+        self.assertEqual(len(result.signals), 1)
+        self.assertEqual(result.signals[0].signal.direction, "LONG")
+
+    def test_emits_short_when_all_timeframes_are_bearish(self):
+        result = scan_momentum_candidates(
+            [scan_row()], lambda symbol, interval: payload(interval, "down"),
+            now_seconds=NOW,
+        )
+        self.assertEqual(result.signals[0].signal.direction, "SHORT")
+
+    def test_rejects_timeframe_divergence(self):
+        def fetch(symbol, interval):
+            return payload(interval, "down" if interval == "Min60" else "up")
+
+        result = scan_momentum_candidates([scan_row()], fetch, now_seconds=NOW)
+        self.assertEqual(result.signals, ())
+        self.assertIn("TIMEFRAME_DIVERGENCE", result.items[0].rejection_reasons)
+
+    def test_public_api_failure_rejects_symbol_without_partial_signal(self):
+        def fetch(symbol, interval):
+            if interval == "Min15":
+                raise MexcPublicAPIError("network unavailable")
+            return payload(interval)
+
+        result = scan_momentum_candidates([scan_row()], fetch, now_seconds=NOW)
+        self.assertEqual(result.signals, ())
+        self.assertEqual(result.items[0].rejection_reasons, ("Min15_PUBLIC_API_ERROR",))
+
+    def test_unexpected_programming_errors_are_not_silenced(self):
+        def fetch(symbol, interval):
+            raise RuntimeError("unexpected bug")
+
+        with self.assertRaises(RuntimeError):
+            scan_momentum_candidates([scan_row()], fetch, now_seconds=NOW)
+
+    def test_symbol_count_is_bounded(self):
+        rows = [scan_row(f"COIN{index}_USDT") for index in range(25)]
+        calls = []
+        result = scan_momentum_candidates(
+            rows,
+            lambda symbol, interval: (calls.append((symbol, interval)) or payload(interval)),
+            now_seconds=NOW,
+            max_symbols=3,
+        )
+        self.assertEqual(len(result.items), 3)
+        self.assertEqual(len(calls), 12)
+
+    def test_max_symbols_above_safety_bound_is_rejected(self):
+        with self.assertRaises(ValueError):
+            scan_momentum_candidates(
+                [], lambda symbol, interval: {}, now_seconds=NOW, max_symbols=21
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()

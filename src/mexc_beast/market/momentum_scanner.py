@@ -1,0 +1,100 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from decimal import Decimal
+from typing import Callable
+
+from mexc_beast.exchange.mexc.public_client import MexcPublicAPIError
+from mexc_beast.market.candles import (
+    MOMENTUM_INTERVALS,
+    CandleDataError,
+    parse_mexc_klines,
+)
+from mexc_beast.market.scanner import ScanRow
+from mexc_beast.strategies.multitimeframe import (
+    MomentumSignal,
+    evaluate_momentum,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class MomentumScanItem:
+    symbol: str
+    turnover_24h: Decimal
+    spread_bps: Decimal
+    signal: MomentumSignal | None
+    rejection_reasons: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class MomentumScanResult:
+    items: tuple[MomentumScanItem, ...]
+
+    @property
+    def signals(self) -> tuple[MomentumScanItem, ...]:
+        return tuple(item for item in self.items if item.signal is not None)
+
+
+def scan_momentum_candidates(
+    rows: list[ScanRow],
+    fetch_klines: Callable[[str, str], object],
+    *,
+    now_seconds: int,
+    minimum_score: int = 75,
+    minimum_volume_ratio: Decimal = Decimal("1.5"),
+    max_symbols: int = 10,
+) -> MomentumScanResult:
+    """Evaluate a bounded list of liquid MEXC contracts using public closed candles.
+
+    Requests are deliberately sequential and bounded. Any missing, stale, malformed,
+    or inconsistent timeframe data rejects that symbol; no partial signal is emitted.
+    """
+    if not 1 <= max_symbols <= 20:
+        raise ValueError("max_symbols must be between 1 and 20")
+    if now_seconds <= 0:
+        raise ValueError("now_seconds must be positive")
+    selected = rows[:max_symbols]
+    results: list[MomentumScanItem] = []
+
+    for row in selected:
+        by_interval = {}
+        rejection: tuple[str, ...] = ()
+        for interval in MOMENTUM_INTERVALS:
+            try:
+                payload = fetch_klines(row.symbol, interval)
+                by_interval[interval] = parse_mexc_klines(
+                    row.symbol, interval, payload
+                )
+            except MexcPublicAPIError:
+                rejection = (f"{interval}_PUBLIC_API_ERROR",)
+                break
+            except (CandleDataError, TypeError, ValueError):
+                rejection = (f"{interval}_INVALID_CANDLE_PAYLOAD",)
+                break
+
+        if rejection:
+            results.append(MomentumScanItem(
+                row.symbol, row.turnover_24h, row.spread_bps, None, rejection
+            ))
+            continue
+
+        evaluation = evaluate_momentum(
+            row.symbol,
+            by_interval,
+            now_seconds=now_seconds,
+            minimum_score=minimum_score,
+            minimum_volume_ratio=minimum_volume_ratio,
+        )
+        results.append(MomentumScanItem(
+            row.symbol, row.turnover_24h, row.spread_bps,
+            evaluation.signal, evaluation.rejection_reasons,
+        ))
+
+    results.sort(
+        key=lambda item: (
+            item.signal.score if item.signal is not None else -1,
+            item.turnover_24h,
+        ),
+        reverse=True,
+    )
+    return MomentumScanResult(tuple(results))
