@@ -30,7 +30,8 @@ class PaperCycleResult:
 
 def _apply_funding_history(client: Any, engine: PaperTradingEngine, symbol: str,
                            *, now_ms: int) -> None:
-    position = next((p for p in engine.portfolio.positions.values() if p.symbol == symbol), None)
+    with engine._lock:
+        position = next((p for p in engine.portfolio.positions.values() if p.symbol == symbol), None)
     if position is None:
         return
     payload = client.get_funding_rate_history(symbol, page_num=1, page_size=1000)
@@ -64,9 +65,10 @@ def _apply_funding_history(client: Any, engine: PaperTradingEngine, symbol: str,
     for settle_time, rate in sorted(parsed):
         if settle_time <= cutoff or settle_time > now_ms:
             continue
-        engine.portfolio.apply_funding(
-            symbol, rate, settlement_time_ms=settle_time, now_ms=now_ms,
-        )
+        with engine._lock:
+            engine.portfolio.apply_funding(
+                symbol, rate, settlement_time_ms=settle_time, now_ms=now_ms,
+            )
         cutoff = settle_time
 
 
@@ -100,7 +102,9 @@ def run_paper_cycle(
 
     exit_data_errors: list[PaperExitExecution] = []
     exit_results: list[PaperExitExecution] = []
-    for position in list(engine.portfolio.positions.values()):
+    with engine._lock:
+        positions_to_manage = list(engine.portfolio.positions.values())
+    for position in positions_to_manage:
         raw_spec = specs.get(position.symbol)
         if raw_spec is None:
             exit_data_errors.append(PaperExitExecution(position.position_id, "EXIT_DATA_UNAVAILABLE:MEXC_CONTRACT_SPEC_NOT_FOUND"))
