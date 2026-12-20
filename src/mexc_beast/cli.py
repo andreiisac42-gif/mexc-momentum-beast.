@@ -255,7 +255,7 @@ def run_paper_loop(config, args, *, aggressive: bool = False) -> int:
         print("MOMENTUM: 3-of-4 timeframe consensus allowed only when Min1/Min5 agree and the dissenting timeframe is weak")
         print("AUTO LEVERAGE: 1x-500x simulation ceiling; selected from signal and volatility")
         print("RECOVERY: 1.75x per loss, max 3 steps; only with score>=75, volume>=1.0x, all 4 timeframes aligned and order flow confirmed")
-        print("FAST SCALP EXITS: take-profit 0.45% price move; trailing activates at 0.22%, distance 0.10%; max hold 60 sec")
+        print("MARKET EXITS: net-positive take-profit/trailing; 60s is HOLD DIAGNOSTIC ONLY (never a time exit)")
         print("POSITION MONITOR: independent WebSocket exits; paced single-request REST fallback; periodic HOLD reasons")
     try:
         while time.monotonic() < deadline:
@@ -276,7 +276,8 @@ def run_paper_loop(config, args, *, aggressive: bool = False) -> int:
                 print(f"Cycle {cycles + 1}: elapsed={cycle_elapsed:.1f}s signals={result.momentum_signals}, exits={len(result.exit_decisions)}, entries_opened={opened_count}, entry_attempts={len(result.decisions)}, open={len(portfolio.positions)}, equity={portfolio.equity:.4f} USDT")
                 for exit_result in result.exit_decisions:
                     if exit_result.trade:
-                        print(f"  EXIT {exit_result.position_id} {exit_result.reason} net={exit_result.trade.net_pnl:.4f} USDT")
+                        lev = f"{exit_result.trade.leverage}x" if exit_result.trade.leverage is not None else "UNKNOWN (legacy)"
+                        print(f"  EXIT {exit_result.position_id} {exit_result.trade.symbol} {exit_result.trade.direction} leverage={lev} net={exit_result.trade.net_pnl:.4f} USDT")
                     elif "UNAVAILABLE" in exit_result.reason or "PENDING" in exit_result.reason:
                         print(f"  EXIT WARNING {exit_result.position_id} {exit_result.reason}")
                 for symbol, decision in result.decisions:
@@ -322,6 +323,37 @@ def run_paper_status(config, args) -> int:
     for position in portfolio.positions.values():
         print(f"{position.position_id} {position.symbol} {position.direction} qty_base={position.quantity_base} entry={position.entry_price} mark={position.mark_price} uPnL={position.unrealized_pnl:.4f}")
     print(f"Closed trades: {len(portfolio.closed_trades)}")
+    return 0
+
+
+def run_paper_report(args) -> int:
+    state_path = Path(args.paper_state)
+    if not state_path.exists():
+        print("Paper portfolio state does not exist.")
+        return 1
+    portfolio = PaperPortfolio.load(state_path)
+    trades = portfolio.closed_trades
+    wins = sum(1 for trade in trades if trade.net_pnl > 0)
+    losses = sum(1 for trade in trades if trade.net_pnl < 0)
+    known = [trade.leverage for trade in trades if trade.leverage is not None]
+    average = sum(known, Decimal("0")) / Decimal(len(known)) if known else None
+    print("MEXC FUTURES PAPER TRADE REPORT")
+    print("Mode: PAPER ONLY / no exchange orders")
+    print(f"Closed trades: {len(trades)} | wins: {wins} | losses: {losses} | flat: {len(trades) - wins - losses}")
+    print(f"Realized net PnL: {portfolio.realized_net_pnl:.4f} USDT")
+    print(f"Leverage audit: known={len(known)} legacy_unknown={len(trades) - len(known)} average={average if average is not None else 'n/a'}x")
+    if known:
+        print(f"Leverage range: min={min(known)}x max={max(known)}x")
+    print("TRADE HISTORY")
+    for trade in trades:
+        leverage = f"{trade.leverage}x" if trade.leverage is not None else "UNKNOWN (legacy)"
+        margin = f"{trade.margin_used:.4f}" if trade.margin_used is not None else "n/a"
+        result = "WIN" if trade.net_pnl > 0 else "LOSS" if trade.net_pnl < 0 else "FLAT"
+        print(f"{trade.position_id} {trade.symbol} {trade.direction} lev={leverage} margin={margin} entry={trade.entry_price} exit={trade.exit_price} net={trade.net_pnl:.4f} USDT {result}")
+    print(f"Open positions: {len(portfolio.positions)} | unrealized PnL: {portfolio.unrealized_pnl:.4f} USDT")
+    for position in portfolio.positions.values():
+        print(f"OPEN {position.position_id} {position.symbol} {position.direction} lev={position.leverage}x margin={position.margin_used:.4f} entry={position.entry_price} mark={position.mark_price} uPnL={position.unrealized_pnl:.4f}")
+    print(f"State: {state_path}")
     return 0
 
 
@@ -371,7 +403,7 @@ def run_paper_reset_breaker(args) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(prog="mexc-beast")
     parser.add_argument(
-        "command", choices=("status", "config-check", "market-scan", "momentum-scan", "market-data", "ws-soak", "paper-scan", "paper-loop", "aggressive-paper-loop", "paper-status", "paper-close", "paper-close-all", "paper-reset-breaker")
+        "command", choices=("status", "config-check", "market-scan", "momentum-scan", "market-data", "ws-soak", "paper-scan", "paper-loop", "aggressive-paper-loop", "paper-status", "paper-report", "paper-close", "paper-close-all", "paper-reset-breaker")
     )
     parser.add_argument("--config", default="config/default.toml")
     parser.add_argument("--min-turnover", type=Decimal, default=Decimal("100000"))
@@ -434,6 +466,8 @@ def main() -> int:
             return run_paper_loop(config, args, aggressive=True)
         elif args.command == "paper-status":
             return run_paper_status(config, args)
+        elif args.command == "paper-report":
+            return run_paper_report(args)
         elif args.command in {"paper-close", "paper-close-all"}:
             return run_paper_close(config, args)
         elif args.command == "paper-reset-breaker":
