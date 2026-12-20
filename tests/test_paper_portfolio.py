@@ -111,6 +111,22 @@ class PaperPortfolioTests(unittest.TestCase):
         self.assertEqual(trade.symbol, "BTC_USDT")
         self.assertEqual(len(p.positions), 0)
 
+    def test_closed_trade_persists_entry_leverage_and_margin(self):
+        p = PaperPortfolio(Decimal("1000"))
+        opened = p.open_position(
+            quote(), direction="LONG", quantity_base=Decimal("1"),
+            leverage=Decimal("7.5"), now_ms=NOW,
+        )
+        trade = p.close_position(opened.position_id, quote("101", "101.2"), now_ms=NOW + 100)
+        self.assertEqual(trade.leverage, Decimal("7.5"))
+        self.assertEqual(trade.margin_used, opened.margin_used)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "paper-state.json"
+            p.save(path)
+            restored = PaperPortfolio.load(path)
+        self.assertEqual(restored.closed_trades[0].leverage, Decimal("7.5"))
+        self.assertEqual(restored.closed_trades[0].margin_used, opened.margin_used)
+
     def test_state_round_trip_preserves_positions_and_halt(self):
         p = PaperPortfolio(Decimal("1000"))
         p.open_position(quote(), direction="LONG", quantity_base=Decimal("1"),
