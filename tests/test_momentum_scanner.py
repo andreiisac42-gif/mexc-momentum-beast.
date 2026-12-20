@@ -76,6 +76,38 @@ class MomentumScannerTests(unittest.TestCase):
         self.assertEqual(result.signals, ())
         self.assertIn("TIMEFRAME_DIVERGENCE", result.items[0].rejection_reasons)
 
+    def test_aggressive_mode_accepts_three_of_four_when_short_term_agrees(self):
+        def fetch(symbol, interval):
+            row = payload(interval, "down" if interval == "Min60" else "up")
+            if interval == "Min60":
+                row["close"][-3:] = ["100.2", "100.1", "100.0"]
+                row["open"][-3:] = ["100.3", "100.2", "100.1"]
+                row["high"][-3:] = ["100.4", "100.3", "100.2"]
+                row["low"][-3:] = ["100.0", "99.9", "99.8"]
+            return row
+
+        result = scan_momentum_candidates(
+            [scan_row()], fetch, now_seconds=NOW,
+            minimum_score=55, minimum_volume_ratio=Decimal("0.35"),
+            allow_three_timeframe_alignment=True,
+        )
+        self.assertEqual(len(result.signals), 1)
+        self.assertEqual(result.signals[0].signal.direction, "LONG")
+        self.assertIn("THREE_OF_FOUR_TIMEFRAMES_ALIGNED",
+                      result.signals[0].signal.reasons)
+
+    def test_aggressive_mode_still_rejects_strong_opposing_timeframe(self):
+        def fetch(symbol, interval):
+            return payload(interval, "down" if interval == "Min15" else "up")
+
+        result = scan_momentum_candidates(
+            [scan_row()], fetch, now_seconds=NOW,
+            minimum_score=55, minimum_volume_ratio=Decimal("0.35"),
+            allow_three_timeframe_alignment=True,
+        )
+        self.assertEqual(result.signals, ())
+        self.assertIn("TIMEFRAME_DIVERGENCE", result.items[0].rejection_reasons)
+
     def test_public_api_failure_rejects_symbol_without_partial_signal(self):
         def fetch(symbol, interval):
             if interval == "Min15":
