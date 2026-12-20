@@ -94,6 +94,17 @@ class MexcPositionMonitor:
         except (MexcPublicAPIError, OrderBookError, ValueError) as exc:
             self.on_message(f"MONITOR REST FALLBACK {symbol}: {exc}")
 
+    def _run_stream(self, stream: MexcDepthStream, stop_event: threading.Event) -> None:
+        try:
+            stream.run(
+                duration_seconds=86_400.0,
+                max_reconnects=10_000,
+                on_book_update=self._manage_book,
+                stop_event=stop_event,
+            )
+        except Exception as exc:
+            self.on_message(f"POSITION MONITOR WebSocket worker failed: {exc}")
+
     def run(self, stop_event: threading.Event) -> None:
         """Run until stopped; restart the stream when the open-symbol set changes."""
         active_symbols: tuple[str, ...] = ()
@@ -101,7 +112,8 @@ class MexcPositionMonitor:
         stream_thread: threading.Thread | None = None
 
         while not stop_event.is_set():
-            symbols = tuple(sorted({p.symbol for p in self.engine.portfolio.positions.values()}))
+            with self.engine._lock:
+                symbols = tuple(sorted({p.symbol for p in self.engine.portfolio.positions.values()}))
             if symbols != active_symbols or (stream_thread is not None and not stream_thread.is_alive()):
                 if stream_stop is not None:
                     stream_stop.set()
@@ -135,12 +147,12 @@ class MexcPositionMonitor:
                         )
                         stream_stop = threading.Event()
                         stream_thread = threading.Thread(
-                            target=stream.run,
+                            target=self._run_stream,
+                            args=(stream, stream_stop),
                             kwargs={
                                 "duration_seconds": 86_400.0,
                                 "max_reconnects": 10_000,
                                 "on_book_update": self._manage_book,
-                                "stop_event": stream_stop,
                             },
                             name="mexc-paper-position-ws",
                             daemon=True,
