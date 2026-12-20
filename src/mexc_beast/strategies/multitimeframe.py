@@ -291,12 +291,20 @@ def evaluate_momentum(
             measurements[0].direction == selected_direction
             and measurements[1].direction == selected_direction
         )
+        # For fast momentum scalps, Min1/Min5/Min15 may lead a still-opposing
+        # H1 candle. Permit that specific 3-of-4 setup in aggressive PAPER mode:
+        # the three execution-relevant frames must agree; H1 is context, not a
+        # veto. A dissenting Min1/Min5/Min15 frame still must be weak.
+        higher_timeframe_lead = (
+            dissenting[0].interval == "Min60"
+            and all(item.direction == selected_direction for item in measurements[:3])
+        )
         if not (
             allow_three_timeframe_alignment
             and counts[selected_direction] == 3
             and short_term_aligned
             and len(dissenting) == 1
-            and not dissenting[0].strong
+            and (not dissenting[0].strong or higher_timeframe_lead)
         ):
             return MomentumEvaluation(None, ("TIMEFRAME_DIVERGENCE",))
         aligned_count = 3
@@ -320,7 +328,12 @@ def evaluate_momentum(
     score = 60 if aligned_count == 4 else 55
     reasons = (["ALL_TIMEFRAMES_ALIGNED"] if aligned_count == 4
                else ["THREE_OF_FOUR_TIMEFRAMES_ALIGNED"])
-    strong_count = sum(1 for item in measurements if item.strong)
+    # Only momentum supporting the selected direction contributes to the
+    # strength bonus. A strong counter-trend H1 candle must not inflate score.
+    strong_count = sum(
+        1 for item in measurements
+        if item.strong and item.direction == selected_direction
+    )
     if strong_count >= 2:
         score += 20
         reasons.append("MULTI_TIMEFRAME_MOMENTUM_STRONG")
