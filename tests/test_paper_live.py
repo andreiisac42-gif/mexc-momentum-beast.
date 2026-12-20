@@ -205,5 +205,21 @@ class PaperLiveCycleTests(unittest.TestCase):
         self.assertEqual(result.exit_decisions, ())
 
 
+    def test_aggressive_profile_allows_500x_and_scans_twenty_symbols(self):
+        client = FakeClient()
+        portfolio = PaperPortfolio(Decimal("1000"))
+        engine = PaperTradingEngine(portfolio)
+        with patch("mexc_beast.paper.live.scan_momentum_candidates",
+                   return_value=fake_scan(False)) as scan:
+            run_paper_cycle(
+                client, engine, now_ms=NOW, aggressive_mode=True,
+                max_symbols=20, minimum_volume_ratio=Decimal("1.2"),
+            )
+        self.assertEqual(portfolio.config.max_leverage, Decimal("500"))
+        self.assertGreaterEqual(portfolio.config.max_positions, 10)
+        self.assertEqual(scan.call_args.kwargs["max_symbols"], 20)
+        self.assertTrue(scan.call_args.kwargs["allow_three_timeframe_alignment"])
+
+
 if __name__ == "__main__":
     unittest.main()
