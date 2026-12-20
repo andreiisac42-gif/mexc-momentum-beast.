@@ -194,6 +194,7 @@ class PaperTradingEngine:
         
         chart_alignment = 0
         extra_indicator_votes = None
+        extra_indicator_total = None
         rsi_value = None
         for diagnostic in signal.chart_diagnostics:
             if diagnostic.startswith("CHART_ALIGNMENT_"):
@@ -203,7 +204,9 @@ class PaperTradingEngine:
                     chart_alignment = 0
             elif diagnostic.startswith("INDICATOR_ALIGNMENT_"):
                 try:
-                    extra_indicator_votes = int(diagnostic.split("_")[2])
+                    parts = diagnostic.split("_")
+                    extra_indicator_votes = int(parts[2])
+                    extra_indicator_total = int(parts[4])
                 except (ValueError, IndexError):
                     extra_indicator_votes = None
             elif diagnostic.startswith("RSI14="):
@@ -220,7 +223,8 @@ class PaperTradingEngine:
             return PaperEntryDecision(False, "CHART_CONFLUENCE_BELOW_MINIMUM")
         if cfg.minimum_chart_alignment and rsi_value is None:
             return PaperEntryDecision(False, "CHART_RSI_UNAVAILABLE")
-        if cfg.minimum_extra_indicator_votes and extra_indicator_votes is None:
+        if (cfg.minimum_extra_indicator_votes
+                and (extra_indicator_votes is None or extra_indicator_total != 6)):
             return PaperEntryDecision(False, "EXTRA_INDICATOR_DATA_UNAVAILABLE")
         if (cfg.minimum_extra_indicator_votes
                 and extra_indicator_votes < cfg.minimum_extra_indicator_votes):
