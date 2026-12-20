@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -18,6 +18,7 @@ from mexc_beast.paper.execution import PaperExecutionError
 from mexc_beast.paper.portfolio import PortfolioError
 
 _FUNDING_LAST_CHECKED: dict[str, float] = {}
+_SAFE_PROFILE_ANNOUNCED = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,6 +29,44 @@ class PaperCycleResult:
     momentum_signals: int
     exit_decisions: tuple[PaperExitExecution, ...]
     decisions: tuple[tuple[str, PaperEntryDecision], ...]
+
+
+def _apply_aggressive_safety_profile(engine: PaperTradingEngine) -> None:
+    """Replace the old high-leverage preset with bounded paper-research risk."""
+    global _SAFE_PROFILE_ANNOUNCED
+    portfolio = engine.portfolio
+    engine.config = replace(
+        engine.config,
+        position_equity_fraction=Decimal("0.05"),
+        maximum_spread_bps=min(engine.config.maximum_spread_bps, Decimal("10")),
+        minimum_abs_imbalance=max(engine.config.minimum_abs_imbalance, Decimal("0.12")),
+        recovery_sizing=False,
+        recovery_multiplier=Decimal("1"),
+        maximum_recovery_steps=0,
+        max_trade_risk_fraction=Decimal("0.0025"),
+        max_recovery_risk_fraction=Decimal("0.0025"),
+        minimum_auto_leverage=Decimal("1"),
+    )
+    portfolio.config = replace(
+        portfolio.config,
+        max_leverage=min(portfolio.config.max_leverage, Decimal("5")),
+        max_positions=min(portfolio.config.max_positions, 2),
+        max_position_notional=min(
+            portfolio.config.max_position_notional, portfolio.equity * Decimal("0.10")
+        ),
+        max_gross_exposure=min(
+            portfolio.config.max_gross_exposure, portfolio.equity * Decimal("0.50")
+        ),
+        max_daily_loss_pct=min(portfolio.config.max_daily_loss_pct, Decimal("2")),
+        max_drawdown_pct=min(portfolio.config.max_drawdown_pct, Decimal("5")),
+    )
+    if not _SAFE_PROFILE_ANNOUNCED:
+        print(
+            "SAFE PAPER PROFILE ACTIVE: leverage<=5x, no recovery/martingale, "
+            "risk<=0.25% equity/trade, max 2 positions, gross exposure<=0.5x, "
+            "daily loss stop<=2%, drawdown stop<=5%."
+        )
+        _SAFE_PROFILE_ANNOUNCED = True
 
 
 def _apply_funding_history(client: Any, engine: PaperTradingEngine, symbol: str,
@@ -98,6 +137,12 @@ def run_paper_cycle(
     """
     if not 1 <= max_symbols <= 20:
         raise ValueError("max_symbols must be between 1 and 20")
+    if aggressive_mode:
+        _apply_aggressive_safety_profile(engine)
+        min_turnover = max(min_turnover, Decimal("100000"))
+        max_spread_bps = min(max_spread_bps, Decimal("10"))
+        max_symbols = min(max_symbols, 6)
+
     contracts = client.get_contracts()
     tickers = client.get_tickers()
     active = sum(1 for row in contracts if is_active_usdt_perpetual(row))
@@ -124,8 +169,6 @@ def run_paper_cycle(
             ))
             continue
 
-        # Funding history can take seconds. Fetch it before the exit book so
-        # that no unrelated REST request ages the quote before execution.
         try:
             funding_now_ms = max(now_ms, int(time.time() * 1000))
             last_funding_check = _FUNDING_LAST_CHECKED.get(position.position_id, 0.0)
@@ -145,8 +188,6 @@ def run_paper_cycle(
 
         try:
             snapshot = client.get_order_book_depth(position.symbol, limit=1000)
-            # Timestamp the quote immediately after its REST response. Each
-            # position is evaluated before fetching the next position's book.
             quote_now_ms = max(now_ms, int(time.time() * 1000))
             book = OrderBook(position.symbol)
             book.load_snapshot(snapshot, received_at_ms=quote_now_ms)
