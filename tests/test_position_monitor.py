@@ -18,6 +18,21 @@ class FakeClient:
     def __init__(self, now_ms):
         self.now_ms = now_ms
 
+    def get_klines(self, symbol, interval):
+        now = int(time.time())
+        step = 60
+        end = (now // step) * step - step
+        times = [end - (29 - index) * step for index in range(30)]
+        closes = [Decimal("115") - Decimal(index) * Decimal("0.5") for index in range(30)]
+        return {"data": {
+            "time": times,
+            "open": [str(value + Decimal("0.1")) for value in closes],
+            "high": [str(value + Decimal("0.2")) for value in closes],
+            "low": [str(value - Decimal("0.2")) for value in closes],
+            "close": [str(value) for value in closes],
+            "vol": ["100"] * 30,
+        }}
+
     def get_order_book_depth(self, symbol, limit=1000):
         return {
             "data": {
@@ -94,6 +109,10 @@ class PositionMonitorTests(unittest.TestCase):
         self.assertEqual(len(self.portfolio.positions), 0)
         self.assertEqual(len(self.portfolio.closed_trades), 1)
         self.assertTrue(any("TAKE_PROFIT_TARGET" in item for item in self.messages))
+
+    def test_monitor_refreshes_opposing_chart_signal_from_fresh_min1_candles(self):
+        self.monitor._refresh_chart_signal("BTC_USDT")
+        self.assertTrue(self.monitor._chart_opposite["BTC_USDT"])
 
     def test_confirmed_chart_reversal_is_passed_to_exit_engine(self):
         position = next(iter(self.portfolio.positions.values()))
