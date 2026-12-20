@@ -77,10 +77,13 @@ def evaluate_momentum(
     now_seconds: int,
     minimum_score: int = 75,
     minimum_volume_ratio: Decimal = Decimal("1.5"),
+    allow_three_timeframe_alignment: bool = False,
 ) -> MomentumEvaluation:
     """Score a closed-candle-only LONG/SHORT setup across four timeframes.
 
-    All four intervals must agree. Incomplete current candles are never used.
+    By default all four intervals must agree. Aggressive paper mode may accept
+    a 3-of-4 majority only when Min1 and Min5 agree and the dissenting interval
+    is weak. Incomplete current candles are never used.
     This is a research signal, not an order instruction or profitability claim.
     """
     if not symbol or any(ch not in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_" for ch in symbol):
@@ -125,8 +128,28 @@ def evaluate_momentum(
         ))
 
     directions = {item.direction for item in measurements}
+    selected_direction = measurements[0].direction
+    aligned_count = 4
     if len(directions) != 1:
-        return MomentumEvaluation(None, ("TIMEFRAME_DIVERGENCE",))
+        counts = {
+            direction: sum(1 for item in measurements if item.direction == direction)
+            for direction in directions
+        }
+        selected_direction = max(counts, key=counts.get)
+        dissenting = [item for item in measurements if item.direction != selected_direction]
+        short_term_aligned = (
+            measurements[0].direction == selected_direction
+            and measurements[1].direction == selected_direction
+        )
+        if not (
+            allow_three_timeframe_alignment
+            and counts[selected_direction] == 3
+            and short_term_aligned
+            and len(dissenting) == 1
+            and not dissenting[0].strong
+        ):
+            return MomentumEvaluation(None, ("TIMEFRAME_DIVERGENCE",))
+        aligned_count = 3
 
     minute_rows = closed_by_interval["Min1"]
     baseline_rows = minute_rows[-21:-1]
@@ -135,8 +158,9 @@ def evaluate_momentum(
         minute_rows[-1].volume / baseline if baseline > ZERO else ZERO
     )
 
-    score = 60
-    reasons = ["ALL_TIMEFRAMES_ALIGNED"]
+    score = 60 if aligned_count == 4 else 55
+    reasons = (["ALL_TIMEFRAMES_ALIGNED"] if aligned_count == 4
+               else ["THREE_OF_FOUR_TIMEFRAMES_ALIGNED"])
     strong_count = sum(1 for item in measurements if item.strong)
     if strong_count >= 2:
         score += 20
@@ -149,7 +173,7 @@ def evaluate_momentum(
 
     signal = MomentumSignal(
         symbol=symbol,
-        direction=measurements[0].direction,
+        direction=selected_direction,
         score=min(score, 100),
         timeframe_returns=tuple(measurements),
         volume_ratio=volume_ratio,
