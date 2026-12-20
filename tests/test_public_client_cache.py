@@ -30,7 +30,7 @@ class PublicClientCacheTests(unittest.TestCase):
         self.client.get_klines("BTC_USDT", "Min1", start=60, end=120)
         self.assertEqual(self.client._get.call_count, 2)
 
-    def test_tickers_are_cached_for_fifteen_seconds(self):
+    def test_tickers_are_cached_for_forty_five_seconds(self):
         with patch(
             "mexc_beast.exchange.mexc.public_client.time.monotonic",
             side_effect=[100.0, 100.1, 100.2, 146.0, 146.1],
@@ -43,6 +43,7 @@ class PublicClientCacheTests(unittest.TestCase):
 
     def test_rate_limit_cooldown_fails_fast_without_more_http_requests(self):
         response = MagicMock()
+        response.__enter__.return_value = response
         response.read.return_value = (
             b'{"success": false, "code": 510, "message": "Requests are too frequent"}'
         )
