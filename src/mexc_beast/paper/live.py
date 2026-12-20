@@ -142,7 +142,7 @@ def run_paper_cycle(
         _apply_aggressive_safety_profile(engine)
         min_turnover = max(min_turnover, Decimal("100000"))
         max_spread_bps = min(max_spread_bps, Decimal("10"))
-        max_symbols = min(max_symbols, 6)
+        max_symbols = min(max_symbols, 4)
 
     contracts = client.get_contracts()
     tickers = client.get_tickers()
