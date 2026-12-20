@@ -307,6 +307,8 @@ def evaluate_momentum(
     volume_ratio = (
         minute_rows[-1].volume / baseline if baseline > ZERO else ZERO
     )
+    if volume_ratio < minimum_volume_ratio:
+        return MomentumEvaluation(None, ("VOLUME_RATIO_BELOW_MINIMUM",))
 
     chart_diagnostics, chart_alignment = _chart_context(
         closed_by_interval["Min1"], selected_direction
