@@ -1,0 +1,66 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from decimal import Decimal
+
+from mexc_beast.paper.portfolio import PaperPosition
+
+ZERO = Decimal("0")
+HUNDRED = Decimal("100")
+
+
+@dataclass(frozen=True, slots=True)
+class ExitPolicy:
+    emergency_loss_pct: Decimal = Decimal("3.0")
+    trailing_activation_pct: Decimal = Decimal("1.5")
+    trailing_distance_pct: Decimal = Decimal("0.75")
+    max_holding_ms: int = 14_400_000
+    trailing_enabled: bool = True
+
+    def validate(self) -> None:
+        for name in ("emergency_loss_pct", "trailing_activation_pct", "trailing_distance_pct"):
+            value = getattr(self, name)
+            if not value.is_finite() or value <= ZERO or value >= HUNDRED:
+                raise ValueError(f"{name} must be between 0 and 100")
+        if self.max_holding_ms < 1:
+            raise ValueError("max_holding_ms must be positive")
+
+
+@dataclass(frozen=True, slots=True)
+class ExitDecision:
+    should_exit: bool
+    reason: str
+
+
+def evaluate_exit(position: PaperPosition, *, now_ms: int,
+                  policy: ExitPolicy = ExitPolicy(),
+                  opposite_signal: bool = False) -> ExitDecision:
+    """Evaluate emergency, trailing-profit and time-based paper exits."""
+    policy.validate()
+    if now_ms < position.opened_at_ms:
+        return ExitDecision(True, "INVALID_TIME_ORDER")
+    loss_limit = position.entry_notional * policy.emergency_loss_pct / HUNDRED
+    if position.unrealized_pnl <= -loss_limit:
+        return ExitDecision(True, "EMERGENCY_LOSS_LIMIT")
+    if opposite_signal:
+        return ExitDecision(True, "OPPOSITE_MOMENTUM_SIGNAL")
+    if policy.trailing_enabled and position.best_favorable_price is not None:
+        entry = position.entry_price
+        best = position.best_favorable_price
+        favorable_pct = (
+            (best - entry) / entry * HUNDRED
+            if position.direction == "LONG"
+            else (entry - best) / entry * HUNDRED
+        )
+        if favorable_pct >= policy.trailing_activation_pct:
+            if position.direction == "LONG":
+                trigger = best * (Decimal("1") - policy.trailing_distance_pct / HUNDRED)
+                if position.mark_price <= trigger:
+                    return ExitDecision(True, "TRAILING_PROFIT_RETRACE")
+            else:
+                trigger = best * (Decimal("1") + policy.trailing_distance_pct / HUNDRED)
+                if position.mark_price >= trigger:
+                    return ExitDecision(True, "TRAILING_PROFIT_RETRACE")
+    if now_ms - position.opened_at_ms >= policy.max_holding_ms:
+        return ExitDecision(True, "MAX_HOLDING_TIME")
+    return ExitDecision(False, "HOLD")

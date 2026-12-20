@@ -68,6 +68,7 @@ class PaperPosition:
     margin_used: Decimal
     opened_at_ms: int
     funding_total: Decimal = ZERO
+    best_favorable_price: Decimal | None = None
 
     @property
     def unrealized_pnl(self) -> Decimal:
@@ -163,7 +164,7 @@ class PaperPortfolio:
             self.halted, self.halt_reason = True, "MAX_DAILY_LOSS"
         elif drawdown >= drawdown_limit:
             self.halted, self.halt_reason = True, "MAX_DRAWDOWN"
-        if self.halted:
+        if self.halted and not allow_halted:
             raise PortfolioError(f"CIRCUIT_BREAKER_TRIGGERED:{self.halt_reason}")
 
     def open_position(self, quote: ExecutionQuote, *, direction: str,
@@ -195,11 +196,18 @@ class PaperPortfolio:
             quantity_base=quantity, entry_price=fill.fill_price, mark_price=fill.fill_price,
             entry_notional=fill.notional, entry_fee=fill.fee, leverage=lev,
             margin_used=margin, opened_at_ms=now_ms,
+            best_favorable_price=fill.fill_price,
         )
         self._next_id += 1
         self.cash_balance -= fill.fee
         self.positions[position.position_id] = position
-        self._risk_check(now_ms)
+        try:
+            self._risk_check(now_ms)
+        except PortfolioError:
+            # Roll back an entry if its fee alone trips a configured loss limit.
+            del self.positions[position.position_id]
+            self.cash_balance += fill.fee
+            raise
         return position
 
     def mark_prices(self, prices: Mapping[str, Decimal], *, now_ms: int) -> Decimal:
@@ -207,6 +215,12 @@ class PaperPortfolio:
         for position in self.positions.values():
             if position.symbol in prices:
                 position.mark_price = _dec(prices[position.symbol], "mark_price", positive=True)
+                if position.best_favorable_price is None:
+                    position.best_favorable_price = position.mark_price
+                elif position.direction == "LONG":
+                    position.best_favorable_price = max(position.best_favorable_price, position.mark_price)
+                else:
+                    position.best_favorable_price = min(position.best_favorable_price, position.mark_price)
         self._risk_check(now_ms, allow_halted=True)
         return self.equity
 
@@ -254,6 +268,8 @@ class PaperPortfolio:
         return trade
 
     def reset_circuit_breaker(self, *, acknowledge_risk: bool = False) -> None:
+        if self.positions:
+            raise PortfolioError("CLOSE_OPEN_POSITIONS_BEFORE_RESET")
         if not acknowledge_risk:
             raise PortfolioError("EXPLICIT_RISK_ACKNOWLEDGEMENT_REQUIRED")
         self.halted = False
@@ -326,6 +342,8 @@ class PaperPortfolio:
             for name in ("quantity_base", "entry_price", "mark_price", "entry_notional",
                          "entry_fee", "leverage", "margin_used", "funding_total"):
                 values[name] = Decimal(values[name])
+            if values.get("best_favorable_price") is not None:
+                values["best_favorable_price"] = Decimal(values["best_favorable_price"])
             positions[key] = PaperPosition(**values)
         trades = []
         for raw in data["closed_trades"]:

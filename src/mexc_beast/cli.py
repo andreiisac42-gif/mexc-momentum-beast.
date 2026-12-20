@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 
 from mexc_beast import __version__
 from mexc_beast.core.config import load_config
+from mexc_beast.exchange.mexc.contract_specs import MexcContractSpec
 from mexc_beast.exchange.mexc.depth_stream import MexcDepthStream, MexcStreamError
 from mexc_beast.exchange.mexc.public_client import (
     MexcPublicAPIError,
@@ -20,6 +21,10 @@ from mexc_beast.market.candles import (
     parse_mexc_klines,
 )
 from mexc_beast.market.momentum_scanner import scan_momentum_candidates
+from mexc_beast.market.order_book import OrderBook
+from mexc_beast.paper.engine import PaperEngineConfig, PaperTradingEngine, build_execution_quote
+from mexc_beast.paper.live import run_paper_cycle
+from mexc_beast.paper.portfolio import PaperPortfolio, PortfolioConfig
 from mexc_beast.market.scanner import (
     build_scan_rows,
     filter_scan_rows,
@@ -135,10 +140,121 @@ def run_market_data(config, symbol: str) -> int:
     return 1 if failed else 0
 
 
+def load_paper_portfolio(path: Path, initial_balance: Decimal, config) -> PaperPortfolio:
+    if path.exists():
+        return PaperPortfolio.load(path)
+    portfolio_config = PortfolioConfig(
+        max_positions=config.max_positions,
+        max_leverage=Decimal(config.max_leverage),
+        max_position_notional=initial_balance * Decimal("0.15"),
+        max_gross_exposure=initial_balance * config.total_exposure,
+        max_daily_loss_pct=config.daily_loss * Decimal("100"),
+        max_drawdown_pct=Decimal("10"),
+    )
+    return PaperPortfolio(initial_balance, config=portfolio_config)
+
+
+def run_paper_scan(config, args) -> int:
+    state_path = Path(args.paper_state)
+    portfolio = load_paper_portfolio(state_path, args.paper_balance, config)
+    engine = PaperTradingEngine(portfolio, PaperEngineConfig(
+        minimum_score=config.minimum_signal_score,
+        minimum_volume_ratio=args.min_volume_ratio,
+        position_equity_fraction=Decimal("0.10"),
+        leverage=Decimal(config.max_leverage),
+        maximum_spread_bps=args.max_spread_bps,
+    ))
+    client = MexcPublicClient(config.base_url, config.timeout)
+    result = run_paper_cycle(
+        client, engine, now_ms=int(time.time() * 1000),
+        min_turnover=args.min_turnover, max_spread_bps=args.max_spread_bps,
+        minimum_volume_ratio=args.min_volume_ratio, max_symbols=args.limit,
+    )
+    portfolio.save(state_path)
+    print("MEXC FUTURES PAPER SCAN")
+    print("Mode: PAPER ONLY / PUBLIC REST; no exchange orders are sent")
+    print(f"Active contracts: {result.active_contracts}; liquid: {result.liquid_candidates}; analysed: {result.analysed_symbols}")
+    print(f"Momentum signals: {result.momentum_signals}; exit decisions: {len(result.exit_decisions)}; entry decisions: {len(result.decisions)}")
+    for exit_result in result.exit_decisions:
+        if exit_result.trade:
+            print(f"{exit_result.position_id:<12} EXIT {exit_result.reason} netPnL={exit_result.trade.net_pnl:.4f} USDT")
+        else:
+            print(f"{exit_result.position_id:<12} EXIT PENDING {exit_result.reason}")
+    for symbol, decision in result.decisions:
+        if decision.accepted and decision.position:
+            print(f"{symbol:<18} OPENED {decision.position.direction:<5} id={decision.position.position_id} notional={decision.position.entry_notional:.4f} USDT")
+        else:
+            print(f"{symbol:<18} REJECTED {decision.reason}")
+    print(f"Equity: {portfolio.equity:.4f} USDT | cash: {portfolio.cash_balance:.4f} | used margin: {portfolio.used_margin:.4f} | unrealized PnL: {portfolio.unrealized_pnl:.4f}")
+    print(f"Open positions: {len(portfolio.positions)} | circuit breaker: {'HALTED: ' + str(portfolio.halt_reason) if portfolio.halted else 'OK'}")
+    print(f"State: {state_path}")
+    return 0
+
+
+def run_paper_status(config, args) -> int:
+    state_path = Path(args.paper_state)
+    if not state_path.exists():
+        print("Paper portfolio state does not exist yet. Run paper-scan first.")
+        return 1
+    portfolio = PaperPortfolio.load(state_path)
+    print("MEXC FUTURES PAPER PORTFOLIO")
+    print(f"Equity: {portfolio.equity:.4f} USDT | cash: {portfolio.cash_balance:.4f} | available: {portfolio.available_balance:.4f}")
+    print(f"Realized net PnL: {portfolio.realized_net_pnl:.4f} | unrealized PnL: {portfolio.unrealized_pnl:.4f}")
+    print(f"Gross exposure: {portfolio.gross_exposure:.4f} | used margin: {portfolio.used_margin:.4f}")
+    print(f"Circuit breaker: {'HALTED: ' + str(portfolio.halt_reason) if portfolio.halted else 'OK'}")
+    for position in portfolio.positions.values():
+        print(f"{position.position_id} {position.symbol} {position.direction} qty_base={position.quantity_base} entry={position.entry_price} mark={position.mark_price} uPnL={position.unrealized_pnl:.4f}")
+    print(f"Closed trades: {len(portfolio.closed_trades)}")
+    return 0
+
+
+def run_paper_close(config, args) -> int:
+    state_path = Path(args.paper_state)
+    if not state_path.exists():
+        raise ValueError("Paper portfolio state does not exist")
+    portfolio = PaperPortfolio.load(state_path)
+    selected = list(portfolio.positions.values()) if args.command == "paper-close-all" else [portfolio.positions.get(args.position_id)]
+    if any(item is None for item in selected):
+        raise ValueError("Paper position id not found")
+    if not selected:
+        print("No open paper positions.")
+        return 0
+    client = MexcPublicClient(config.base_url, config.timeout)
+    contracts = {str(item.get("symbol", "")).upper(): item for item in client.get_contracts()}
+    now_ms = int(time.time() * 1000)
+    for position in selected:
+        raw_spec = contracts.get(position.symbol)
+        if raw_spec is None:
+            raise ValueError(f"MEXC contract specification missing for {position.symbol}")
+        spec = MexcContractSpec.from_payload(raw_spec)
+        snapshot = client.get_order_book_depth(position.symbol, limit=1000)
+        book = OrderBook(position.symbol)
+        book.load_snapshot(snapshot, received_at_ms=int(time.time() * 1000))
+        quote = build_execution_quote(book, spec, now_ms=int(time.time() * 1000))
+        trade = portfolio.close_position(position.position_id, quote, now_ms=int(time.time() * 1000))
+        portfolio.save(state_path)
+        print(f"CLOSED {trade.position_id} {trade.symbol} {trade.direction} netPnL={trade.net_pnl:.4f} USDT")
+    portfolio.save(state_path)
+    print(f"Equity: {portfolio.equity:.4f} USDT | open positions: {len(portfolio.positions)}")
+    return 0
+
+
+
+def run_paper_reset_breaker(args) -> int:
+    state_path = Path(args.paper_state)
+    if not state_path.exists():
+        raise ValueError("Paper portfolio state does not exist")
+    portfolio = PaperPortfolio.load(state_path)
+    portfolio.reset_circuit_breaker(acknowledge_risk=args.acknowledge_risk)
+    portfolio.save(state_path)
+    print("Paper circuit breaker manually reset; explicit risk acknowledgement accepted.")
+    print(f"Equity: {portfolio.equity:.4f} USDT | open positions: {len(portfolio.positions)}")
+    return 0
+
 def main() -> int:
     parser = argparse.ArgumentParser(prog="mexc-beast")
     parser.add_argument(
-        "command", choices=("status", "config-check", "market-scan", "momentum-scan", "market-data", "ws-soak")
+        "command", choices=("status", "config-check", "market-scan", "momentum-scan", "market-data", "ws-soak", "paper-scan", "paper-status", "paper-close", "paper-close-all", "paper-reset-breaker")
     )
     parser.add_argument("--config", default="config/default.toml")
     parser.add_argument("--min-turnover", type=Decimal, default=Decimal("100000"))
@@ -149,14 +265,22 @@ def main() -> int:
     parser.add_argument("--symbols", default="BTC_USDT", help="Comma-separated MEXC Futures symbols")
     parser.add_argument("--duration-seconds", type=float, default=60.0)
     parser.add_argument("--max-reconnects", type=int, default=5)
+    parser.add_argument("--paper-state", default="reports/paper_portfolio.json")
+    parser.add_argument("--paper-balance", type=Decimal, default=Decimal("1000"))
+    parser.add_argument("--position-id", default="")
+    parser.add_argument("--acknowledge-risk", action="store_true")
     args = parser.parse_args()
 
     if args.limit < 1 or args.limit > 100:
         parser.error("--limit must be between 1 and 100")
-    if args.command == "momentum-scan" and args.limit > 20:
+    if args.command in {"momentum-scan", "paper-scan"} and args.limit > 20:
         parser.error("momentum-scan --limit must be between 1 and 20")
     if not args.min_volume_ratio.is_finite() or args.min_volume_ratio <= 0:
         parser.error("--min-volume-ratio must be positive and finite")
+    if not args.paper_balance.is_finite() or args.paper_balance <= 0:
+        parser.error("--paper-balance must be positive and finite")
+    if args.command == "paper-close" and not args.position_id:
+        parser.error("paper-close requires --position-id")
     if args.duration_seconds <= 0:
         parser.error("--duration-seconds must be positive")
     if args.max_reconnects < 0:
@@ -184,6 +308,14 @@ def main() -> int:
             )
         elif args.command == "market-data":
             return run_market_data(config, args.symbol.strip().upper())
+        elif args.command == "paper-scan":
+            return run_paper_scan(config, args)
+        elif args.command == "paper-status":
+            return run_paper_status(config, args)
+        elif args.command in {"paper-close", "paper-close-all"}:
+            return run_paper_close(config, args)
+        elif args.command == "paper-reset-breaker":
+            return run_paper_reset_breaker(args)
         else:
             symbols = [item.strip().upper() for item in args.symbols.split(",") if item.strip()]
             stream = MexcDepthStream(

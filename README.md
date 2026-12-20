@@ -14,6 +14,14 @@
 - Paper portfolio ledger: позиции LONG/SHORT, маржа, комиссии, funding, realized/unrealized PnL.
 - Ограничения количества позиций, плеча, размера и общей экспозиции; дневной loss limit, drawdown circuit breaker.
 - Атомарное сохранение и fail-closed восстановление состояния портфеля.
+- Координатор paper-входа: одновременно требует согласованности четырёх таймфреймов, объёмного порога, свежего стакана и подтверждения order flow.
+- Размер позиции рассчитывается от equity и risk budget; высокий signal score не увеличивает размер позиции.
+- Сопровождение позиции: аварийный лимит потерь, trailing-profit retrace и ограничение максимального времени удержания.
+- При срабатывании circuit breaker новые входы блокируются и цикл пытается закрыть все позиции по свежим котировкам.
+- Контрактный множитель `contractSize`, `minVol`, `volUnit` и `maxVol` берутся из публичной спецификации MEXC; объём округляется вниз к допустимому шагу.
+- Глубина стакана переводится из контрактов в USDT notional с учётом `contractSize`; при отсутствии корректной спецификации вход блокируется.
+- Исторический Min1 replay с исполнением на следующем open, комиссиями, slippage, аварийным выходом и trailing-profit.
+- Walk-forward оценка по непересекающимся временным фолдам; отчёт включает net PnL, fees, win rate, profit factor и drawdown.
 - Автоматические тесты.
 
 ## Установка и тесты
@@ -30,9 +38,28 @@ python -m unittest discover -s tests -v
 python -m mexc_beast market-scan
 python -m mexc_beast momentum-scan --limit 10
 python -m mexc_beast ws-soak --symbols BTC_USDT --duration-seconds 120
+python -m mexc_beast paper-scan --limit 5
+python -m mexc_beast paper-status
+python -m mexc_beast paper-close --position-id P00000001
+python -m mexc_beast paper-close-all
+python -m mexc_beast paper-reset-breaker --acknowledge-risk
 ```
 
 Python 3.11+. Runtime использует Python standard library и websocket-client. Для публичных endpoints API-ключи не требуются.
+
+## Paper runtime commands
+
+- `paper-scan` performs one bounded public REST scan, manages existing exits first, then opens eligible paper positions.
+- `paper-status` reports equity, margin, exposure, PnL, open positions and circuit-breaker state.
+- `paper-close` closes one paper position against a fresh MEXC depth snapshot.
+- `paper-close-all` attempts to close all open paper positions, including when the entry circuit breaker is latched.
+- `paper-reset-breaker --acknowledge-risk` manually resets the latched breaker after the operator reviews the account state.
+
+The portfolio state defaults to `reports/paper_portfolio.json`; override it with `--paper-state`. The initial virtual balance defaults to 1000 USDT and can be set with `--paper-balance` when creating a new state file.
+
+## Paper signal execution
+
+`mexc_beast.paper.engine.PaperTradingEngine` связывает готовый мульти-таймфреймовый сигнал, метрики стакана и исполнимую котировку. Вход разрешается только при совпадении символов, достаточном score/volume, свежих метриках и согласованном order flow. Размер позиции определяется фиксированной долей equity и лимитами портфеля, а не величиной score. Вход требует `MexcContractSpec`; контрактный объём округляется вниз по `volUnit`, а глубина стакана пересчитывается через `contractSize`.
 
 ## Paper portfolio API
 
@@ -46,6 +73,10 @@ Python 3.11+. Runtime использует Python standard library и websocket-
 - `funding_cashflow` — signed cashflow по funding rate: отрицательное значение означает оплату, положительное — получение.
 
 Количество передаётся в base units. Глубина стакана для impact должна быть заранее переведена в USDT notional с учётом contract multiplier MEXC. Сырые contract counts нельзя использовать как USDT-глубину. Модуль не отправляет реальные ордера. Все количества задаются в base units; перевод MEXC contract count в base units обязан учитывать contract multiplier.
+
+## Historical research API
+
+`mexc_beast.research.backtest.run_replay` принимает проверенный Min1 ряд и timestamped `ReplaySignal`; сигнал на закрытии свечи исполняется не раньше следующего открытия. `walk_forward_replay` измеряет стратегию на последовательных out-of-sample фолдах. Модель использует фиксированные taker fee и slippage; историческая глубина стакана, funding settlements и liquidation tiers в OHLC replay не симулируются, поэтому результаты являются исследовательской оценкой, а не обещанием доходности.
 
 ## Следующие этапы
 

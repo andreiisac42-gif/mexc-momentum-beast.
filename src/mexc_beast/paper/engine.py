@@ -1,0 +1,188 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from decimal import Decimal
+from typing import Mapping
+
+from mexc_beast.exchange.mexc.contract_specs import MexcContractSpec, ContractSpecError
+from mexc_beast.market.order_book import OrderBook
+from mexc_beast.market.order_flow import (
+    OrderFlowMetrics, confirm_momentum_with_order_flow,
+)
+from mexc_beast.paper.execution import ExecutionQuote, PaperExecutionError
+from mexc_beast.paper.exits import ExitPolicy, evaluate_exit
+from mexc_beast.paper.portfolio import (
+    ClosedTrade, PaperPortfolio, PaperPosition, PortfolioError,
+)
+from mexc_beast.strategies.multitimeframe import MomentumSignal
+
+ZERO = Decimal("0")
+ONE = Decimal("1")
+
+
+def build_execution_quote(book: OrderBook, contract_spec: MexcContractSpec, *, now_ms: int, depth_levels: int = 10) -> ExecutionQuote:
+    """Convert a fresh contract-count book into a base-unit/USDT paper quote."""
+    if book.symbol != contract_spec.symbol:
+        raise PaperExecutionError("ORDER_BOOK_CONTRACT_SPEC_MISMATCH")
+    if not 1 <= depth_levels <= 100:
+        raise PaperExecutionError("depth_levels must be between 1 and 100")
+    if not book.is_fresh(now_ms):
+        raise PaperExecutionError("STALE_OR_UNSYNCHRONIZED_ORDER_BOOK")
+    best_bid, best_ask = book.best_bid, book.best_ask
+    if best_bid is None or best_ask is None or best_ask[0] <= best_bid[0]:
+        raise PaperExecutionError("INVALID_OR_CROSSED_ORDER_BOOK")
+    bids = sorted(book.bids.items(), key=lambda item: item[0], reverse=True)[:depth_levels]
+    asks = sorted(book.asks.items(), key=lambda item: item[0])[:depth_levels]
+    bid_notional = sum((qty * contract_spec.contract_size * price for price, qty in bids), ZERO)
+    ask_notional = sum((qty * contract_spec.contract_size * price for price, qty in asks), ZERO)
+    if bid_notional <= ZERO or ask_notional <= ZERO:
+        raise PaperExecutionError("EMPTY_CONVERTED_BOOK_DEPTH")
+    return ExecutionQuote(symbol=book.symbol, bid=best_bid[0], ask=best_ask[0],
+        observed_at_ms=book.received_at_ms, bid_depth_notional=bid_notional,
+        ask_depth_notional=ask_notional, synchronized=book.synchronized)
+
+
+@dataclass(frozen=True, slots=True)
+class PaperEngineConfig:
+    minimum_score: int = 75
+    minimum_volume_ratio: Decimal = Decimal("1.5")
+    position_equity_fraction: Decimal = Decimal("0.10")
+    leverage: Decimal = Decimal("2")
+    maximum_spread_bps: Decimal = Decimal("30")
+    minimum_abs_imbalance: Decimal = Decimal("0.10")
+    maximum_book_age_ms: int = 2_000
+
+    def validate(self) -> None:
+        if not 1 <= self.minimum_score <= 100:
+            raise ValueError("minimum_score must be between 1 and 100")
+        for name in ("minimum_volume_ratio", "position_equity_fraction", "leverage",
+                     "maximum_spread_bps", "minimum_abs_imbalance"):
+            value = getattr(self, name)
+            if not value.is_finite() or value <= ZERO:
+                raise ValueError(f"{name} must be positive and finite")
+        if self.position_equity_fraction > ONE:
+            raise ValueError("position_equity_fraction cannot exceed 1")
+        if self.minimum_abs_imbalance > ONE:
+            raise ValueError("minimum_abs_imbalance cannot exceed 1")
+        if self.maximum_book_age_ms < 1:
+            raise ValueError("maximum_book_age_ms must be positive")
+
+
+@dataclass(frozen=True, slots=True)
+class PaperExitExecution:
+    position_id: str
+    reason: str
+    trade: ClosedTrade | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class PaperEntryDecision:
+    accepted: bool
+    reason: str
+    position: PaperPosition | None = None
+    target_notional: Decimal = ZERO
+
+
+class PaperTradingEngine:
+    """Fail-closed coordinator from aligned research signal to paper position."""
+
+    def __init__(self, portfolio: PaperPortfolio,
+                 config: PaperEngineConfig = PaperEngineConfig()) -> None:
+        config.validate()
+        self.portfolio = portfolio
+        self.config = config
+
+    def evaluate_entry(self, signal: MomentumSignal, metrics: OrderFlowMetrics,
+                       quote: ExecutionQuote, *, contract_spec: MexcContractSpec,
+                       now_ms: int) -> PaperEntryDecision:
+        cfg = self.config
+        if signal.symbol != quote.symbol or signal.symbol != metrics.symbol or signal.symbol != contract_spec.symbol:
+            return PaperEntryDecision(False, "SYMBOL_MISMATCH")
+        if signal.direction not in {"LONG", "SHORT"}:
+            return PaperEntryDecision(False, "INVALID_SIGNAL_DIRECTION")
+        if signal.score < cfg.minimum_score:
+            return PaperEntryDecision(False, "SIGNAL_SCORE_BELOW_MINIMUM")
+        if signal.volume_ratio < cfg.minimum_volume_ratio:
+            return PaperEntryDecision(False, "VOLUME_RATIO_BELOW_MINIMUM")
+        age = now_ms - metrics.received_at_ms
+        if age < 0 or age > cfg.maximum_book_age_ms:
+            return PaperEntryDecision(False, "STALE_ORDER_FLOW_METRICS")
+        if quote.observed_at_ms > now_ms or now_ms - quote.observed_at_ms > cfg.maximum_book_age_ms:
+            return PaperEntryDecision(False, "STALE_EXECUTION_QUOTE")
+        if not quote.synchronized:
+            return PaperEntryDecision(False, "UNSYNCHRONIZED_EXECUTION_QUOTE")
+        confirmation = confirm_momentum_with_order_flow(
+            signal.direction, metrics,
+            minimum_abs_imbalance=cfg.minimum_abs_imbalance,
+            maximum_spread_bps=cfg.maximum_spread_bps,
+        )
+        if not confirmation.confirmed:
+            return PaperEntryDecision(False, confirmation.reason)
+
+        mid = (quote.bid + quote.ask) / Decimal("2")
+        if mid <= ZERO or quote.ask <= quote.bid:
+            return PaperEntryDecision(False, "INVALID_EXECUTION_QUOTE")
+        # Keep position sizing independent from signal score: score is a gate,
+        # not a reason to increase leverage or capital at risk.
+        equity_budget = self.portfolio.equity * cfg.position_equity_fraction
+        exposure_room = self.portfolio.config.max_gross_exposure - self.portfolio.gross_exposure
+        margin_room = max(ZERO, self.portfolio.available_balance) * cfg.leverage
+        target = min(
+            equity_budget,
+            self.portfolio.config.max_position_notional,
+            exposure_room,
+            margin_room,
+        )
+        # A small buffer covers spread, fees and slippage between sizing and fill.
+        target *= Decimal("0.98")
+        if target <= ZERO:
+            return PaperEntryDecision(False, "NO_AVAILABLE_RISK_BUDGET")
+        try:
+            _, quantity = contract_spec.quantity_for_notional(target, mid)
+        except ContractSpecError as exc:
+            return PaperEntryDecision(False, str(exc))
+        try:
+            position = self.portfolio.open_position(
+                quote, direction=signal.direction, quantity_base=quantity,
+                leverage=cfg.leverage, now_ms=now_ms,
+            )
+        except (PortfolioError, PaperExecutionError) as exc:
+            return PaperEntryDecision(False, str(exc))
+        return PaperEntryDecision(True, "PAPER_POSITION_OPENED", position, position.entry_notional)
+    def manage_exits(self, quotes: Mapping[str, ExecutionQuote], *, now_ms: int,
+                     policy: ExitPolicy = ExitPolicy(),
+                     opposite_signals: Mapping[str, bool] | None = None) -> tuple[PaperExitExecution, ...]:
+        """Mark positions and execute protective exits using fresh paper quotes.
+
+        A latched portfolio circuit breaker attempts to flatten every position;
+        missing or stale quotes leave the position open and the breaker latched.
+        """
+        policy.validate()
+        fresh_quotes = {symbol: quote for symbol, quote in quotes.items()
+                        if quote.synchronized and 0 <= now_ms - quote.observed_at_ms <= self.portfolio.config.execution.stale_after_ms}
+        marks = {symbol: (quote.bid + quote.ask) / Decimal("2") for symbol, quote in fresh_quotes.items()}
+        try:
+            self.portfolio.mark_prices(marks, now_ms=now_ms)
+        except PortfolioError:
+            if not self.portfolio.halted:
+                raise
+        results: list[PaperExitExecution] = []
+        for position in list(self.portfolio.positions.values()):
+            if self.portfolio.halted:
+                reason, should_exit = "CIRCUIT_BREAKER_FLATTEN", True
+            else:
+                decision = evaluate_exit(position, now_ms=now_ms, policy=policy,
+                    opposite_signal=bool((opposite_signals or {}).get(position.symbol, False)))
+                reason, should_exit = decision.reason, decision.should_exit
+            if not should_exit:
+                continue
+            quote = fresh_quotes.get(position.symbol)
+            if quote is None:
+                results.append(PaperExitExecution(position.position_id, reason + ":NO_FRESH_QUOTE"))
+                continue
+            try:
+                trade = self.portfolio.close_position(position.position_id, quote, now_ms=now_ms)
+                results.append(PaperExitExecution(position.position_id, reason, trade))
+            except (PortfolioError, PaperExecutionError) as exc:
+                results.append(PaperExitExecution(position.position_id, reason + ":" + str(exc)))
+        return tuple(results)

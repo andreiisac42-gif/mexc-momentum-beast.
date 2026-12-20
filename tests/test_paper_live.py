@@ -1,0 +1,98 @@
+import unittest
+from decimal import Decimal
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from mexc_beast.paper.engine import PaperTradingEngine
+from mexc_beast.paper.execution import ExecutionQuote
+from mexc_beast.paper.live import run_paper_cycle
+from mexc_beast.paper.portfolio import PaperPortfolio
+from mexc_beast.strategies.multitimeframe import MomentumSignal, TimeframeMomentum
+
+NOW = 1_800_000_000_000
+
+
+class FakeClient:
+    def __init__(self, contract_override=None):
+        contract = {
+            "symbol": "BTC_USDT", "state": 0, "futureType": 1, "type": 1,
+            "quoteCoin": "USDT", "settleCoin": "USDT",
+            "contractSize": "0.0001", "minVol": "1", "volUnit": "1",
+            "maxVol": "1000000",
+        }
+        if contract_override:
+            contract.update(contract_override)
+        self.contracts = [contract]
+
+    def get_contracts(self):
+        return self.contracts
+
+    def get_tickers(self):
+        return [{"symbol": "BTC_USDT", "lastPrice": "100.1", "bid1": "100",
+                 "ask1": "100.2", "amount24": "1000000",
+                 "fundingRate": "0", "holdVol": "1000",
+                 "riseFallRate": "0.01"}]
+
+    def get_klines(self, symbol, interval):
+        raise AssertionError("K-lines are patched in this unit test")
+
+    def get_order_book_depth(self, symbol, limit=1000):
+        return {"data": {"version": 1, "timestamp": NOW,
+                         "bids": [["100", "10000"]],
+                         "asks": [["100.2", "5000"]]}}
+
+
+def fake_scan(with_signal=True):
+    frames = tuple(TimeframeMomentum(x, Decimal("0.5"), "LONG", True)
+                   for x in ("Min1", "Min5", "Min15", "Min60"))
+    sig = MomentumSignal("BTC_USDT", "LONG", 95, frames, Decimal("2"),
+                         ("ALL_TIMEFRAMES_ALIGNED",))
+    item = SimpleNamespace(symbol="BTC_USDT", signal=sig, rejection_reasons=())
+    return SimpleNamespace(signals=(item,) if with_signal else (),
+                           items=(item,) if with_signal else ())
+
+
+class PaperLiveCycleTests(unittest.TestCase):
+    def test_public_cycle_opens_position_when_all_gates_pass(self):
+        client = FakeClient()
+        engine = PaperTradingEngine(PaperPortfolio(Decimal("1000")))
+        with patch("mexc_beast.paper.live.scan_momentum_candidates",
+                   return_value=fake_scan()):
+            result = run_paper_cycle(client, engine, now_ms=NOW)
+        self.assertEqual(result.active_contracts, 1)
+        self.assertEqual(result.momentum_signals, 1)
+        self.assertTrue(result.decisions[0][1].accepted)
+
+    def test_missing_contract_size_rejects_symbol(self):
+        client = FakeClient({"contractSize": None})
+        engine = PaperTradingEngine(PaperPortfolio(Decimal("1000")))
+        with patch("mexc_beast.paper.live.scan_momentum_candidates",
+                   return_value=fake_scan()):
+            result = run_paper_cycle(client, engine, now_ms=NOW)
+        self.assertFalse(result.decisions[0][1].accepted)
+        self.assertIn("MARKET_INPUT_REJECTED", result.decisions[0][1].reason)
+
+    def test_existing_position_is_managed_before_new_entries(self):
+        portfolio = PaperPortfolio(Decimal("1000"))
+        portfolio.open_position(ExecutionQuote("BTC_USDT", Decimal("100"), Decimal("100.2"), NOW,
+            Decimal("100000"), Decimal("100000"), True), direction="LONG",
+            quantity_base=Decimal("1"), leverage=Decimal("2"), now_ms=NOW)
+        engine = PaperTradingEngine(portfolio)
+        with patch("mexc_beast.paper.live.scan_momentum_candidates", return_value=fake_scan(False)):
+            result = run_paper_cycle(FakeClient(), engine, now_ms=NOW + 14_400_001)
+        self.assertEqual(result.exit_decisions[0].reason, "MAX_HOLDING_TIME")
+        self.assertEqual(len(portfolio.positions), 0)
+        self.assertEqual(len(portfolio.closed_trades), 1)
+
+    def test_no_momentum_signal_does_not_fetch_orderbook_or_open(self):
+        client = FakeClient()
+        engine = PaperTradingEngine(PaperPortfolio(Decimal("1000")))
+        with patch("mexc_beast.paper.live.scan_momentum_candidates",
+                   return_value=fake_scan(False)):
+            result = run_paper_cycle(client, engine, now_ms=NOW)
+        self.assertEqual(result.decisions, ())
+        self.assertEqual(len(engine.portfolio.positions), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
