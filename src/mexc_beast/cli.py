@@ -260,18 +260,20 @@ def run_paper_loop(config, args, *, aggressive: bool = False) -> int:
     try:
         while time.monotonic() < deadline:
             try:
+                cycle_started = time.monotonic()
                 result = run_paper_cycle(
                     client, engine, now_ms=int(time.time() * 1000),
                     min_turnover=min(args.min_turnover, Decimal("25000")) if aggressive else args.min_turnover,
                     max_spread_bps=min(args.max_spread_bps, Decimal("20")) if aggressive else args.max_spread_bps,
                     minimum_volume_ratio=Decimal("0.35") if aggressive else args.min_volume_ratio,
-                    max_symbols=max(args.limit, 20) if aggressive else args.limit,
+                    max_symbols=min(args.limit, 10) if aggressive else args.limit,
                     aggressive_mode=aggressive,
                     manage_existing_positions=False,
                     funding_poll_interval_seconds=60.0,
                 )
                 opened_count = sum(1 for _, decision in result.decisions if decision.accepted)
-                print(f"Cycle {cycles + 1}: signals={result.momentum_signals}, exits={len(result.exit_decisions)}, entries_opened={opened_count}, entry_attempts={len(result.decisions)}, open={len(portfolio.positions)}, equity={portfolio.equity:.4f} USDT")
+                cycle_elapsed = time.monotonic() - cycle_started
+                print(f"Cycle {cycles + 1}: elapsed={cycle_elapsed:.1f}s signals={result.momentum_signals}, exits={len(result.exit_decisions)}, entries_opened={opened_count}, entry_attempts={len(result.decisions)}, open={len(portfolio.positions)}, equity={portfolio.equity:.4f} USDT")
                 for exit_result in result.exit_decisions:
                     if exit_result.trade:
                         print(f"  EXIT {exit_result.position_id} {exit_result.reason} net={exit_result.trade.net_pnl:.4f} USDT")
@@ -294,7 +296,8 @@ def run_paper_loop(config, args, *, aggressive: bool = False) -> int:
             cycles += 1
             remaining = deadline - time.monotonic()
             if remaining > 0:
-                time.sleep(min(args.interval_seconds, remaining))
+                scan_pause = min(args.interval_seconds, 2.0) if aggressive else args.interval_seconds
+                time.sleep(min(scan_pause, remaining))
     finally:
         monitor_stop.set()
         monitor_thread.join(timeout=6.0)
