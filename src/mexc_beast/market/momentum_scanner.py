@@ -46,10 +46,13 @@ def scan_momentum_candidates(
     max_symbols: int = 10,
     allow_three_timeframe_alignment: bool = False,
 ) -> MomentumScanResult:
-    """Evaluate a bounded list of liquid MEXC contracts using public closed candles.
+    """Evaluate liquid MEXC contracts with a globally bounded candle worker pool.
 
-    Requests are deliberately sequential and bounded. Any missing, stale, malformed,
-    or inconsistent timeframe data rejects that symbol; no partial signal is emitted.
+    All symbol/timeframe requests share one fixed-size executor. This keeps
+    network concurrency bounded while allowing the scan to progress across
+    symbols instead of waiting for each symbol's four intervals in turn.
+    Missing, stale, malformed, or inconsistent timeframe data rejects a symbol;
+    no partial signal is emitted.
     """
     if not 1 <= max_symbols <= 20:
         raise ValueError("max_symbols must be between 1 and 20")
@@ -58,22 +61,25 @@ def scan_momentum_candidates(
     selected = rows[:max_symbols]
     results: list[MomentumScanItem] = []
 
-    for row in selected:
-        by_interval = {}
-        rejection: tuple[str, ...] = ()
-        # The four independent timeframe requests are the latency bottleneck.
-        # Fetch them concurrently, but keep the worker count fixed and small so
-        # scanning more symbols cannot create an unbounded request burst.
-        with ThreadPoolExecutor(max_workers=len(MOMENTUM_INTERVALS)) as executor:
-            pending = {
-                interval: executor.submit(fetch_klines, row.symbol, interval)
-                for interval in MOMENTUM_INTERVALS
-            }
-            # Consume in canonical interval order for deterministic rejection
-            # reasons even when network requests complete in a different order.
+    # One shared pool bounds total in-flight HTTP requests across the
+    # entire scan (not four new workers for each symbol).
+    with ThreadPoolExecutor(max_workers=len(MOMENTUM_INTERVALS)) as executor:
+        pending = {
+            (row.symbol, interval): executor.submit(
+                fetch_klines, row.symbol, interval
+            )
+            for row in selected
+            for interval in MOMENTUM_INTERVALS
+        }
+
+        for row in selected:
+            by_interval = {}
+            rejection: tuple[str, ...] = ()
+            # Read in stable timeframe order so results do not depend on which
+            # network request happened to finish first.
             for interval in MOMENTUM_INTERVALS:
                 try:
-                    payload = pending[interval].result()
+                    payload = pending[(row.symbol, interval)].result()
                     by_interval[interval] = parse_mexc_klines(
                         row.symbol, interval, payload
                     )
@@ -84,24 +90,24 @@ def scan_momentum_candidates(
                     rejection = (f"{interval}_INVALID_CANDLE_PAYLOAD",)
                     break
 
-        if rejection:
-            results.append(MomentumScanItem(
-                row.symbol, row.turnover_24h, row.spread_bps, None, rejection
-            ))
-            continue
+            if rejection:
+                results.append(MomentumScanItem(
+                    row.symbol, row.turnover_24h, row.spread_bps, None, rejection
+                ))
+                continue
 
-        evaluation = evaluate_momentum(
-            row.symbol,
-            by_interval,
-            now_seconds=now_seconds,
-            minimum_score=minimum_score,
-            minimum_volume_ratio=minimum_volume_ratio,
-            allow_three_timeframe_alignment=allow_three_timeframe_alignment,
-        )
-        results.append(MomentumScanItem(
-            row.symbol, row.turnover_24h, row.spread_bps,
-            evaluation.signal, evaluation.rejection_reasons,
-        ))
+            evaluation = evaluate_momentum(
+                row.symbol,
+                by_interval,
+                now_seconds=now_seconds,
+                minimum_score=minimum_score,
+                minimum_volume_ratio=minimum_volume_ratio,
+                allow_three_timeframe_alignment=allow_three_timeframe_alignment,
+            )
+            results.append(MomentumScanItem(
+                row.symbol, row.turnover_24h, row.spread_bps,
+                evaluation.signal, evaluation.rejection_reasons,
+            ))
 
     results.sort(
         key=lambda item: (
