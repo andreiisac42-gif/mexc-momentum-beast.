@@ -149,11 +149,6 @@ class MexcPositionMonitor:
                         stream_thread = threading.Thread(
                             target=self._run_stream,
                             args=(stream, stream_stop),
-                            kwargs={
-                                "duration_seconds": 86_400.0,
-                                "max_reconnects": 10_000,
-                                "on_book_update": self._manage_book,
-                            },
                             name="mexc-paper-position-ws",
                             daemon=True,
                         )
