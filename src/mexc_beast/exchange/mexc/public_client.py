@@ -23,7 +23,7 @@ class MexcPublicClient:
             headers={
                 "Accept": "application/json",
                 "Accept-Language": "en",
-                "User-Agent": "mexc-momentum-beast/0.11.0",
+                "User-Agent": "mexc-momentum-beast/0.12.0",
             },
             method="GET",
         )
