@@ -194,7 +194,8 @@ class PaperTradingEngine:
 
     def manage_exits(self, quotes: Mapping[str, ExecutionQuote], *, now_ms: int,
                      policy: ExitPolicy = ExitPolicy(),
-                     opposite_signals: Mapping[str, bool] | None = None) -> tuple[PaperExitExecution, ...]:
+                     opposite_signals: Mapping[str, bool] | None = None,
+                     position_ids: set[str] | None = None) -> tuple[PaperExitExecution, ...]:
         """Mark positions and execute protective exits using fresh paper quotes.
 
         A latched portfolio circuit breaker attempts to flatten every position;
@@ -211,6 +212,8 @@ class PaperTradingEngine:
                 raise
         results: list[PaperExitExecution] = []
         for position in list(self.portfolio.positions.values()):
+            if position_ids is not None and position.position_id not in position_ids:
+                continue
             if self.portfolio.halted:
                 reason, should_exit = "CIRCUIT_BREAKER_FLATTEN", True
             else:
