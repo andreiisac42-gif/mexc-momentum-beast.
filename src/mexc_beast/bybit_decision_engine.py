@@ -134,8 +134,11 @@ def build_bybit_decision(
     selected_tier = next(
         (tier for tier in valid_tiers if combined_value <= tier[0]), None
     )
+    # If the unconstrained candidate exceeds the largest tier, try sizing it
+    # down to the remaining capacity of that tier rather than submitting an
+    # oversized order or rejecting a safely reducible candidate.
     if selected_tier is None:
-        return BybitDecision(row.symbol, "NO_TRADE", "RISK_TIER_POSITION_VALUE_EXCEEDED", None)
+        selected_tier = valid_tiers[-1]
     tier_limit, tier_max_leverage = selected_tier
     effective_max_leverage = min(
         effective_config.max_leverage, int(tier_max_leverage)
@@ -143,6 +146,8 @@ def build_bybit_decision(
     if effective_max_leverage < 1:
         return BybitDecision(row.symbol, "NO_TRADE", "RISK_TIER_LEVERAGE_INVALID", None)
     remaining_tier_notional = tier_limit - existing_symbol_notional
+    if remaining_tier_notional <= ZERO:
+        return BybitDecision(row.symbol, "NO_TRADE", "RISK_TIER_POSITION_VALUE_EXCEEDED", None)
     if plan.leverage > effective_max_leverage or (plan.notional or ZERO) > remaining_tier_notional:
         tier_config = replace(effective_config, max_leverage=effective_max_leverage)
         tier_args = dict(planner_args)
