@@ -25,6 +25,7 @@ class BybitSignalRow:
     atr_pct: Decimal | None = None
     regime_confidence: Decimal = Decimal("0")
     chart_alignment: int = 0
+    mark_price: Decimal | None = None
 
 
 def _signal_context(signal: MomentumSignal | None, candles: list[Candle]) -> tuple[Decimal | None, Decimal, int]:
@@ -90,6 +91,7 @@ def scan_bybit(
         if symbol not in instruments:
             continue
         last = _decimal(ticker.get("lastPrice"))
+        mark = _decimal(ticker.get("markPrice"))
         bid, ask = _decimal(ticker.get("bid1Price")), _decimal(ticker.get("ask1Price"))
         turnover = _decimal(ticker.get("turnover24h"))
         if min(last, bid, ask, turnover) <= 0 or bid >= ask:
@@ -97,7 +99,7 @@ def scan_bybit(
         spread = (ask - bid) / ((ask + bid) / 2) * Decimal("10000")
         if ((turnover >= minimum_turnover and spread <= maximum_spread_bps)
                 or symbol in watched):
-            candidates.append((symbol, last, turnover, spread))
+            candidates.append((symbol, last, turnover, spread, mark))
     candidates.sort(key=lambda item: (item[2], -item[3]), reverse=True)
     selected_by_symbol = {item[0]: item for item in candidates[:limit]}
     # Keep open bot-owned positions in the market-data set even when they fall
@@ -115,7 +117,7 @@ def scan_bybit(
                     loader, symbol, bybit_interval, 120
                 )
         output = []
-        for symbol, last, turnover, spread in selected:
+        for symbol, last, turnover, spread, mark in selected:
             candle_map = {}
             rejected = ()
             try:
@@ -148,7 +150,7 @@ def scan_bybit(
                 rejected = (f"MARKET_DATA_ERROR:{type(exc).__name__}",)
             output.append(BybitSignalRow(
                 symbol, last, turnover, spread, signal, rejected,
-                atr_pct, regime_confidence, chart_alignment,
+                atr_pct, regime_confidence, chart_alignment, mark if mark > 0 else None,
             ))
     return tuple(sorted(output, key=lambda row: (
         row.signal.score if row.signal else -1, row.turnover_24h
