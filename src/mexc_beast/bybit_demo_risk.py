@@ -25,6 +25,7 @@ class DemoRiskConfig:
     minimum_score: int = 75
     max_open_positions: int = 2
     max_daily_loss_pct: Decimal = Decimal("3")
+    enforce_daily_loss_stop: bool = True
     max_drawdown_pct: Decimal = Decimal("5")
 
 
@@ -116,7 +117,7 @@ def build_demo_order_plan(
         return _rejected(symbol, direction, "MAX_OPEN_POSITIONS_REACHED")
     if daily_loss_pct < ZERO or drawdown_pct < ZERO:
         return _rejected(symbol, direction, "INVALID_LOSS_METRICS")
-    if daily_loss_pct >= config.max_daily_loss_pct:
+    if config.enforce_daily_loss_stop and daily_loss_pct >= config.max_daily_loss_pct:
         return _rejected(symbol, direction, "DAILY_LOSS_LIMIT_REACHED")
     if drawdown_pct >= config.max_drawdown_pct:
         return _rejected(symbol, direction, "DRAWDOWN_LIMIT_REACHED")
