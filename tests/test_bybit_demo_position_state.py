@@ -206,5 +206,87 @@ class DemoPositionStateTests(unittest.TestCase):
 
 
 
+    def test_visible_partial_fill_reconciles_live_remainder_and_keeps_order_pending(self):
+        # cumExecQty is the total entry execution; live size may already be
+        # smaller after a partial close. Protection must cover the live remainder.
+        position = {
+            "symbol": "BTCUSDT", "side": "Buy", "size": "0.3",
+            "avgPrice": "100", "positionIdx": 0, "trailingStop": "0",
+        }
+        protective = [
+            {
+                "symbol": "BTCUSDT", "side": "Sell", "positionIdx": 0,
+                "stopOrderType": "StopLoss", "orderStatus": "UNTRIGGERED",
+                "reduceOnly": True, "closeOnTrigger": True,
+                "triggerBy": "MarkPrice", "qty": "0.3", "triggerPrice": "90",
+            },
+            {
+                "symbol": "BTCUSDT", "side": "Sell", "positionIdx": 0,
+                "stopOrderType": "TakeProfit", "orderStatus": "UNTRIGGERED",
+                "reduceOnly": True, "closeOnTrigger": True,
+                "triggerBy": "MarkPrice", "qty": "0.3", "triggerPrice": "110",
+            },
+        ]
+
+        class Public:
+            def get_instruments(self):
+                return []
+
+        class Private:
+            def get_wallet_balance(self):
+                return {
+                    "usdt_equity": Decimal("100"),
+                    "usdt_wallet_balance": Decimal("100"),
+                    "account_equity_usd": Decimal("100"),
+                    "account_wallet_balance_usd": Decimal("100"),
+                    "account_available_balance_usd": Decimal("100"),
+                    "usdt_unrealised_pnl": Decimal("0"),
+                }
+
+            def get_positions(self, symbol=None):
+                return [position] if symbol in (None, "BTCUSDT") else []
+
+            def get_open_orders(self):
+                return []
+
+            def get_active_protective_orders(self, symbol=None):
+                return protective if symbol in (None, "BTCUSDT") else []
+
+            def get_order_status_by_link_id(self, symbol, order_link_id):
+                return {"orderStatus": "PartiallyFilled", "cumExecQty": "0.5"}
+
+        class Ledger:
+            session_start_equity = Decimal("100")
+
+            def update(self, equity, *, account_equity_usd=None):
+                return Decimal("0"), Decimal("0")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            position_path = root / "positions.json"
+            pending_path = root / "pending.json"
+            owned = {}
+            pending = {"BTCUSDT": {
+                "direction": "LONG", "order_link_id": "beast-visible-partial-789",
+            }}
+            persist_position_state(position_path, owned, set())
+            persist_pending_entry_state(pending_path, pending)
+
+            with patch("mexc_beast.bybit_demo_runner.scan_bybit", return_value=()):
+                result = run_cycle(
+                    Public(), Private(), Ledger(), enable_orders=True,
+                    owned_directions=owned, trailing_armed=set(),
+                    position_state_path=position_path,
+                    pending_entries=pending,
+                    pending_entry_state_path=pending_path,
+                )
+
+            self.assertEqual(result, 0)
+            self.assertEqual(owned, {"BTCUSDT": "LONG"})
+            self.assertIn("BTCUSDT", pending)
+            self.assertEqual(load_position_state(position_path), ({"BTCUSDT": "LONG"}, set()))
+            self.assertEqual(load_pending_entry_state(pending_path), pending)
+
+
 if __name__ == "__main__":
     unittest.main()
