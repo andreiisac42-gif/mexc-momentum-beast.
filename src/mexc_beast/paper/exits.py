@@ -17,7 +17,8 @@ class ExitPolicy:
     max_holding_ms: int = 14_400_000
     trailing_enabled: bool = True
     take_profit_pct: Decimal = ZERO
-    time_exit_enabled: bool = False
+    time_exit_enabled: bool = True
+    structural_loss_cut_pct: Decimal = Decimal("0.75")
 
     def validate(self) -> None:
         for name in ("emergency_loss_pct", "trailing_activation_pct", "trailing_distance_pct"):
@@ -27,6 +28,10 @@ class ExitPolicy:
         if (not self.take_profit_pct.is_finite()
                 or self.take_profit_pct < ZERO or self.take_profit_pct >= HUNDRED):
             raise ValueError("take_profit_pct must be zero (disabled) or between 0 and 100")
+        if (not self.structural_loss_cut_pct.is_finite()
+                or self.structural_loss_cut_pct <= ZERO
+                or self.structural_loss_cut_pct >= self.emergency_loss_pct):
+            raise ValueError("structural_loss_cut_pct must be positive and below emergency_loss_pct")
         if self.max_holding_ms < 1:
             raise ValueError("max_holding_ms must be positive")
 
@@ -54,10 +59,17 @@ def evaluate_exit(position: PaperPosition, *, now_ms: int,
     if position.unrealized_pnl <= -loss_limit:
         return ExitDecision(True, "EMERGENCY_LOSS_LIMIT")
     if opposite_signal:
-        # A single chart-reversal flag must not crystallize a fee/slippage loss.
-        # Emergency loss protection above remains active regardless of this gate.
-        if estimated_net_pnl is not None and estimated_net_pnl >= ZERO:
-            return ExitDecision(True, "OPPOSITE_MOMENTUM_SIGNAL")
+        # The monitor supplies this flag only after repeated fresh chart checks.
+        # A confirmed invalidation may close a small controlled loss; larger
+        # losses remain governed by the independent emergency-loss boundary.
+        structural_loss_budget = (
+            position.entry_notional * policy.structural_loss_cut_pct / HUNDRED
+        )
+        if estimated_net_pnl is not None:
+            if estimated_net_pnl >= ZERO:
+                return ExitDecision(True, "OPPOSITE_MOMENTUM_SIGNAL")
+            if estimated_net_pnl >= -structural_loss_budget:
+                return ExitDecision(True, "STRUCTURAL_INVALIDATION_LOSS_CUT")
         return ExitDecision(False, "OPPOSITE_SIGNAL_LOSS_GUARD")
     direction_sign = Decimal("1") if position.direction == "LONG" else Decimal("-1")
     current_move_pct = (
@@ -87,10 +99,14 @@ def evaluate_exit(position: PaperPosition, *, now_ms: int,
                     return ExitDecision(True, "TRAILING_PROFIT_RETRACE")
     if now_ms - position.opened_at_ms >= policy.max_holding_ms:
         if policy.time_exit_enabled:
-            # A maximum-hold timer is not a loss-taking instruction. Only close
-            # when the estimated result after fees/funding is strictly positive.
-            if estimated_net_pnl is not None and estimated_net_pnl > ZERO:
-                return ExitDecision(True, "MAX_HOLD_TIME_PROFIT_EXIT")
+            if estimated_net_pnl is not None:
+                if estimated_net_pnl > ZERO:
+                    return ExitDecision(True, "MAX_HOLD_TIME_PROFIT_EXIT")
+                structural_loss_budget = (
+                    position.entry_notional * policy.structural_loss_cut_pct / HUNDRED
+                )
+                if estimated_net_pnl >= -structural_loss_budget:
+                    return ExitDecision(True, "MAX_HOLD_TIME_LOSS_CUT")
             return ExitDecision(False, "MAX_HOLD_TIME_LOSS_HOLD")
         return ExitDecision(False, "HOLD_TIME_DIAGNOSTIC")
     return ExitDecision(False, "HOLD")
