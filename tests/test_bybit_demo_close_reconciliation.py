@@ -4,7 +4,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from mexc_beast.bybit_demo_runner import (\n    manage_fee_aware_profit_exits, reconcile_pending_learning_outcomes,\n)\nfrom mexc_beast.bybit_demo_learning import build_learning_report
+from mexc_beast.bybit_demo_runner import (
+    manage_fee_aware_profit_exits, reconcile_pending_learning_outcomes,
+)\nfrom mexc_beast.bybit_demo_learning import build_learning_report
 
 
 def exit_decision(*args, **kwargs):
@@ -24,7 +26,8 @@ class FakePrivate:
         self.after_close = after_close if after_close is not None else []
         self.response = response if response is not None else {"orderId": "close-1"}
         self.closed = []
-        self.position_reads = 0\n        self.closed_pnl_history = []
+        self.position_reads = 0
+        self.closed_pnl_history = []
 
     def get_taker_fee_rate(self, symbol):
         return 0.0006
