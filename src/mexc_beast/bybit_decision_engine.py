@@ -42,6 +42,8 @@ def build_bybit_decision(
     total_open_notional: Decimal = ZERO,
     daily_loss_pct: Decimal = ZERO,
     drawdown_pct: Decimal = ZERO,
+    risk_limit_tiers: list[dict] | None = None,
+    existing_symbol_notional: Decimal = ZERO,
     config: DemoRiskConfig = DemoRiskConfig(),
 ) -> BybitDecision:
     """Turn a qualified scanner row into a fully bounded plan-only decision."""
@@ -69,10 +71,10 @@ def build_bybit_decision(
     else:
         return BybitDecision(row.symbol, "NO_TRADE", "INVALID_SIGNAL_DIRECTION", None)
 
-    # The selected leverage may never exceed the contract's live leverageFilter.
+    # First build a candidate under the published instrument-level maximum.
     contract_cap = max(1, min(100, int(instrument.max_leverage)))
     effective_config = replace(config, max_leverage=min(config.max_leverage, contract_cap))
-    plan = build_demo_order_plan(
+    planner_args = dict(
         symbol=instrument.symbol,
         direction=signal.direction,
         score=signal.score,
@@ -94,9 +96,62 @@ def build_bybit_decision(
         chart_alignment=row.chart_alignment,
         config=effective_config,
     )
-    return BybitDecision(
-        row.symbol,
-        "PLAN_READY" if plan.accepted else "NO_TRADE",
-        plan.reason,
-        plan,
+    plan = build_demo_order_plan(**planner_args)
+    if not plan.accepted or risk_limit_tiers is None:
+        return BybitDecision(
+            row.symbol,
+            "PLAN_READY" if plan.accepted else "NO_TRADE",
+            plan.reason,
+            plan,
+        )
+
+    if (not existing_symbol_notional.is_finite()
+            or existing_symbol_notional < ZERO):
+        return BybitDecision(row.symbol, "NO_TRADE", "INVALID_SYMBOL_EXPOSURE", None)
+    valid_tiers = []
+    try:
+        for tier in risk_limit_tiers:
+            if tier.get("symbol") != instrument.symbol:
+                raise ValueError("risk tier symbol mismatch")
+            limit = Decimal(str(tier["risk_limit_value"]))
+            tier_leverage = Decimal(str(tier["max_leverage"]))
+            if (not limit.is_finite() or limit <= ZERO
+                    or not tier_leverage.is_finite()
+                    or tier_leverage < Decimal("1")
+                    or tier_leverage > Decimal("100")):
+                raise ValueError("invalid risk tier values")
+            valid_tiers.append((limit, tier_leverage))
+    except (KeyError, TypeError, ValueError, ArithmeticError):
+        return BybitDecision(row.symbol, "NO_TRADE", "RISK_TIER_DATA_INVALID", None)
+    valid_tiers.sort(key=lambda item: item[0])
+    if not valid_tiers:
+        return BybitDecision(row.symbol, "NO_TRADE", "RISK_TIER_DATA_UNAVAILABLE", None)
+
+    # Bybit risk limits include existing position value plus active entry-order
+    # value. Pick the first tier that can contain both existing exposure and this
+    # candidate; use its leverage ceiling, then rebuild quantity under that ceiling.
+    combined_value = existing_symbol_notional + (plan.notional or ZERO)
+    selected_tier = next(
+        (tier for tier in valid_tiers if combined_value <= tier[0]), None
     )
+    if selected_tier is None:
+        return BybitDecision(row.symbol, "NO_TRADE", "RISK_TIER_POSITION_VALUE_EXCEEDED", None)
+    tier_limit, tier_max_leverage = selected_tier
+    effective_max_leverage = min(
+        effective_config.max_leverage, int(tier_max_leverage)
+    )
+    if effective_max_leverage < 1:
+        return BybitDecision(row.symbol, "NO_TRADE", "RISK_TIER_LEVERAGE_INVALID", None)
+    remaining_tier_notional = tier_limit - existing_symbol_notional
+    if plan.leverage > effective_max_leverage or (plan.notional or ZERO) > remaining_tier_notional:
+        tier_config = replace(effective_config, max_leverage=effective_max_leverage)
+        tier_args = dict(planner_args)
+        tier_args["config"] = tier_config
+        tier_args["max_notional_override"] = remaining_tier_notional
+        plan = build_demo_order_plan(**tier_args)
+    if not plan.accepted:
+        return BybitDecision(row.symbol, "NO_TRADE", plan.reason, plan)
+    if (plan.leverage > effective_max_leverage
+            or existing_symbol_notional + (plan.notional or ZERO) > tier_limit):
+        return BybitDecision(row.symbol, "NO_TRADE", "RISK_TIER_PREFLIGHT_FAILED", None)
+    return BybitDecision(row.symbol, "PLAN_READY", plan.reason, plan)
