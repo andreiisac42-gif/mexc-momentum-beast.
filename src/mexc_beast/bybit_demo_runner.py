@@ -424,13 +424,37 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
             filled_qty = D(str(order.get("cumExecQty", "0")))
             if not filled_qty.is_finite() or filled_qty < 0:
                 raise ValueError("Invalid cumulative execution quantity")
+            terminal_status = status in {
+                "Filled", "Cancelled", "Rejected", "Deactivated",
+                "PartiallyFilledCanceled",
+            }
             if filled_qty > 0:
                 owned_directions[pending_symbol] = intent["direction"]
                 persist_position_state(position_state_path, owned_directions, trailing_armed)
                 live = [p for p in positions if str(p.get("symbol", "")) == pending_symbol]
+                # Position-list and order-history endpoints can briefly disagree.
+                # Refresh once before deciding that a terminal fill is already flat.
                 if not live:
+                    live = private.get_positions(pending_symbol)
+                    if live:
+                        positions.extend(live)
+                if not live:
+                    if terminal_status:
+                        owned_directions.pop(pending_symbol, None)
+                        trailing_armed.discard(pending_symbol)
+                        persist_position_state(position_state_path, owned_directions, trailing_armed)
+                        pending_entries.pop(pending_symbol, None)
+                        persist_pending_entry_state(pending_entry_state_path, pending_entries)
+                        print(f"RECOVERED CLOSED ENTRY {pending_symbol}: status={status} "
+                              f"executed={filled_qty}; no live position after refresh.")
+                        continue
                     print(f"RECOVERY PENDING {pending_symbol}: execution found but position "
                           "is not visible; fresh entries blocked.")
+                    return 0
+                expected_side = "Buy" if intent["direction"] == "LONG" else "Sell"
+                if any(str(position.get("side", "")) != expected_side for position in live):
+                    print(f"RECOVERED ENTRY DIRECTION MISMATCH {pending_symbol}: "
+                          "saved direction does not match live exchange position; entries blocked.")
                     return 0
                 symbol_orders = private.get_active_protective_orders(symbol=pending_symbol)
                 faults = audit_position_protection(live, symbol_orders)
@@ -439,7 +463,7 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
                     return 0
                 print(f"RECOVERED BOT ENTRY {pending_symbol} {intent['direction']} "
                       f"status={status} executed={filled_qty}; protection audit PASS")
-            if status in {"Filled", "Cancelled", "Rejected", "Deactivated", "PartiallyFilledCanceled"}:
+            if terminal_status:
                 pending_entries.pop(pending_symbol, None)
                 persist_pending_entry_state(pending_entry_state_path, pending_entries)
             else:
