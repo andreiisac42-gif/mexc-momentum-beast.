@@ -290,6 +290,8 @@ def manage_fee_aware_profit_exits(
     owned_directions: dict[str, str],
     trailing_armed: set[str],
     position_state_path: Path,
+    *,
+    dry_run: bool = False,
 ) -> list[str]:
     """Close bot-owned Demo positions once estimated net PnL clears fees and slippage."""
     faults: list[str] = []
@@ -331,6 +333,12 @@ def manage_fee_aware_profit_exits(
             f"target={estimate.close_threshold:.2f} fee_source={fee_source}"
         )
         if not should_take_profit(estimate):
+            continue
+        if dry_run:
+            print(
+                f"PLAN-ONLY PROFIT EXIT {symbol}: net target reached; "
+                "would submit reduce-only market close; no order sent."
+            )
             continue
         try:
             response = private.close_position_market(position)
@@ -488,7 +496,23 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
     owned_directions = owned_directions if owned_directions is not None else {}
     trailing_armed = trailing_armed if trailing_armed is not None else set()
     pending_entries = pending_entries if pending_entries is not None else {}
-    rows = scan_bybit(public, limit=20, watch_symbols=set(owned_directions) | set(pending_entries))
+    scan_diagnostics: dict[str, int] = {}
+    rows = scan_bybit(
+        public, limit=20, watch_symbols=set(owned_directions) | set(pending_entries),
+        diagnostics=scan_diagnostics,
+    )
+    signal_count = sum(row.signal is not None for row in rows)
+    print(
+        f"SCAN SUMMARY tickers={scan_diagnostics.get('tickers', 0)} "
+        f"instrument_matches={scan_diagnostics.get('instrument_matches', 0)} "
+        f"valid_books={scan_diagnostics.get('valid_books', 0)} "
+        f"liquid_candidates={scan_diagnostics.get('liquid_candidates', 0)} "
+        f"analyzed={len(rows)} qualified_signals={signal_count}"
+    )
+    for row in rows:
+        if row.signal is None:
+            reasons = ",".join(row.rejection) or "NO_SIGNAL_REASON_UNAVAILABLE"
+            print(f"SCAN REJECT {row.symbol}: {reasons}")
     wallet = private.get_wallet_balance()
     positions = private.get_positions()
     open_orders = private.get_open_orders()
@@ -567,18 +591,22 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
             for fault in management_faults:
                 print(f"POSITION MANAGEMENT: {fault}")
             return 0
-        profit_exit_faults = manage_fee_aware_profit_exits(
-            private, positions, owned_directions, trailing_armed, position_state_path,
-        )
-        if profit_exit_faults:
-            print("PROFIT EXIT FAULT: new entries blocked until close state is reconciled.")
-            for fault in profit_exit_faults:
-                print(f"PROFIT EXIT: {fault}")
-            return 0
         # Refresh after any closes so freed slots can be reused in this same cycle.
         positions = private.get_positions()
     else:
-        print("PLAN-ONLY: position management and profit-close orders are disabled.")
+        print("PLAN-ONLY: trailing-stop changes and order execution are disabled.")
+
+    # Fee-aware PnL estimation is read-only and runs in plan-only mode too.
+    # Only explicitly bot-owned positions are considered; dry_run never closes.
+    profit_exit_faults = manage_fee_aware_profit_exits(
+        private, positions, owned_directions, trailing_armed,
+        position_state_path, dry_run=not enable_orders,
+    )
+    if profit_exit_faults:
+        print("PROFIT EXIT FAULT: new entries blocked until close state is reconciled.")
+        for fault in profit_exit_faults:
+            print(f"PROFIT EXIT: {fault}")
+        return 0
     # USDT linear contracts must be sized from USDT equity, not the
     # account-wide USD-equivalent total (which may include other coins).
     usdt_equity = wallet["usdt_equity"]
