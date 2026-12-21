@@ -144,5 +144,60 @@ class DemoPositionStateTests(unittest.TestCase):
 
 
 
+    def test_nonterminal_partial_fill_without_visible_position_keeps_intent_blocked(self):
+        class Public:
+            def get_instruments(self):
+                return []
+
+        class Private:
+            def get_wallet_balance(self):
+                raise AssertionError("wallet must not be read while recovery is uncertain")
+
+            def get_positions(self, symbol=None):
+                return []
+
+            def get_open_orders(self):
+                return []
+
+            def get_active_protective_orders(self, symbol=None):
+                return []
+
+            def get_order_status_by_link_id(self, symbol, order_link_id):
+                return {"orderStatus": "PartiallyFilled", "cumExecQty": "0.5"}
+
+        class Ledger:
+            session_start_equity = Decimal("100")
+
+            def update(self, equity, *, account_equity_usd=None):
+                return Decimal("0"), Decimal("0")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            position_path = root / "positions.json"
+            pending_path = root / "pending.json"
+            owned = {}
+            pending = {"BTCUSDT": {
+                "direction": "SHORT", "order_link_id": "beast-partial-456",
+            }}
+            persist_position_state(position_path, owned, set())
+            persist_pending_entry_state(pending_path, pending)
+
+            with patch("mexc_beast.bybit_demo_runner.scan_bybit", return_value=()):
+                result = run_cycle(
+                    Public(), Private(), Ledger(), enable_orders=True,
+                    owned_directions=owned, trailing_armed=set(),
+                    position_state_path=position_path,
+                    pending_entries=pending,
+                    pending_entry_state_path=pending_path,
+                )
+
+            self.assertEqual(result, 0)
+            self.assertEqual(owned, {"BTCUSDT": "SHORT"})
+            self.assertEqual(pending["BTCUSDT"]["direction"], "SHORT")
+            self.assertEqual(load_position_state(position_path), ({"BTCUSDT": "SHORT"}, set()))
+            self.assertEqual(load_pending_entry_state(pending_path), pending)
+
+
+
 if __name__ == "__main__":
     unittest.main()
