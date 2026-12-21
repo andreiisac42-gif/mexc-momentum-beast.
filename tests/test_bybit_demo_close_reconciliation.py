@@ -1,13 +1,36 @@
 import tempfile
 import unittest
+from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from mexc_beast.bybit_demo_runner import (
     manage_fee_aware_profit_exits, reconcile_pending_learning_outcomes,
+    daily_loss_stop_triggered, DEMO_RISK_CONFIG,
 )
 from mexc_beast.bybit_demo_learning import build_learning_report
+
+
+
+class DailyRiskGuardTests(unittest.TestCase):
+    def test_daily_loss_stop_blocks_at_two_percent(self):
+        self.assertFalse(daily_loss_stop_triggered(Decimal("1.99")))
+        self.assertTrue(daily_loss_stop_triggered(Decimal("2.00")))
+        self.assertTrue(daily_loss_stop_triggered(Decimal("3.5")))
+
+    def test_daily_loss_stop_rejects_invalid_metrics(self):
+        for value in (Decimal("-0.1"), Decimal("NaN"), Decimal("Infinity")):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    daily_loss_stop_triggered(value)
+
+    def test_demo_defaults_are_conservative(self):
+        self.assertEqual(DEMO_RISK_CONFIG.risk_per_trade, Decimal("0.0015"))
+        self.assertEqual(DEMO_RISK_CONFIG.max_leverage, 20)
+        self.assertEqual(DEMO_RISK_CONFIG.max_open_positions, 5)
+        self.assertEqual(DEMO_RISK_CONFIG.max_total_notional_equity_fraction, Decimal("1.0"))
+        self.assertEqual(DEMO_RISK_CONFIG.minimum_reward_risk, Decimal("1.75"))
 
 
 def exit_decision(*args, **kwargs):
