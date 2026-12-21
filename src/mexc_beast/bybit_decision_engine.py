@@ -55,6 +55,44 @@ def build_bybit_decision(
     if row.atr_pct is None or not row.atr_pct.is_finite() or row.atr_pct <= ZERO:
         return BybitDecision(row.symbol, "NO_TRADE", "ATR_CONTEXT_UNAVAILABLE", None)
 
+    # The short-term ATR used for stop sizing is not a substitute for the
+    # higher-timeframe regime ATR. Reject high-volatility regimes independently.
+    diagnostics = tuple(
+        str(item) for item in (getattr(signal, "chart_diagnostics", ()) or ())
+    )
+    diagnostic_values = {
+        item.split("=", 1)[0]: item.split("=", 1)[1]
+        for item in diagnostics if "=" in item
+    }
+    regime_name = diagnostic_values.get("REGIME_NAME", "UNKNOWN").upper()
+    regime_atr_raw = diagnostic_values.get("REGIME_ATR_PCT")
+    if regime_atr_raw is not None:
+        try:
+            regime_atr_pct = Decimal(regime_atr_raw)
+        except Exception:
+            return BybitDecision(row.symbol, "NO_TRADE", "REGIME_CONTEXT_INVALID", None)
+        if not regime_atr_pct.is_finite() or regime_atr_pct < ZERO:
+            return BybitDecision(row.symbol, "NO_TRADE", "REGIME_CONTEXT_INVALID", None)
+        if regime_atr_pct >= Decimal("2.5"):
+            return BybitDecision(row.symbol, "NO_TRADE", "HIGHER_TIMEFRAME_VOLATILITY_TOO_HIGH", None)
+    if regime_name == "HIGH_VOLATILITY":
+        return BybitDecision(row.symbol, "NO_TRADE", "HIGHER_TIMEFRAME_VOLATILITY_TOO_HIGH", None)
+
+    regime_bias = diagnostic_values.get("REGIME_BIAS", "NEUTRAL").upper()
+    if regime_bias not in {"LONG", "SHORT", "NEUTRAL"}:
+        return BybitDecision(row.symbol, "NO_TRADE", "REGIME_CONTEXT_INVALID", None)
+    breakout_in_direction = (
+        "BREAKOUT_UP" in diagnostics if signal.direction == "LONG"
+        else "BREAKOUT_DOWN" in diagnostics
+    )
+    if (regime_bias in {"LONG", "SHORT"}
+            and regime_bias != signal.direction
+            and row.regime_confidence >= Decimal("0.60")
+            and not breakout_in_direction):
+        return BybitDecision(
+            row.symbol, "NO_TRADE", "HIGHER_TIMEFRAME_REGIME_OPPOSES_SIGNAL", None
+        )
+
     entry = row.last_price
     atr_distance = entry * row.atr_pct / Decimal("100") * STOP_ATR_MULTIPLIER
     if entry <= ZERO or atr_distance <= ZERO:
