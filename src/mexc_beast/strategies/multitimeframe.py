@@ -333,11 +333,37 @@ def evaluate_momentum(
         chart_diagnostics = chart_diagnostics + (
             f"REGIME_NAME={regime.name}",
             f"REGIME_BIAS={regime.directional_bias}",
-            f"REGIME_CONFIDENCE={regime.confidence}",
+            f"REGIME_CONFIDENCE={Decimal(regime.confidence) / Decimal('100')}",
             f"REGIME_ATR_PCT={regime.atr_pct:.3f}",
         )
     else:
         chart_diagnostics = chart_diagnostics + ("REGIME_NAME=UNKNOWN", "REGIME_BIAS=NEUTRAL")
+
+    # Do not take a short-term signal straight into a strong, established
+    # higher-timeframe trend unless price has actually broken structure in
+    # the proposed direction. This is a direction filter, not a probability.
+    regime_bias = next(
+        (item.split("=", 1)[1] for item in chart_diagnostics
+         if item.startswith("REGIME_BIAS=")),
+        "NEUTRAL",
+    )
+    regime_confidence = next(
+        (Decimal(item.split("=", 1)[1]) for item in chart_diagnostics
+         if item.startswith("REGIME_CONFIDENCE=")),
+        ZERO,
+    )
+    breakout_in_direction = (
+        "BREAKOUT_UP" in chart_diagnostics if selected_direction == "LONG"
+        else "BREAKOUT_DOWN" in chart_diagnostics
+    )
+    if (
+        regime_bias in {"LONG", "SHORT"}
+        and regime_bias != selected_direction
+        and regime_confidence >= Decimal("0.70")
+        and not breakout_in_direction
+    ):
+        return MomentumEvaluation(None, ("STRONG_HIGHER_TIMEFRAME_TREND_OPPOSES_SIGNAL",))
+
     minimum_chart_alignment = 1 if allow_three_timeframe_alignment else 2
     if chart_alignment < minimum_chart_alignment:
         return MomentumEvaluation(None, ("CHART_CONTEXT_CONFLICT",))
