@@ -421,8 +421,15 @@ def manage_fee_aware_profit_exits(
         persist_profit_lock_state(profit_lock_state_path, lock_state)
         try:
             history = private.get_closed_pnl_history(symbol=symbol, limit=5)
-            if history:
-                latest = max(history, key=lambda item: str(item.get("updatedTime", item.get("createdTime", ""))))
+            matching_history = [
+                item for item in history
+                if str(item.get("orderId", "")) == order_id
+            ]
+            if matching_history:
+                latest = max(
+                    matching_history,
+                    key=lambda item: str(item.get("updatedTime", item.get("createdTime", ""))),
+                )
                 closed_pnl = latest.get("closedPnl")
                 if closed_pnl not in (None, ""):
                     try:
@@ -437,7 +444,8 @@ def manage_fee_aware_profit_exits(
                             exit_reason=exit_reason,
                         )
                         print(
-                            f"LEARNING OUTCOME {symbol} {direction}: sample={learning['sample_size']} "
+                            f"LEARNING OUTCOME {symbol} {direction}: recorded={learning['recorded']} "
+                            f"duplicate={learning['duplicate']} sample={learning['sample_size']} "
                             f"wins={learning['wins']} losses={learning['losses']} "
                             f"symbol_side_net={learning['net_closed_pnl']} "
                             f"consecutive_losses={learning['consecutive_losses']}"
@@ -447,10 +455,13 @@ def manage_fee_aware_profit_exits(
                 print(
                     f"CLOSE VERIFIED {symbol}: exchange_closedPnl={closed_pnl or 'pending'} "
                     f"openFee={latest.get('openFee', '?')} closeFee={latest.get('closeFee', '?')} "
-                    f"fundingFee={latest.get('fundingFee', '?')} orderId={order_id or '?'}"
+                    f"fundingFee={latest.get('fundingFee', '?')} orderId={order_id}"
                 )
             else:
-                print(f"CLOSE VERIFIED {symbol}: position is flat; exchange closed-PnL record pending.")
+                print(
+                    f"CLOSE VERIFIED {symbol}: position is flat; no closed-PnL record "
+                    f"matching close orderId={order_id}; learning deferred."
+                )
         except (OSError, ValueError, RuntimeError) as exc:
             print(f"CLOSE VERIFIED {symbol}: position is flat; closed-PnL history pending ({exc}).")
     # Discard peak records only after the exchange confirms the position is no longer live.
