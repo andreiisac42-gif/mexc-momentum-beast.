@@ -186,30 +186,41 @@ class DemoRiskLedger:
 
     def _load(self):
         today = datetime.now(timezone.utc).date().isoformat()
-        if self.path.exists():
-            try:
-                data = json.loads(self.path.read_text(encoding="utf-8"))
-                peak = D(str(data["peak_equity"]))
-                if not peak.is_finite() or peak <= 0:
-                    raise ValueError("Invalid peak equity in Demo risk state")
-                if data.get("utc_date") == today:
-                    start = D(str(data["day_start_equity"]))
-                    if not start.is_finite() or start <= 0 or peak < start:
-                        raise ValueError("Invalid daily equity baseline in Demo risk state")
-                    return {"utc_date": today, "day_start_equity": str(start),
-                            "peak_equity": str(peak)}
-                return {"utc_date": today, "day_start_equity": None,
-                        "peak_equity": str(peak)}
-            except (OSError, ValueError, TypeError, KeyError) as exc:
-                raise ValueError("Demo risk state is corrupt; refusing trading") from exc
-        return {"utc_date": today, "day_start_equity": None, "peak_equity": None}
+        if not self.path.exists():
+            return {"schema_version": 2, "equity_currency": "USDT",
+                    "utc_date": today, "day_start_equity": None,
+                    "peak_equity": None}
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+            peak = D(str(data["peak_equity"]))
+            if not peak.is_finite() or peak <= 0:
+                raise ValueError("Invalid peak equity in Demo risk state")
+            version = int(data.get("schema_version", 1))
+            if version >= 2 and data.get("equity_currency") != "USDT":
+                raise ValueError("Demo risk state equity currency is not USDT")
+            if data.get("utc_date") == today:
+                start = D(str(data["day_start_equity"]))
+                if not start.is_finite() or start <= 0:
+                    raise ValueError("Invalid daily equity baseline in Demo risk state")
+                if version >= 2 and peak < start:
+                    raise ValueError("Invalid daily equity baseline in Demo risk state")
+            else:
+                start = None
+            return {
+                "schema_version": version,
+                "equity_currency": data.get("equity_currency"),
+                "utc_date": today,
+                "day_start_equity": str(start) if start is not None else None,
+                "peak_equity": str(peak),
+                **({"legacy_peak_equity_usd": data["legacy_peak_equity_usd"]}
+                   if "legacy_peak_equity_usd" in data else {}),
+                **({"migration_note": data["migration_note"]}
+                   if "migration_note" in data else {}),
+            }
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            raise ValueError("Demo risk state is corrupt; refusing trading") from exc
 
-    def update(self, equity: Decimal) -> tuple[Decimal, Decimal]:
-        if not equity.is_finite() or equity <= 0:
-            raise ValueError("Invalid Demo equity; refusing execution")
-        start = D(self.data["day_start_equity"]) if self.data["day_start_equity"] else equity
-        peak = max(D(self.data["peak_equity"]), equity) if self.data["peak_equity"] else equity
-        self.data.update(day_start_equity=str(start), peak_equity=str(peak))
+    def _persist(self) -> None:
         payload = json.dumps(self.data, sort_keys=True)
         fd, temp_name = tempfile.mkstemp(prefix=self.path.name + ".", dir=str(self.path.parent))
         try:
@@ -221,11 +232,57 @@ class DemoRiskLedger:
         finally:
             if os.path.exists(temp_name):
                 os.unlink(temp_name)
+
+    def update(
+        self, equity: Decimal, *, account_equity_usd: Decimal | None = None
+    ) -> tuple[Decimal, Decimal]:
+        if not equity.is_finite() or equity <= 0:
+            raise ValueError("Invalid Demo USDT equity; refusing execution")
+
+        # Version-1 files did not record the denomination of peak_equity.
+        # Migrate only when the old peak unambiguously matches current USDT
+        # equity or account-wide USD equity. Otherwise remain fail-closed.
+        if self.data["schema_version"] < 2:
+            old_peak = D(str(self.data["peak_equity"]))
+            tolerance = D("0.05")
+            matches_usdt = abs(old_peak - equity) / equity <= tolerance
+            matches_account_usd = False
+            if account_equity_usd is not None:
+                if not account_equity_usd.is_finite() or account_equity_usd <= 0:
+                    raise ValueError("Invalid account USD equity; refusing risk-state migration")
+                matches_account_usd = abs(old_peak - account_equity_usd) / account_equity_usd <= tolerance
+            if matches_usdt == matches_account_usd:
+                raise ValueError(
+                    "Legacy Demo risk peak denomination is ambiguous; refusing trading "
+                    "until risk state is reviewed"
+                )
+            legacy_peak = str(old_peak) if matches_account_usd else None
+            self.data.update(
+                schema_version=2,
+                equity_currency="USDT",
+                peak_equity=str(equity if matches_account_usd else old_peak),
+                legacy_peak_equity_usd=legacy_peak,
+                migration_note=(
+                    "Legacy peak matched account-wide USD equity; preserved separately. "
+                    "USDT drawdown baseline starts from verified current USDT equity."
+                    if matches_account_usd else
+                    "Legacy peak matched current USDT equity; denomination verified."
+                ),
+            )
+
+        start = D(self.data["day_start_equity"]) if self.data["day_start_equity"] else equity
+        peak = max(D(self.data["peak_equity"]), equity) if self.data["peak_equity"] else equity
+        self.data.update(
+            schema_version=2, equity_currency="USDT",
+            day_start_equity=str(start), peak_equity=str(peak),
+        )
+        self._persist()
         if self.session_start_equity is None:
             self.session_start_equity = equity
         daily_loss = max(D("0"), (start - equity) / start * D("100"))
         drawdown = max(D("0"), (peak - equity) / peak * D("100"))
         return daily_loss, drawdown
+
 
 
 def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
@@ -259,7 +316,9 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
     # account-wide USD-equivalent total (which may include other coins).
     usdt_equity = wallet["usdt_equity"]
     usdt_available = min(wallet["usdt_wallet_balance"], usdt_equity)
-    daily_loss, drawdown = ledger.update(usdt_equity)
+    daily_loss, drawdown = ledger.update(
+        usdt_equity, account_equity_usd=wallet["account_equity_usd"]
+    )
     config = DEMO_RISK_CONFIG
     session_start = ledger.session_start_equity or usdt_equity
     session_pnl = usdt_equity - session_start
