@@ -130,6 +130,10 @@ class BybitDemoLearningJournalTests(unittest.TestCase):
             self.assertEqual(hype["wins"], 1)
             self.assertEqual(hype["losses"], 1)
             self.assertEqual(hype["net_closed_pnl"], "0.10")
+            self.assertEqual(hype["expectancy_per_trade"], "0.05")
+            self.assertEqual(hype["profit_factor"], str(Decimal("0.40") / Decimal("0.30")))
+            self.assertEqual(hype["max_consecutive_losses"], 1)
+            self.assertEqual(hype["max_closed_pnl_drawdown"], "0.30")
             reversal = next(item for item in report["exit_reasons"]
                             if item["exit_reason"] == "CONFIRMED_REVERSAL")
             self.assertEqual(reversal["losses"], 1)
