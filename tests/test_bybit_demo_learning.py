@@ -2,7 +2,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from mexc_beast.bybit_demo_learning import adaptive_risk_profile, record_verified_outcome
+from mexc_beast.bybit_demo_learning import (
+    adaptive_risk_profile, build_learning_report, record_verified_outcome,
+)
 
 
 class BybitDemoLearningJournalTests(unittest.TestCase):
@@ -106,6 +108,44 @@ class BybitDemoLearningJournalTests(unittest.TestCase):
             self.assertEqual(profile["risk_multiplier"], "1")
             profile = adaptive_risk_profile(path, symbol="BTCUSDT", direction="LONG")
             self.assertEqual(profile["risk_multiplier"], "1")
+
+
+    def test_learning_report_groups_by_symbol_direction_and_exit_reason(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "learning.json"
+            self.outcome(path, pnl="-0.30", updated="1000", symbol="HYPEUSDT", direction="LONG")
+            record_verified_outcome(
+                path, symbol="HYPEUSDT", direction="LONG", quantity="1.5",
+                entry_price="65.0", exit_price="65.4", closed_pnl="0.40",
+                updated_time="2000", exit_reason="FIXED_NET_PROFIT_TARGET",
+            )
+            record_verified_outcome(
+                path, symbol="BTCUSDT", direction="SHORT", quantity="0.01",
+                entry_price="90000", exit_price="90100", closed_pnl="-1.00",
+                updated_time="3000", exit_reason="CONFIRMED_REVERSAL",
+            )
+            report = build_learning_report(path)
+            self.assertEqual(report["sample_size"], 3)
+            hype = next(item for item in report["groups"] if item["symbol"] == "HYPEUSDT")
+            self.assertEqual(hype["wins"], 1)
+            self.assertEqual(hype["losses"], 1)
+            self.assertEqual(hype["net_closed_pnl"], "0.10")
+            reversal = next(item for item in report["exit_reasons"]
+                            if item["exit_reason"] == "CONFIRMED_REVERSAL")
+            self.assertEqual(reversal["losses"], 1)
+            self.assertEqual(reversal["net_closed_pnl"], "-1.00")
+
+    def test_learning_report_empty_journal_is_read_only_empty_summary(self):
+        with tempfile.TemporaryDirectory() as directory:
+            report = build_learning_report(Path(directory) / "missing.json")
+            self.assertEqual(report, {"sample_size": 0, "groups": [], "exit_reasons": []})
+
+    def test_learning_report_rejects_malformed_rows(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "learning.json"
+            path.write_text('{"schema_version": 1, "trades": [null]}', encoding="utf-8")
+            with self.assertRaises(ValueError):
+                build_learning_report(path)
 
     def test_corrupt_learning_state_fails_closed(self):
         with tempfile.TemporaryDirectory() as directory:
