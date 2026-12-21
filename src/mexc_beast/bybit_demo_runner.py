@@ -139,9 +139,10 @@ def manage_owned_demo_positions(
             continue
         try:
             entry = D(str(position.get("avgPrice", position.get("entryPrice", "0"))))
-            if row.mark_price is None:
+            mark_price = getattr(row, "mark_price", None)
+            if mark_price is None:
                 continue
-            current = D(str(row.mark_price))
+            current = D(str(mark_price))
             atr_pct = D(str(row.atr_pct))
             position_idx = int(position.get("positionIdx", 0))
         except (ValueError, TypeError):
