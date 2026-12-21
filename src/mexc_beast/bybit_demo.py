@@ -215,7 +215,6 @@ def main() -> int:
     key_ok = _safe_check("API key", client.query_api_key)
     positions_ok = _safe_check("Positions", client.get_linear_positions) if key_ok else False
     balance_ok = _safe_check("USDT balance", client.get_unified_usdt_balance) if key_ok else False
-    positions_ok = _safe_check("Positions", client.get_linear_positions) if key_ok else False
     orders_ok = _safe_check("Open orders", client.get_open_linear_orders) if key_ok else False
     passed = key_ok and balance_ok and positions_ok and orders_ok
     print("Result: " + ("READ-ONLY CONNECTION CHECK PASSED" if passed else "PARTIAL/FAILED — inspect diagnostics"))
