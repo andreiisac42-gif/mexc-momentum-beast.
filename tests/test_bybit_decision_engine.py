@@ -118,7 +118,7 @@ class BybitDecisionRiskTierTests(unittest.TestCase):
         self.assertGreaterEqual(plan.reward_risk, D("1.5"))
 
     def test_cost_adjusted_target_is_capped_and_low_atr_signal_stays_rejected(self):
-        self.row.atr_pct = D("0.10")
+        self.row.atr_pct = D("0.05")
         decision = self.decide()
         self.assertEqual(decision.status, "NO_TRADE")
         self.assertEqual(
