@@ -33,7 +33,7 @@ A separate diagnostic client is available for Bybit Demo Trading. It uses only
 `https://api-demo.bybit.com`, reads credentials from
 `~/.config/mexc-momentum-beast/.env`, and exposes GET requests only for API-key
 metadata, linear positions, and open linear orders. It does not place, amend,
-or cancel orders and does not query wallet balances.
+or cancel orders and reads the Unified-account USDT wallet balance. It still does not place, amend, or cancel orders.
 
 Protect the credentials file with mode `600` and its parent directory with
 mode `700`. Run:
