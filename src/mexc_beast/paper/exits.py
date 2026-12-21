@@ -17,7 +17,7 @@ class ExitPolicy:
     max_holding_ms: int = 14_400_000
     trailing_enabled: bool = True
     take_profit_pct: Decimal = ZERO
-    time_exit_enabled: bool = True
+    time_exit_enabled: bool = False
     structural_loss_cut_pct: Decimal = Decimal("0.75")
 
     def validate(self) -> None:
