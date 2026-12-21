@@ -32,6 +32,30 @@ class BybitPublicClientTests(unittest.TestCase):
         self.assertEqual([row.symbol for row in rows], ["BTCUSDT"])
         self.assertEqual(rows[0].min_notional, D("5"))
 
+    def test_risk_limits_are_sorted_and_parsed_for_symbol(self):
+        payload = {"list": [
+            {"id": 2, "symbol": "BTCUSDT", "riskLimitValue": "200000",
+             "maxLeverage": "8"},
+            {"id": 1, "symbol": "BTCUSDT", "riskLimitValue": "100000",
+             "maxLeverage": "10"},
+        ]}
+        with patch.object(self.client, "_get", return_value=payload) as request:
+            tiers = self.client.get_risk_limits("BTCUSDT")
+        self.assertEqual(request.call_args.args[0], "/v5/market/risk-limit")
+        self.assertEqual(request.call_args.args[1], {"category": "linear", "symbol": "BTCUSDT"})
+        self.assertEqual([tier["risk_limit_value"] for tier in tiers],
+                         [D("100000"), D("200000")])
+        self.assertEqual(tiers[1]["max_leverage"], D("8"))
+
+    def test_risk_limits_reject_mismatched_symbol_rows(self):
+        payload = {"list": [
+            {"id": 1, "symbol": "ETHUSDT", "riskLimitValue": "100000",
+             "maxLeverage": "10"},
+        ]}
+        with patch.object(self.client, "_get", return_value=payload):
+            with self.assertRaises(BybitPublicAPIError):
+                self.client.get_risk_limits("BTCUSDT")
+
     def test_klines_are_sorted_and_open_candle_is_excluded(self):
         # 1-minute candles; the second row is still forming at now_ms.
         payload = {"list": [
