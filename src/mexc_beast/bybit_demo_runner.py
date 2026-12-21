@@ -26,7 +26,7 @@ from mexc_beast.bybit_demo_profit_exit import (
 )
 from mexc_beast.bybit_demo_profit_lock import evaluate_profit_lock
 from mexc_beast.bybit_demo_learning import (
-    DEFAULT_LEARNING_STATE, adaptive_risk_profile, record_verified_outcome,
+    DEFAULT_LEARNING_STATE, adaptive_risk_profile, build_learning_report, record_verified_outcome,
 )
 from mexc_beast.bybit_scan import scan_bybit
 from mexc_beast.exchange.bybit_public import BybitPublicClient
@@ -1205,6 +1205,8 @@ def main() -> int:
                         help="Entry scanning duration in seconds; 0 = continuous until Ctrl+C (open positions are drained safely)")
     parser.add_argument("--interval-seconds", type=int, default=30)
     parser.add_argument("--position-check-interval-seconds", type=int, default=5)
+    parser.add_argument("--learning-report", action="store_true",
+                        help="Show read-only performance breakdown from verified Demo learning journal")
     parser.add_argument("--history", action="store_true",
                         help="Read recent Demo order and execution history; never submits orders")
     parser.add_argument("--history-symbol", help="Optional USDT linear symbol, e.g. BTCUSDT")
@@ -1220,6 +1222,34 @@ def main() -> int:
             or not args.max_demo_notional_usdt.is_finite()
             or not D("0") < args.max_demo_notional_usdt <= D("1000")):
         parser.error("duration must be zero (continuous) or positive, full-scan interval at least 5 seconds, and position-check interval 1-30 seconds")
+    if args.learning_report:
+        if args.history or args.enable_demo_orders or args.confirm_demo_only:
+            parser.error("--learning-report cannot be combined with history or order-execution flags")
+        try:
+            report = build_learning_report(DEFAULT_LEARNING_STATE)
+        except (OSError, ValueError, TypeError) as exc:
+            print(f"LEARNING REPORT ERROR: {exc}")
+            return 1
+        print("BYBIT DEMO LEARNING REPORT (LOCAL JOURNAL; READ ONLY)")
+        print(f"Verified closed trades: {report['sample_size']}")
+        if not report["sample_size"]:
+            print("No verified learning outcomes recorded yet.")
+        for item in report["groups"]:
+            print(
+                f"SYMBOL {item['symbol']} {item['direction']}: "
+                f"n={item['sample_size']} wins={item['wins']} losses={item['losses']} "
+                f"breakeven={item['breakeven']} win_rate={item['win_rate_pct']}% "
+                f"net_closed_pnl={item['net_closed_pnl']} USDT "
+                f"avg_win={item['average_win']} avg_loss={item['average_loss']}"
+            )
+        for item in report["exit_reasons"]:
+            print(
+                f"EXIT_REASON {item['exit_reason']}: n={item['sample_size']} "
+                f"wins={item['wins']} losses={item['losses']} "
+                f"win_rate={item['win_rate_pct']}% "
+                f"net_closed_pnl={item['net_closed_pnl']} USDT"
+            )
+        return 0
     if args.history:
         if args.enable_demo_orders or args.confirm_demo_only:
             parser.error("--history cannot be combined with order-execution flags")
