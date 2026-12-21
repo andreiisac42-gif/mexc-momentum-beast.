@@ -135,7 +135,7 @@ DEMO_RISK_CONFIG = DemoRiskConfig(
     max_open_positions=10,
     max_total_notional_equity_fraction=D("2.0"),
     max_daily_loss_pct=D("3"),
-    enforce_daily_loss_stop=False,
+    enforce_daily_loss_stop=True,
     max_drawdown_pct=D("5"),
 )
 def audit_position_protection(positions: list[dict], protective_orders: list[dict]) -> list[str]:
@@ -309,7 +309,7 @@ def manage_fee_aware_profit_exits(
             if not callable(fee_lookup):
                 raise RuntimeError("fee-rate endpoint is unavailable in this client")
             fee_rate = fee_lookup(symbol)
-            fee_source = "account"
+            fee_source = "demo-default"
         except (OSError, ValueError, RuntimeError) as exc:
             # A conservative documented fallback keeps Demo management available.
             fee_rate = FALLBACK_TAKER_FEE_RATE
@@ -615,7 +615,9 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
     )
 
     if config.enforce_daily_loss_stop and daily_loss >= config.max_daily_loss_pct:
-        print("DAILY LOSS STOP: disabled for Demo testing; continuing within per-trade limits.")
+        print("DAILY LOSS STOP: new entries disabled at the 3% daily loss limit.")
+        print("Existing positions remain under exchange-side SL/TP and normal position management.")
+        return 0
     if drawdown >= config.max_drawdown_pct:
         print("DRAWDOWN STOP: new entries disabled. Existing positions are left untouched;")
         print("manage them using their exchange-side SL/TP or close them manually.")
@@ -675,12 +677,43 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
         instrument = instruments.get(row.symbol)
         if instrument is None or row.symbol in active_symbols:
             continue
+        # Bybit's max leverage is risk-tier dependent. Include this symbol's
+        # existing position and open-order value before sizing the next entry.
+        try:
+            risk_tiers = public.get_risk_limits(row.symbol)
+            existing_symbol_notional = D("0")
+            for position in positions:
+                if str(position.get("symbol", "")) != row.symbol:
+                    continue
+                position_size = D(str(position.get("size", "0")))
+                position_price = D(str(position.get("markPrice") or position.get("avgPrice") or "0"))
+                if (not position_size.is_finite() or position_size < 0
+                        or not position_price.is_finite() or position_price <= 0):
+                    raise ValueError("invalid existing position exposure")
+                existing_symbol_notional += position_size * position_price
+            for order in open_orders:
+                if str(order.get("symbol", "")) != row.symbol:
+                    continue
+                order_qty = D(str(order.get("qty", "0")))
+                order_price = D(str(order.get("price", "0")))
+                if (not order_qty.is_finite() or order_qty < 0
+                        or not order_price.is_finite() or order_price < 0):
+                    raise ValueError("invalid existing order exposure")
+                existing_symbol_notional += (
+                    order_qty * order_price if order_price > 0
+                    else usdt_equity * D("0.50")
+                )
+        except (OSError, ValueError, RuntimeError, ArithmeticError) as exc:
+            print(f"SKIP {row.symbol}: risk-tier preflight unavailable ({exc}); no order submitted.")
+            continue
         decision = build_bybit_decision(
             row, instrument, equity=usdt_equity,
             available_balance=usdt_available,
             open_positions=reserved_slots + opened,
             total_open_notional=total_open_notional,
             daily_loss_pct=daily_loss, drawdown_pct=drawdown,
+            risk_limit_tiers=risk_tiers,
+            existing_symbol_notional=existing_symbol_notional,
             config=config,
         )
         plan = decision.plan
@@ -899,7 +932,7 @@ def main() -> int:
     print("Endpoint pinned to https://api-demo.bybit.com")
     print("Orders: ENABLED (Demo only)" if enabled else "Orders: DISABLED (plan-only)")
     print("Adaptive leverage: 0x / 10x / 15x / 20x / 30x / 50x / 80x / 100x, capped per contract")
-    print("Risk: fixed 0.25% per trade; max 10 positions; aggregate exposure <=2.0x equity; no martingale; daily stop OFF; drawdown stop 5%")
+    print("Risk: fixed 0.25% per trade; max 10 positions; aggregate exposure <=2.0x equity; no martingale; daily stop 3%; drawdown stop 5%")
     print("Every entry includes exchange-side MarkPrice SL/TP.")
     print("Early exit: estimated net profit >= 0.05 USDT after account taker fees and 2 bps slippage reserve.")
     public = BybitPublicClient()
