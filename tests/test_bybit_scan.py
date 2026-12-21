@@ -36,6 +36,29 @@ class BybitScanTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             scan_bybit(FakeClient(), limit=0)
 
+    def test_scanner_accepts_bounded_limit_of_40(self):
+        client = FakeClient()
+        symbols = [f"COIN{i}USDT" for i in range(21)]
+        client.get_instruments = lambda: [
+            SimpleNamespace(symbol=symbol) for symbol in symbols
+        ]
+        client.get_tickers = lambda: [
+            {"symbol": symbol, "lastPrice": "10", "bid1Price": "9.99",
+             "ask1Price": "10.01", "turnover24h": "90000000"}
+            for symbol in symbols
+        ]
+        with patch("mexc_beast.bybit_scan.evaluate_momentum",
+                   return_value=MomentumEvaluation(None, ("NO_SIGNAL",))):
+            rows = scan_bybit(
+                client, limit=40, now_seconds=1_800_000_000,
+                fetch_klines=lambda *args: [],
+            )
+        self.assertEqual(len(rows), 21)
+
+    def test_limit_above_40_is_rejected(self):
+        with self.assertRaises(ValueError):
+            scan_bybit(FakeClient(), limit=41)
+
     def test_watched_open_position_is_scanned_even_if_outside_entry_liquidity_filter(self):
         client = FakeClient()
         client.get_tickers = lambda: [{
