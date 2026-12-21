@@ -218,6 +218,12 @@ def main() -> int:
                 symbol=args.history_symbol, limit=args.history_limit)
             executions = private.get_execution_history(
                 symbol=args.history_symbol, limit=args.history_limit)
+            closed_pnl = private.get_closed_pnl_history(
+                symbol=args.history_symbol, limit=args.history_limit)
+            protective_history = private.get_protective_order_history(
+                symbol=args.history_symbol, limit=args.history_limit)
+            active_protective = private.get_active_protective_orders(
+                symbol=args.history_symbol, limit=args.history_limit)
         except (OSError, ValueError, RuntimeError) as exc:
             print(f"DEMO HISTORY ERROR: {type(exc).__name__}: {exc}")
             return 1
@@ -241,6 +247,43 @@ def main() -> int:
                 f"fee={row.get('execFee', '?')} feeCurrency={row.get('feeCurrency', '?')} "
                 f"realizedPnl={row.get('execPnl', '?')} "
                 f"orderId={row.get('orderId', '?')} execTime={row.get('execTime', '?')}"
+            )
+        print(f"EXCHANGE CLOSED-PNL RECORDS: {len(closed_pnl)}")
+        for row in closed_pnl:
+            print(
+                f"CLOSED_PNL {row.get('symbol', '?')} side={row.get('side', '?')} "
+                f"qty={row.get('qty', '?')} closedSize={row.get('closedSize', '?')} "
+                f"entry={row.get('avgEntryPrice', '?')} exit={row.get('avgExitPrice', '?')} "
+                f"closedPnl={row.get('closedPnl', '?')} "
+                f"openFee={row.get('openFee', '?')} closeFee={row.get('closeFee', '?')} "
+                f"fundingFee={row.get('fundingFee', '?')} "
+                f"createdTime={row.get('createdTime', '?')} "
+                f"updatedTime={row.get('updatedTime', '?')}"
+            )
+        print(f"PROTECTIVE TP/SL HISTORY: {len(protective_history)}")
+        for row in protective_history:
+            print(
+                f"PROTECTIVE_HISTORY {row.get('symbol', '?')} "
+                f"type={row.get('stopOrderType', row.get('orderType', '?'))} "
+                f"status={row.get('orderStatus', '?')} "
+                f"trigger={row.get('triggerPrice', '?')} "
+                f"triggerBy={row.get('triggerBy', '?')} "
+                f"qty={row.get('qty', '?')} filled={row.get('cumExecQty', '?')} "
+                f"reduceOnly={row.get('reduceOnly', '?')} "
+                f"closeOnTrigger={row.get('closeOnTrigger', '?')} "
+                f"orderId={row.get('orderId', '?')} "
+                f"createdTime={row.get('createdTime', '?')}"
+            )
+        print(f"ACTIVE PROTECTIVE TP/SL ORDERS: {len(active_protective)}")
+        for row in active_protective:
+            print(
+                f"PROTECTIVE_ACTIVE {row.get('symbol', '?')} "
+                f"type={row.get('stopOrderType', row.get('orderType', '?'))} "
+                f"status={row.get('orderStatus', '?')} "
+                f"trigger={row.get('triggerPrice', '?')} "
+                f"triggerBy={row.get('triggerBy', '?')} "
+                f"qty={row.get('qty', '?')} "
+                f"orderId={row.get('orderId', '?')}"
             )
         return 0
     if args.history_symbol and not args.history:
