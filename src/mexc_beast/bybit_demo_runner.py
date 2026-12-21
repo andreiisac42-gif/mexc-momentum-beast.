@@ -674,8 +674,18 @@ class DemoRiskLedger:
 
 
 
+def remaining_demo_order_budget(max_demo_orders: int, submitted_attempts: int) -> int:
+    """Return the remaining one-run Demo entry-attempt budget."""
+    if not 1 <= max_demo_orders <= 10:
+        raise ValueError("max_demo_orders must be between 1 and 10")
+    if submitted_attempts < 0:
+        raise ValueError("submitted_attempts cannot be negative")
+    return max(0, max_demo_orders - submitted_attempts)
+
+
 def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
               ledger: DemoRiskLedger, *, enable_orders: bool,
+              max_new_orders: int | None = None,
               blocked_symbols: set[str] | None = None,
               owned_directions: dict[str, str] | None = None,
               trailing_armed: set[str] | None = None,
@@ -886,7 +896,14 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
         return 0
 
     opened = 0
+    order_attempts = 0
+    if max_new_orders is not None and max_new_orders < 1:
+        print("DEMO ORDER LIMIT: no entry attempts remain; existing positions remain managed.")
+        return 0
     for row in rows:
+        if enable_orders and max_new_orders is not None and order_attempts >= max_new_orders:
+            print(f"DEMO ORDER LIMIT REACHED: {order_attempts}/{max_new_orders} entry attempts; no more entries this cycle.")
+            break
         if row.signal is None:
             continue
         instrument = instruments.get(row.symbol)
@@ -1006,6 +1023,9 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
             }
             # Save the unique link before POST so a lost response is reconcilable.
             persist_pending_entry_state(pending_entry_state_path, pending_entries)
+            # Consume the run-level budget before POST: an ambiguous network
+            # response must never permit a second entry attempt in this session.
+            order_attempts += 1
             response = private.place_market_entry(
                 symbol=row.symbol, side=plan.order_side, quantity=plan.quantity,
                 stop_loss=plan.stop_loss, take_profit=plan.take_profit,
@@ -1070,13 +1090,16 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
             break
     if not enable_orders:
         print("PLAN-ONLY cycle; no order was submitted.")
-    return opened
+        return 0
+    return order_attempts
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Bybit Demo autonomous scanner and executor")
     parser.add_argument("--enable-demo-orders", action="store_true")
     parser.add_argument("--confirm-demo-only", action="store_true")
+    parser.add_argument("--max-demo-orders", type=int, default=1,
+                        help="Maximum Demo entry attempts for the entire run (default: 1; range: 1-10)")
     parser.add_argument("--duration-seconds", type=int, default=3600)
     parser.add_argument("--interval-seconds", type=int, default=30)
     parser.add_argument("--position-check-interval-seconds", type=int, default=5)
@@ -1090,7 +1113,8 @@ def main() -> int:
     parser.add_argument("--profit-lock-state-file", type=Path, default=DEFAULT_PROFIT_LOCK_STATE)
     args = parser.parse_args()
     if (args.duration_seconds < 1 or args.interval_seconds < 5
-            or not 1 <= args.position_check_interval_seconds <= 30):
+            or not 1 <= args.position_check_interval_seconds <= 30
+            or not 1 <= args.max_demo_orders <= 10):
         parser.error("duration must be positive, full-scan interval at least 5 seconds, and position-check interval 1-30 seconds")
     if args.history:
         if args.enable_demo_orders or args.confirm_demo_only:
@@ -1196,6 +1220,7 @@ def main() -> int:
     print("Orders: ENABLED (Demo only)" if enabled else "Orders: DISABLED (plan-only)")
     print("Adaptive leverage: 0x / 10x / 15x / 20x / 30x / 50x / 80x / 100x, capped per contract")
     print("Risk: fixed 0.25% per trade; max 10 positions; aggregate exposure <=2.0x equity; no martingale; daily loss stop DISABLED; drawdown stop 5%")
+    print(f"Maximum Demo entry attempts for this run: {args.max_demo_orders}")
     print("Every entry includes exchange-side MarkPrice SL/TP.")
     print(f"Open-position MarkPrice/profit-lock checks: every {args.position_check_interval_seconds}s; full chart scan: every {args.interval_seconds}s.")
     print("Profit lock: arm at max(2 USDT, 5 bps of position notional); close on 25% peak giveback (min 0.50 USDT) or confirmed 3-of-4 timeframe reversal.")
@@ -1207,13 +1232,20 @@ def main() -> int:
     profit_lock_state = load_profit_lock_state(args.profit_lock_state_file)
     deadline = time.monotonic() + args.duration_seconds
     cycles = 0
+    demo_order_attempts = 0
     blocked_symbols: set[str] = set()
     next_full_scan = time.monotonic()
     while time.monotonic() < deadline:
         now = time.monotonic()
         if now >= next_full_scan:
-            try:
-                run_cycle(public, private, ledger, enable_orders=enabled,
+            if enabled and demo_order_attempts >= args.max_demo_orders:
+                print(f"DEMO ORDER LIMIT REACHED: {demo_order_attempts}/{args.max_demo_orders}; continuing position management only.")
+                next_full_scan = time.monotonic() + args.interval_seconds
+            else:
+                try:
+                    attempted = run_cycle(public, private, ledger, enable_orders=enabled,
+                          max_new_orders=(remaining_demo_order_budget(args.max_demo_orders, demo_order_attempts)
+                                          if enabled else None),
                           blocked_symbols=blocked_symbols,
                           owned_directions=owned_directions,
                           trailing_armed=trailing_armed,
@@ -1222,11 +1254,16 @@ def main() -> int:
                           pending_entry_state_path=args.pending_entry_state_file,
                           profit_lock_state=profit_lock_state,
                           profit_lock_state_path=args.profit_lock_state_file)
-            except (OSError, ValueError, RuntimeError) as exc:
-                # Fail closed for this cycle; never retry an ambiguous order POST.
-                print(f"CYCLE ERROR (no blind order retry): {type(exc).__name__}: {exc}")
-            cycles += 1
-            next_full_scan = time.monotonic() + args.interval_seconds
+                    demo_order_attempts += attempted
+                except (OSError, ValueError, RuntimeError) as exc:
+                    # Fail closed for this cycle; never retry an ambiguous order POST.
+                    print(f"CYCLE ERROR (no blind order retry): {type(exc).__name__}: {exc}")
+                    # Pending-entry intent is durable; conservatively consume the
+                    # one-order budget after any uncertain cycle failure.
+                    if enabled:
+                        demo_order_attempts = args.max_demo_orders
+                cycles += 1
+                next_full_scan = time.monotonic() + args.interval_seconds
         else:
             try:
                 run_position_management_cycle(
