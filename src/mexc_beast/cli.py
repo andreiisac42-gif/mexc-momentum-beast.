@@ -317,8 +317,7 @@ def run_paper_loop(config, args, *, aggressive: bool = False) -> int:
                     str(row.get('symbol', '')).upper()
                     for row in rank_momentum_universe(universe_rows, 20 if aggressive else args.limit)
                 ]
-                if entry_symbols:
-                    entry_feed.set_symbols(entry_symbols)
+                entry_feed.set_symbols(entry_symbols)
                 result = run_paper_cycle(
                     client, engine, now_ms=int(time.time() * 1000),
                     min_turnover=min(args.min_turnover, Decimal("25000")) if aggressive else args.min_turnover,
@@ -371,6 +370,39 @@ def run_paper_loop(config, args, *, aggressive: bool = False) -> int:
     print(f"Completed cycles: {cycles}; equity={portfolio.equity:.4f} USDT; open positions={len(portfolio.positions)}")
     print(f"State: {state_path}")
     return 1 if had_error else 0
+
+def run_market_replay(args) -> int:
+    base = Path(args.journal_path)
+    paths = [
+        Path(str(base) + f'.{index}')
+        for index in range(args.journal_max_files - 1, 0, -1)
+        if Path(str(base) + f'.{index}').exists()
+    ]
+    if base.exists():
+        paths.append(base)
+    if not paths:
+        print('Market-data journal does not exist.')
+        return 1
+    last_timestamp: dict[str, int] = {}
+    source_counts: dict[str, int] = {}
+    symbols: set[str] = set()
+    records = 0
+    for record in MarketDataJournal.replay(paths):
+        symbol = record['symbol']
+        timestamp = int(record['received_at_ms'])
+        if timestamp < last_timestamp.get(symbol, 0):
+            raise ValueError(f'journal timestamp moved backwards for {symbol}')
+        last_timestamp[symbol] = timestamp
+        symbols.add(symbol)
+        source = record.get('source', 'unknown')
+        source_counts[source] = source_counts.get(source, 0) + 1
+        records += 1
+    print('MEXC MARKET-DATA JOURNAL REPLAY / VALIDATION')
+    print(f'Records: {records}; symbols: {len(symbols)}; segments: {len(paths)}')
+    print('Sources: ' + ', '.join(f'{key}={value}' for key, value in sorted(source_counts.items())))
+    print('Replay validation: OK (chronological per symbol; snapshots are self-contained)')
+    return 0
+
 
 def run_paper_status(config, args) -> int:
     state_path = Path(args.paper_state)
@@ -467,7 +499,7 @@ def run_paper_reset_breaker(args) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(prog="mexc-beast")
     parser.add_argument(
-        "command", choices=("status", "config-check", "market-scan", "momentum-scan", "market-data", "ws-soak", "paper-scan", "paper-loop", "aggressive-paper-loop", "paper-status", "paper-report", "paper-close", "paper-close-all", "paper-reset-breaker")
+        "command", choices=("status", "config-check", "market-scan", "momentum-scan", "market-data", "market-replay", "ws-soak", "paper-scan", "paper-loop", "aggressive-paper-loop", "paper-status", "paper-report", "paper-close", "paper-close-all", "paper-reset-breaker")
     )
     parser.add_argument("--config", default="config/default.toml")
     parser.add_argument("--min-turnover", type=Decimal, default=Decimal("100000"))
@@ -525,6 +557,10 @@ def main() -> int:
             )
         elif args.command == "market-data":
             return run_market_data(config, args.symbol.strip().upper())
+        elif args.command == "market-replay":
+            if not args.journal_path:
+                parser.error("market-replay requires --journal-path")
+            return run_market_replay(args)
         elif args.command == "paper-scan":
             return run_paper_scan(config, args)
         elif args.command == "paper-loop":
