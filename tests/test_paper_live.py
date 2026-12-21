@@ -6,6 +6,7 @@ from unittest.mock import patch
 from mexc_beast.paper.engine import PaperTradingEngine
 from mexc_beast.paper.execution import ExecutionQuote
 from mexc_beast.paper.live import run_paper_cycle
+from mexc_beast.market.order_book import OrderBook
 from mexc_beast.paper.portfolio import PaperPortfolio
 from mexc_beast.exchange.mexc.public_client import MexcPublicAPIError
 from mexc_beast.strategies.multitimeframe import MomentumSignal, TimeframeMomentum
@@ -220,6 +221,27 @@ class PaperLiveCycleTests(unittest.TestCase):
         self.assertEqual(scan.call_args.kwargs["max_symbols"], 20)
         self.assertTrue(scan.call_args.kwargs["allow_three_timeframe_alignment"])
 
+    def test_fresh_websocket_book_is_primary_for_entry_quote(self):
+        class NoRestDepthClient(FakeClient):
+            def get_order_book_depth(self, symbol, limit=1000):
+                raise AssertionError('fresh WebSocket book should avoid REST depth fallback')
+        book = OrderBook('BTC_USDT')
+        book.load_snapshot({
+            'symbol': 'BTC_USDT',
+            'data': {
+                'version': 1, 'timestamp': NOW,
+                'bids': [['100', '10000']],
+                'asks': [['100.2', '5000']],
+            },
+        }, received_at_ms=NOW)
+        engine = PaperTradingEngine(PaperPortfolio(Decimal('1000')))
+        with patch('mexc_beast.paper.live.time.time', return_value=NOW / 1000):
+            with patch('mexc_beast.paper.live.scan_momentum_candidates', return_value=fake_scan()):
+                result = run_paper_cycle(
+                    NoRestDepthClient(), engine, now_ms=NOW,
+                    book_provider=lambda symbol, now_ms: book,
+                )
+        self.assertTrue(result.decisions[0][1].accepted)
 
 if __name__ == "__main__":
     unittest.main()
