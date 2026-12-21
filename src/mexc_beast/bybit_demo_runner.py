@@ -17,7 +17,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from mexc_beast.bybit_decision_engine import build_bybit_decision
-from mexc_beast.bybit_demo_execution import BybitDemoExecutionClient
+from mexc_beast.bybit_demo_execution import BybitDemoExecutionClient, BybitDemoExecutionError
 from mexc_beast.bybit_demo_risk import DemoRiskConfig
 from mexc_beast.bybit_scan import scan_bybit
 from mexc_beast.exchange.bybit_public import BybitPublicClient
