@@ -28,6 +28,7 @@ class MarketDataJournal:
         max_bytes: int = 5_000_000,
         max_files: int = 4,
         levels: int = 20,
+        min_interval_ms: int = 250,
     ) -> None:
         if max_bytes < 1024:
             raise ValueError("max_bytes must be at least 1024")
@@ -35,10 +36,14 @@ class MarketDataJournal:
             raise ValueError("max_files must be between 1 and 20")
         if not 1 <= levels <= 100:
             raise ValueError("levels must be between 1 and 100")
+        if min_interval_ms < 0:
+            raise ValueError("min_interval_ms cannot be negative")
         self.path = Path(path)
         self.max_bytes = int(max_bytes)
         self.max_files = int(max_files)
         self.levels = int(levels)
+        self.min_interval_ms = int(min_interval_ms)
+        self._last_record_ms: dict[str, int] = {}
         self._lock = threading.RLock()
 
     def record_book(self, book: OrderBook, *, source: str) -> None:
@@ -71,16 +76,24 @@ class MarketDataJournal:
         if len(encoded) > self.max_bytes:
             raise MarketDataJournalError("single journal record exceeds max_bytes")
         with self._lock:
+            previous = self._last_record_ms.get(book.symbol)
+            if previous is not None and book.received_at_ms - previous < self.min_interval_ms:
+                return
             self.path.parent.mkdir(parents=True, exist_ok=True)
             current_size = self.path.stat().st_size if self.path.exists() else 0
             if current_size + len(encoded) > self.max_bytes:
                 self._rotate()
-            with self.path.open("ab") as handle:
+            # One unbuffered append keeps the callback short; a truncated final
+            # line after a process crash is safely ignored by iter_records().
+            with self.path.open("ab", buffering=0) as handle:
                 handle.write(encoded)
-                handle.flush()
-                os.fsync(handle.fileno())
+            self._last_record_ms[book.symbol] = book.received_at_ms
 
     def _rotate(self) -> None:
+        if self.max_files == 1:
+            if self.path.exists():
+                self.path.unlink()
+            return
         oldest = self.path.with_name(self.path.name + f".{self.max_files - 1}")
         if oldest.exists():
             oldest.unlink()
