@@ -27,6 +27,24 @@
 - Walk-forward оценка по непересекающимся временным фолдам; отчёт включает net PnL, fees, win rate, profit factor и drawdown.
 - Автоматические тесты.
 
+## Bybit Demo API diagnostics (read-only)
+
+A separate diagnostic client is available for Bybit Demo Trading. It uses only
+`https://api-demo.bybit.com`, reads credentials from
+`~/.config/mexc-momentum-beast/.env`, and exposes GET requests only for API-key
+metadata, linear positions, and open linear orders. It does not place, amend,
+or cancel orders and does not query wallet balances.
+
+Protect the credentials file with mode `600` and its parent directory with
+mode `700`. Run:
+
+```bash
+python -m mexc_beast.bybit_demo
+```
+
+The diagnostic requires the Demo Trading API key created while Demo Trading
+mode is active. It is separate from the MEXC PAPER runtime.
+
 ## Установка и тесты
 
 ```bash
