@@ -88,6 +88,7 @@ class BybitDemoReadOnlyClient:
                 "X-BAPI-TIMESTAMP": timestamp,
                 "X-BAPI-RECV-WINDOW": RECV_WINDOW,
                 "X-BAPI-SIGN": signature,
+                "X-BAPI-SIGN-TYPE": "2",
                 "Accept": "application/json",
                 "User-Agent": "mexc-momentum-beast/bybit-demo-readonly",
             },
@@ -108,10 +109,10 @@ class BybitDemoReadOnlyClient:
         if not isinstance(data, dict):
             raise BybitDemoError("Bybit returned an unexpected response")
         if data.get("retCode") != 0:
-            # Do not include request headers, credentials, or signed payload.
+            # Bybit may echo the signed origin string (including the API key) in retMsg.
+            # Never print or propagate retMsg from an authentication failure.
             code = data.get("retCode", "unknown")
-            message = str(data.get("retMsg", "request rejected"))[:160]
-            raise BybitDemoError(f"Bybit retCode={code}: {message}")
+            raise BybitDemoError(f"Bybit retCode={code}; response message suppressed for credential safety")
         result = data.get("result")
         if not isinstance(result, dict):
             raise BybitDemoError("Bybit response is missing result object")
