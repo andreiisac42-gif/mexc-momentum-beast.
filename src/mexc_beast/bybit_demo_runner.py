@@ -270,7 +270,7 @@ def manage_owned_demo_positions(
             continue
         private.set_trailing_stop(
             symbol=symbol, position_idx=position_idx,
-            trailing_distance=trailing_distance, active_price=activation,
+            trailing_distance=trailing_distance, active_price=None,
         )
         active_orders = private.get_active_protective_orders(symbol=symbol)
         protection_faults = audit_position_protection([position], active_orders)
@@ -282,7 +282,7 @@ def manage_owned_demo_positions(
         print(
             f"TRAILING PROTECTION ARMED {symbol} {direction}: "
             f"activation={activation} distance={trailing_distance} (0.5 ATR; activation 0.75 ATR); "
-            "original MarkPrice SL/TP audit PASS"
+            "active immediately after activation threshold; original MarkPrice SL/TP audit PASS"
         )
     return faults
 
@@ -363,12 +363,14 @@ def manage_fee_aware_profit_exits(
         )
         if decision.reason == "PROFIT_LOCK_ARMED":
             print(f"PROFIT LOCK ARMED {symbol}: activation reached; tracking net-profit peak.")
-        if decision.action != "EXIT":
+        fixed_target_exit = estimate.estimated_net_pnl >= estimate.close_threshold
+        exit_reason = "FIXED_NET_PROFIT_TARGET" if fixed_target_exit else decision.reason
+        if not fixed_target_exit and decision.action != "EXIT":
             continue
-        print(f"{decision.reason} {symbol}: current_net={decision.current_net_profit:+.5f} "
+        print(f"{exit_reason} {symbol}: current_net={decision.current_net_profit:+.5f} "
               f"peak_net={decision.peak_net_profit:+.5f} floor={decision.exit_floor:.5f}.")
         if dry_run:
-            print(f"PLAN-ONLY {decision.reason} {symbol}: would submit reduce-only market close; no order sent.")
+            print(f"PLAN-ONLY {exit_reason} {symbol}: would submit reduce-only market close; no order sent.")
             continue
         try:
             # Refresh immediately before the reduce-only POST; never close from a stale scan snapshot.
