@@ -94,34 +94,45 @@ class BybitPublicClient:
         return result
 
     def get_instruments(self) -> list[BybitInstrument]:
-        result = self._get("/v5/market/instruments-info", {"category": "linear", "limit": 1000})
-        rows = result.get("list")
-        if not isinstance(rows, list):
-            raise BybitPublicAPIError("Invalid instrument list")
-        found = []
-        for row in rows:
-            if not isinstance(row, dict):
-                continue
-            if row.get("status") != "Trading" or row.get("quoteCoin") != "USDT":
-                continue
-            if row.get("contractType") not in ("LinearPerpetual", "LinearFutures"):
-                continue
-            lot = row.get("lotSizeFilter") or {}
-            price = row.get("priceFilter") or {}
-            if not isinstance(lot, dict) or not isinstance(price, dict):
-                continue
-            try:
-                found.append(BybitInstrument(
-                    symbol=str(row["symbol"]), base_coin=str(row["baseCoin"]),
-                    quote_coin="USDT", tick_size=_dec(price.get("tickSize"), "tick size"),
-                    qty_step=_dec(lot.get("qtyStep"), "quantity step"),
-                    min_qty=_dec(lot.get("minOrderQty"), "minimum quantity"),
-                    min_notional=_dec(lot.get("minNotionalValue", "0"), "minimum notional", zero=True),
-                ))
-            except (KeyError, BybitPublicAPIError):
-                continue
-        return found
-
+        found: list[BybitInstrument] = []
+        cursor = ""
+        # Bybit paginates linear instruments; follow cursors with a hard page cap.
+        for _ in range(20):
+            params: dict[str, object] = {"category": "linear", "limit": 1000}
+            if cursor:
+                params["cursor"] = cursor
+            result = self._get("/v5/market/instruments-info", params)
+            rows = result.get("list")
+            if not isinstance(rows, list):
+                raise BybitPublicAPIError("Invalid instrument list")
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                if row.get("status") != "Trading" or row.get("quoteCoin") != "USDT":
+                    continue
+                if row.get("contractType") not in ("LinearPerpetual", "LinearFutures"):
+                    continue
+                lot = row.get("lotSizeFilter") or {}
+                price = row.get("priceFilter") or {}
+                if not isinstance(lot, dict) or not isinstance(price, dict):
+                    continue
+                try:
+                    found.append(BybitInstrument(
+                        symbol=str(row["symbol"]), base_coin=str(row["baseCoin"]),
+                        quote_coin="USDT", tick_size=_dec(price.get("tickSize"), "tick size"),
+                        qty_step=_dec(lot.get("qtyStep"), "quantity step"),
+                        min_qty=_dec(lot.get("minOrderQty"), "minimum quantity"),
+                        min_notional=_dec(lot.get("minNotionalValue", "0"), "minimum notional", zero=True),
+                    ))
+                except (KeyError, BybitPublicAPIError):
+                    continue
+            next_cursor = result.get("nextPageCursor") or ""
+            if not next_cursor:
+                return found
+            if not isinstance(next_cursor, str) or next_cursor == cursor:
+                raise BybitPublicAPIError("Invalid instrument pagination cursor")
+            cursor = next_cursor
+        raise BybitPublicAPIError("Instrument pagination exceeded 20 pages")
     def get_tickers(self) -> list[dict]:
         rows = self._get("/v5/market/tickers", {"category": "linear"}).get("list")
         if not isinstance(rows, list):
