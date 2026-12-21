@@ -26,7 +26,7 @@ class DemoRiskConfig:
     max_open_positions: int = 10
     max_total_notional_equity_fraction: Decimal = Decimal("2.0")
     max_daily_loss_pct: Decimal = Decimal("3")
-    enforce_daily_loss_stop: bool = True
+    enforce_daily_loss_stop: bool = False
     max_drawdown_pct: Decimal = Decimal("5")
     recovery_multiplier: Decimal = Decimal("1")
 
