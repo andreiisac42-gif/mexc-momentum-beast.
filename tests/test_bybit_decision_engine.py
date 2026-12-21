@@ -50,6 +50,11 @@ class BybitDecisionRiskTierTests(unittest.TestCase):
         self.assertLessEqual(decision.plan.notional, D("50"))
         self.assertEqual(decision.plan.leverage, 8)
 
+    def test_explicit_demo_notional_cap_is_enforced(self):
+        decision = self.decide(max_notional_override=D("50"))
+        self.assertEqual(decision.status, "PLAN_READY")
+        self.assertLessEqual(decision.plan.notional, D("50"))
+
     def test_existing_symbol_exposure_at_or_above_maximum_tier_blocks_entry(self):
         decision = self.decide(existing_symbol_notional=D("1000"))
         self.assertEqual(decision.status, "NO_TRADE")
