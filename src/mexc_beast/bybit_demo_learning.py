@@ -81,6 +81,10 @@ def record_verified_outcome(
     trades = trades[-1000:]
     matching = [item for item in trades
                 if item["symbol"] == symbol and item["direction"] == direction]
+    try:
+        matching.sort(key=lambda item: int(item["updated_time"]))
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError("Learning trade timestamp is invalid") from exc
     wins = sum(Decimal(item["closed_pnl"]) > 0 for item in matching)
     losses = sum(Decimal(item["closed_pnl"]) < 0 for item in matching)
     total = sum((Decimal(item["closed_pnl"]) for item in matching), Decimal("0"))
@@ -129,6 +133,7 @@ def adaptive_risk_profile(
                     if isinstance(item, dict)
                     and item.get("symbol") == symbol
                     and item.get("direction") == direction]
+        matching.sort(key=lambda item: int(item["updated_time"]))
         for item in matching:
             value = Decimal(str(item.get("closed_pnl")))
             if not value.is_finite():
