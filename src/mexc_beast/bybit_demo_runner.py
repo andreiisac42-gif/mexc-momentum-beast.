@@ -696,7 +696,7 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
               profit_lock_state: dict[str, dict[str, str]] | None = None,
               profit_lock_state_path: Path = DEFAULT_PROFIT_LOCK_STATE) -> int:
     if (not max_demo_notional_usdt.is_finite()
-            or max_demo_notional_usdt <= ZERO
+            or max_demo_notional_usdt <= D("0")
             or max_demo_notional_usdt > D("1000")):
         raise ValueError("max_demo_notional_usdt must be greater than 0 and at most 1000 USDT")
     instruments = {item.symbol: item for item in public.get_instruments()}
