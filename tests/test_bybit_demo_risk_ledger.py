@@ -1,7 +1,7 @@
 import json
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal as D
 from pathlib import Path
 
@@ -9,31 +9,47 @@ from mexc_beast.bybit_demo_runner import DemoRiskLedger
 
 
 class DemoRiskLedgerCurrencyTests(unittest.TestCase):
-    def test_legacy_account_usd_peak_is_migrated_without_losing_daily_baseline(self):
+    def write_state(self, path, state):
+        path.write_text(json.dumps(state), encoding="utf-8")
+
+    def test_same_day_legacy_v1_daily_baseline_is_unverified_and_unchanged(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "risk.json"
             today = datetime.now(timezone.utc).date().isoformat()
-            path.write_text(json.dumps({
+            original = {
                 "utc_date": today,
                 "day_start_equity": "50000",
                 "peak_equity": "146698.30449106",
-            }))
+            }
+            self.write_state(path, original)
             ledger = DemoRiskLedger(path)
-            daily_loss, drawdown = ledger.update(
-                D("49043.28805834"),
-                account_equity_usd=D("145882.4775455"),
-            )
-            self.assertLess(daily_loss, D("3"))
-            self.assertEqual(drawdown, (D("50000") - D("49043.28805834")) / D("50000") * D("100"))
-            saved = json.loads(path.read_text())
-            self.assertEqual(saved["schema_version"], 2)
-            self.assertEqual(saved["equity_currency"], "USDT")
-            self.assertEqual(saved["day_start_equity"], "50000")
-            self.assertEqual(saved["peak_equity"], "50000")
-            self.assertEqual(saved["legacy_peak_equity_usd"], "146698.30449106")
-            self.assertIn("account-wide USD", saved["migration_note"])
+            with self.assertRaisesRegex(ValueError, "Daily USDT risk baseline is unverified"):
+                ledger.update(D("48616.36802583"), account_equity_usd=D("144848.304"))
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8")), original)
 
-    def test_ambiguous_legacy_peak_fails_closed(self):
+    def test_previous_v2_migration_with_unverified_legacy_baseline_is_blocked(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "risk.json"
+            today = datetime.now(timezone.utc).date().isoformat()
+            original = {
+                "schema_version": 2,
+                "equity_currency": "USDT",
+                "utc_date": today,
+                "day_start_equity": "50000",
+                "peak_equity": "50000",
+                "legacy_peak_equity_usd": "146698.30449106",
+                "migration_note": (
+                    "Legacy peak matched account-wide USD equity; preserved separately. "
+                    "USDT drawdown baseline starts from verified current USDT equity."
+                ),
+            }
+            self.write_state(path, original)
+            ledger = DemoRiskLedger(path)
+            with self.assertRaisesRegex(ValueError, "Daily USDT risk baseline is unverified"):
+                ledger.update(D("48616.36802583"), account_equity_usd=D("144848.304"))
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8")), original)
+
+    def test_ambiguous_legacy_peak_fails_closed_without_mutating_state(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "risk.json"
             today = datetime.now(timezone.utc).date().isoformat()
@@ -42,29 +58,49 @@ class DemoRiskLedgerCurrencyTests(unittest.TestCase):
                 "day_start_equity": "50000",
                 "peak_equity": "80000",
             }
-            path.write_text(json.dumps(original))
+            self.write_state(path, original)
             ledger = DemoRiskLedger(path)
-            with self.assertRaisesRegex(ValueError, "denomination is ambiguous"):
+            with self.assertRaisesRegex(ValueError, "Daily USDT risk baseline is unverified"):
                 ledger.update(D("49000"), account_equity_usd=D("145000"))
-            self.assertEqual(json.loads(path.read_text()), original)
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8")), original)
 
-    def test_current_usdt_peak_keeps_real_drawdown(self):
+    def test_native_v2_usdt_baseline_keeps_daily_loss_and_drawdown(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "risk.json"
             today = datetime.now(timezone.utc).date().isoformat()
-            path.write_text(json.dumps({
+            self.write_state(path, {
                 "schema_version": 2,
                 "equity_currency": "USDT",
                 "utc_date": today,
                 "day_start_equity": "50000",
                 "peak_equity": "52000",
-            }))
+            })
             ledger = DemoRiskLedger(path)
-            daily_loss, drawdown = ledger.update(
-                D("49000"), account_equity_usd=D("145000")
-            )
+            daily_loss, drawdown = ledger.update(D("49000"), account_equity_usd=D("145000"))
             self.assertEqual(daily_loss, D("2"))
             self.assertEqual(drawdown, D("5.769230769230769230769230769"))
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            self.assertTrue(saved["daily_baseline_verified"])
+
+    def test_new_utc_day_starts_from_first_observed_usdt_equity(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "risk.json"
+            yesterday = (
+                datetime.now(timezone.utc).date() - timedelta(days=1)
+            ).isoformat()
+            self.write_state(path, {
+                "utc_date": yesterday,
+                "day_start_equity": "50000",
+                "peak_equity": "146698.30449106",
+            })
+            ledger = DemoRiskLedger(path)
+            daily_loss, drawdown = ledger.update(
+                D("48616.36802583"), account_equity_usd=D("144848.304")
+            )
+            self.assertEqual(daily_loss, D("0"))
+            self.assertEqual(ledger.data["day_start_equity"], "48616.36802583")
+            self.assertTrue(ledger.data["daily_baseline_verified"])
+            self.assertEqual(ledger.data["equity_currency"], "USDT")
 
 
 if __name__ == "__main__":
