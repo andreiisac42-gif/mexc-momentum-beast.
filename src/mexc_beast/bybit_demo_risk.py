@@ -27,6 +27,9 @@ class DemoRiskConfig:
     max_total_notional_equity_fraction: Decimal = Decimal("2.0")
     max_drawdown_pct: Decimal = Decimal("5")
     recovery_multiplier: Decimal = Decimal("1")
+    # Conservative per-side taker fee fallback and exit slippage reserve.
+    taker_fee_rate: Decimal = Decimal("0.0006")
+    slippage_rate: Decimal = Decimal("0.0002")
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,6 +48,8 @@ class DemoOrderPlan:
     margin_required: Optional[Decimal] = None
     risk_usdt: Optional[Decimal] = None
     reward_risk: Optional[Decimal] = None
+    price_risk_usdt: Optional[Decimal] = None
+    cost_reserve_usdt: Optional[Decimal] = None
 
 
 def _rejected(symbol: str, direction: str, reason: str) -> DemoOrderPlan:
@@ -89,6 +94,7 @@ def build_demo_order_plan(
         config.max_drawdown_pct,
         drawdown_pct, spread_bps, atr_pct, regime_confidence,
         total_open_notional, config.max_total_notional_equity_fraction,
+        config.taker_fee_rate, config.slippage_rate,
     )
     if any(not value.is_finite() for value in values):
         return _rejected(symbol, direction, "NON_FINITE_INPUT")
@@ -111,6 +117,8 @@ def build_demo_order_plan(
         or config.max_total_notional_equity_fraction > Decimal("2.0")
         or config.max_drawdown_pct > Decimal("5")
         or config.max_open_positions > 10
+        or config.taker_fee_rate > Decimal("0.01")
+        or config.slippage_rate > Decimal("0.01")
     ):
         return _rejected(symbol, direction, "CONFIG_EXCEEDS_HARD_RISK_LIMITS")
     if not 1 <= config.minimum_score <= 100 or not 1 <= score <= 100:
@@ -136,9 +144,25 @@ def build_demo_order_plan(
 
     stop_distance = abs(entry_price - stop_loss)
     reward_distance = abs(take_profit - entry_price)
-    reward_risk = reward_distance / stop_distance
+    # Size against the full estimated loss at the stop: price movement,
+    # taker fee on entry and stop exit, plus conservative exit slippage.
+    stop_cost_per_unit = (
+        entry_price * config.taker_fee_rate
+        + stop_loss * config.taker_fee_rate
+        + stop_loss * config.slippage_rate
+    )
+    all_in_stop_risk_per_unit = stop_distance + stop_cost_per_unit
+    target_cost_per_unit = (
+        entry_price * config.taker_fee_rate
+        + take_profit * config.taker_fee_rate
+        + take_profit * config.slippage_rate
+    )
+    net_reward_per_unit = reward_distance - target_cost_per_unit
+    if all_in_stop_risk_per_unit <= ZERO or net_reward_per_unit <= ZERO:
+        return _rejected(symbol, direction, "FEES_AND_SLIPPAGE_ERASE_EXPECTED_REWARD")
+    reward_risk = net_reward_per_unit / all_in_stop_risk_per_unit
     if reward_risk < config.minimum_reward_risk:
-        return _rejected(symbol, direction, "REWARD_RISK_BELOW_MINIMUM")
+        return _rejected(symbol, direction, "REWARD_RISK_BELOW_MINIMUM_AFTER_COSTS")
 
     leverage_decision = select_adaptive_leverage(
         score=score, spread_bps=spread_bps, atr_pct=atr_pct,
@@ -151,7 +175,7 @@ def build_demo_order_plan(
 
     # Recovery mode scales base risk up to 2x; hard cap remains 0.50% equity.
     risk_budget = equity * config.risk_per_trade * config.recovery_multiplier
-    raw_quantity = risk_budget / stop_distance
+    raw_quantity = risk_budget / all_in_stop_risk_per_unit
     portfolio_notional_remaining = max(
         ZERO, equity * config.max_total_notional_equity_fraction - total_open_notional
     )
@@ -181,9 +205,11 @@ def build_demo_order_plan(
     if notional < minimum_notional:
         return _rejected(symbol, direction, "NOTIONAL_BELOW_EXCHANGE_MINIMUM")
 
-    actual_risk = quantity * stop_distance
+    price_risk = quantity * stop_distance
+    cost_reserve = quantity * stop_cost_per_unit
+    actual_risk = price_risk + cost_reserve
     if actual_risk > risk_budget:
-        return _rejected(symbol, direction, "RISK_BUDGET_EXCEEDED")
+        return _rejected(symbol, direction, "ALL_IN_RISK_BUDGET_EXCEEDED")
     margin_required = notional / Decimal(leverage)
     if margin_required > margin_budget:
         return _rejected(symbol, direction, "MARGIN_BUDGET_EXCEEDED")
@@ -193,4 +219,5 @@ def build_demo_order_plan(
         "Buy" if direction == "LONG" else "Sell",
         quantity, entry_price, stop_loss, take_profit, leverage,
         notional, margin_required, actual_risk, reward_risk,
+        price_risk, cost_reserve,
     )
