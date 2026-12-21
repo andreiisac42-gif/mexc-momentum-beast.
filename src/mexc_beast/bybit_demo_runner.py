@@ -1012,6 +1012,7 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
                 DEFAULT_LEARNING_STATE,
                 symbol=row.symbol,
                 direction=str(row.signal.direction).upper(),
+                now_epoch_ms=int(time.time() * 1000),
             )
             candidate_config = replace(
                 config,
@@ -1020,6 +1021,12 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
             )
         except (OSError, ValueError, TypeError, ArithmeticError) as exc:
             print(f"SKIP {row.symbol}: adaptive learning/risk state unavailable ({exc}); fail-closed.")
+            continue
+        if learning_profile.get("entry_blocked"):
+            print(
+                f"LEARNING COOLDOWN {row.symbol} {str(row.signal.direction).upper()}: "
+                "3 consecutive verified losses; entry blocked for 30 minutes."
+            )
             continue
         print(
             f"LEARNING RISK {row.symbol} {str(row.signal.direction).upper()}: "
