@@ -24,6 +24,19 @@ from mexc_beast.exchange.bybit_public import BybitPublicClient
 
 D = Decimal
 DEFAULT_STATE = Path("reports/bybit_demo_risk_state.json")
+
+# Explicit Demo-only limits. Never inherit the much looser PAPER profile.
+DEMO_RISK_CONFIG = DemoRiskConfig(
+    risk_per_trade=D("0.0025"),
+    max_leverage=100,
+    max_notional_equity_fraction=D("0.50"),
+    max_margin_equity_fraction=D("0.20"),
+    minimum_reward_risk=D("1.5"),
+    minimum_score=75,
+    max_open_positions=2,
+    max_daily_loss_pct=D("3"),
+    max_drawdown_pct=D("5"),
+)
 def audit_position_protection(positions: list[dict], protective_orders: list[dict]) -> list[str]:
     """Return fail-closed diagnostics for live positions lacking full MarkPrice TP/SL."""
     faults: list[str] = []
@@ -159,7 +172,7 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
     usdt_equity = wallet["usdt_equity"]
     usdt_available = min(wallet["usdt_wallet_balance"], usdt_equity)
     daily_loss, drawdown = ledger.update(usdt_equity)
-    config = DemoRiskConfig(max_leverage=100)
+    config = DEMO_RISK_CONFIG
     session_start = ledger.session_start_equity or usdt_equity
     session_pnl = usdt_equity - session_start
     session_pct = session_pnl / session_start * D("100")
@@ -260,14 +273,36 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
         active_symbols.add(row.symbol)
         order_id = str(response.get("orderId", ""))
         print(f"DEMO ORDER ACCEPTED {row.symbol}: orderId={order_id or 'accepted'}")
-        if order_id:
-            try:
-                status = private.get_order_status(row.symbol, order_id)
-                print(f"ORDER STATUS {row.symbol}: {status.get('orderStatus', 'unknown')} "
-                      f"filled_qty={status.get('cumExecQty', '0')} "
-                      f"avg_price={status.get('avgPrice', '0')}")
-            except (OSError, ValueError, RuntimeError) as exc:
-                print(f"ORDER STATUS PENDING {row.symbol}: accepted, status not yet confirmed ({exc}).")
+        if not order_id:
+            print(f"POST-ENTRY AUDIT BLOCK {row.symbol}: exchange accepted without an order ID; "
+                  "no further entries this cycle.")
+            break
+        try:
+            status = private.get_order_status(row.symbol, order_id)
+            order_status = str(status.get("orderStatus", "unknown"))
+            filled_qty = D(str(status.get("cumExecQty", "0")))
+            print(f"ORDER STATUS {row.symbol}: {order_status} "
+                  f"filled_qty={filled_qty} avg_price={status.get('avgPrice', '0')}")
+            if order_status == "Filled" and filled_qty > 0:
+                live_positions = private.get_positions(row.symbol)
+                live_protective = private.get_active_protective_orders(row.symbol)
+                post_fill_faults = audit_position_protection(live_positions, live_protective)
+                if post_fill_faults:
+                    print(f"POST-ENTRY PROTECTION AUDIT FAIL {row.symbol}: "
+                          "new entries halted; inspect this position immediately.")
+                    for fault in post_fill_faults:
+                        print(f"POST-ENTRY PROTECTION FAULT: {fault}")
+                    return opened
+                if not live_positions:
+                    print(f"POST-ENTRY AUDIT PENDING {row.symbol}: fill reported but position not visible yet; "
+                          "no further entries this cycle.")
+                    break
+                print(f"POST-ENTRY PROTECTION AUDIT PASS {row.symbol}: "
+                      "live position has active MarkPrice SL and TP.")
+        except (OSError, ValueError, RuntimeError) as exc:
+            print(f"ORDER/PROTECTION AUDIT UNCERTAIN {row.symbol}: {exc}; "
+                  "no further entries this cycle.")
+            break
     if not enable_orders:
         print("PLAN-ONLY cycle; no order was submitted.")
     return opened
