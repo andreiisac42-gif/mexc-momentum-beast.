@@ -54,7 +54,7 @@ def _apply_aggressive_safety_profile(engine: PaperTradingEngine) -> None:
         portfolio.config,
         # Keep PAPER leverage consistent with the bounded Demo strategy.
         # Position risk budgets and circuit breakers remain the loss controls.
-        max_leverage=min(portfolio.config.max_leverage, Decimal("100")),
+        max_leverage=Decimal("100"),
         max_positions=max(portfolio.config.max_positions, 10),
         max_position_notional=min(
             portfolio.config.max_position_notional, portfolio.equity * Decimal("0.10")
