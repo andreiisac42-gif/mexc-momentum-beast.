@@ -181,6 +181,34 @@ class BybitDemoExecutionClient:
             raise BybitDemoExecutionError("Order status is not yet available")
         return rows[0]
 
+    def get_order_status_by_link_id(self, symbol: str, order_link_id: str) -> dict[str, Any]:
+        """Reconcile an entry after a restart when the POST response/order ID was lost."""
+        if (not re.fullmatch(r"[A-Z0-9]{2,30}USDT", symbol)
+                or not re.fullmatch(r"[A-Za-z0-9_-]{1,36}", order_link_id)):
+            raise ValueError("A valid USDT symbol and order link ID are required")
+        params = {
+            "category": "linear", "symbol": symbol,
+            "orderLinkId": order_link_id, "orderFilter": "Order",
+        }
+        result = self._request("GET", "/v5/order/realtime", params)
+        rows = result.get("list")
+        if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+            raise BybitDemoExecutionError("Invalid order-link reconciliation response")
+        if rows:
+            return rows[0]
+        # Market orders can leave the realtime window quickly. Query order history
+        # before declaring the saved intent unresolved.
+        history = self._request("GET", "/v5/order/history", {
+            "category": "linear", "symbol": symbol,
+            "orderLinkId": order_link_id, "orderFilter": "Order", "limit": "1",
+        })
+        history_rows = history.get("list")
+        if not isinstance(history_rows, list) or any(not isinstance(row, dict) for row in history_rows):
+            raise BybitDemoExecutionError("Invalid order-link history response")
+        if history_rows:
+            return history_rows[0]
+        raise BybitDemoExecutionError("Saved order link is not yet visible on Bybit")
+
     @staticmethod
     def _validate_history_query(symbol: str | None, limit: int) -> None:
         if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 50:
