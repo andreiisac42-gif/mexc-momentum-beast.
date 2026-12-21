@@ -71,6 +71,36 @@ class MultiTimeframeMomentumTests(unittest.TestCase):
         self.assertIsNotNone(result.signal)
         self.assertEqual(result.signal.direction, "SHORT")
 
+    def test_quality_score_rewards_independent_chart_confirmation(self):
+        rows = dataset()
+        with patch(
+            "mexc_beast.strategies.multitimeframe._chart_context",
+            return_value=(("CHART_ALIGNMENT_2_OF_3",), 2),
+        ):
+            baseline = evaluate_momentum(SYMBOL, rows, now_seconds=NOW)
+        with patch(
+            "mexc_beast.strategies.multitimeframe._chart_context",
+            return_value=(("CHART_ALIGNMENT_3_OF_3",
+                           "INDICATOR_ALIGNMENT_5_OF_6"), 3),
+        ):
+            confirmed = evaluate_momentum(SYMBOL, rows, now_seconds=NOW)
+        self.assertIsNotNone(baseline.signal)
+        self.assertIsNotNone(confirmed.signal)
+        self.assertEqual(confirmed.signal.score, baseline.signal.score + 10)
+        self.assertIn("FULL_CHART_ALIGNMENT", confirmed.signal.reasons)
+        self.assertIn("INDICATOR_MAJORITY_CONFIRMATION", confirmed.signal.reasons)
+
+    def test_quality_score_does_not_reward_indicator_minority(self):
+        rows = dataset()
+        with patch(
+            "mexc_beast.strategies.multitimeframe._chart_context",
+            return_value=(("CHART_ALIGNMENT_3_OF_3",
+                           "INDICATOR_ALIGNMENT_2_OF_6"), 3),
+        ):
+            result = evaluate_momentum(SYMBOL, rows, now_seconds=NOW)
+        self.assertIsNotNone(result.signal)
+        self.assertNotIn("INDICATOR_MAJORITY_CONFIRMATION", result.signal.reasons)
+
     def test_strong_opposing_higher_timeframe_regime_blocks_entry(self):
         rows = {
             interval: make_rows(interval, "up", count=60, volume_spike=True)
