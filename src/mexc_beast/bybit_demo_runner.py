@@ -742,7 +742,7 @@ def reconcile_pending_learning_outcomes(private: BybitDemoExecutionClient) -> in
             f"consecutive_losses={result['consecutive_losses']} "
             f"close_order_id={item['order_id']}"
         )
-    return len(_load_pending_closes(DEFAULT_PENDING_CLOSES))
+    return len(load_pending_closes(DEFAULT_PENDING_CLOSES))
 
 def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
               ledger: DemoRiskLedger, *, enable_orders: bool,
