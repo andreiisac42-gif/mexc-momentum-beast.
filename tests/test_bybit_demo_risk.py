@@ -2,6 +2,7 @@ import unittest
 from decimal import Decimal as D
 
 from mexc_beast.bybit_demo_risk import DemoRiskConfig, build_demo_order_plan
+from mexc_beast.bybit_demo_runner import DEMO_RISK_CONFIG
 
 
 class BybitDemoRiskPlannerTests(unittest.TestCase):
@@ -75,6 +76,18 @@ class BybitDemoRiskPlannerTests(unittest.TestCase):
     def test_leverage_above_one_hundred_is_rejected(self):
         config = DemoRiskConfig(max_leverage=101)
         self.assertEqual(self.make(config=config).reason, "LEVERAGE_CAP_MUST_BE_1_TO_100")
+
+    def test_runner_pins_demo_limits_independently_of_paper_profile(self):
+        config = DEMO_RISK_CONFIG
+        self.assertEqual(config.risk_per_trade, D("0.0025"))
+        self.assertEqual(config.max_leverage, 100)
+        self.assertEqual(config.max_notional_equity_fraction, D("0.50"))
+        self.assertEqual(config.max_margin_equity_fraction, D("0.20"))
+        self.assertEqual(config.minimum_reward_risk, D("1.5"))
+        self.assertEqual(config.minimum_score, 75)
+        self.assertEqual(config.max_open_positions, 2)
+        self.assertEqual(config.max_daily_loss_pct, D("3"))
+        self.assertEqual(config.max_drawdown_pct, D("5"))
 
 
 if __name__ == "__main__":
