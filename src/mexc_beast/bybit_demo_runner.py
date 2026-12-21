@@ -408,10 +408,8 @@ class DemoRiskLedger:
                 start = None
 
             # Older state files did not record the currency of the daily
-            # baseline. A same-day value cannot be trusted as USDT merely
-            # because the peak was later identified as account-wide USD.
-            # The previous migration wrote schema v2 without proving this
-            # baseline; recognize that migration note and keep it blocked.
+            # baseline. Since daily stopping is removed, retain it only when
+            # its USDT denomination is already verified; otherwise start fresh.
             baseline_verified = bool(
                 data.get(
                     "daily_baseline_verified",
@@ -603,7 +601,7 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
         f"USDT equity={wallet['usdt_equity']} USDT "
         f"wallet={wallet['usdt_wallet_balance']} USDT "
         f"unrealised_pnl={wallet['usdt_unrealised_pnl']} USDT | "
-        f"positions={len(positions)} daily_loss={daily_loss:.3f}% "
+        f"positions={len(positions)} daily_loss={daily_loss:.3f}% (no daily stop) "
         f"drawdown={drawdown:.3f}% "
         f"session_pnl={session_pnl:+.4f} USDT ({session_pct:+.3f}%)"
     )
