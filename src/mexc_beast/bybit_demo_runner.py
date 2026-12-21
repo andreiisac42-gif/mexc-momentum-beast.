@@ -371,16 +371,43 @@ def manage_fee_aware_profit_exits(
             print(f"PLAN-ONLY {decision.reason} {symbol}: would submit reduce-only market close; no order sent.")
             continue
         try:
-            response = private.close_position_market(position)
+            # Refresh immediately before the reduce-only POST; never close from a stale scan snapshot.
+            position_idx = int(position.get("positionIdx", 0))
+            fresh_positions = private.get_positions(symbol)
+            matching = [
+                item for item in fresh_positions
+                if str(item.get("symbol", "")) == symbol
+                and str(item.get("side", "")) == expected_side
+                and int(item.get("positionIdx", 0)) == position_idx
+            ]
+            if len(matching) > 1:
+                raise ValueError("multiple live records match one symbol/side/positionIdx")
+            if not matching:
+                print(f"CLOSE RECONCILE {symbol}: matching position already flat; no close order sent.")
+                owned_directions.pop(symbol, None)
+                trailing_armed.discard(symbol)
+                lock_state.pop(key, None)
+                persist_position_state(position_state_path, owned_directions, trailing_armed)
+                persist_profit_lock_state(profit_lock_state_path, lock_state)
+                continue
+            response = private.close_position_market(matching[0])
             order_id = str(response.get("orderId", ""))
-            print(f"CLOSE SUBMITTED {symbol}: reduce-only market orderId={order_id or 'accepted'}.")
+            if not order_id:
+                raise ValueError("Bybit accepted no verifiable orderId; close status is uncertain")
+            print(f"CLOSE SUBMITTED {symbol}: reduce-only market orderId={order_id}.")
             remaining = private.get_positions(symbol)
-        except (OSError, ValueError, RuntimeError) as exc:
-            faults.append(f"{symbol}: close/verification uncertain: {exc}")
+            matching_remaining = [
+                item for item in remaining
+                if str(item.get("symbol", "")) == symbol
+                and str(item.get("side", "")) == expected_side
+                and int(item.get("positionIdx", 0)) == position_idx
+            ]
+        except (OSError, ValueError, RuntimeError, TypeError) as exc:
+            faults.append(f"{symbol}: close/verification uncertain (no blind retry): {exc}")
             continue
-        if remaining:
-            print(f"CLOSE PARTIAL {symbol}: remaining_size={remaining[0].get('size', '?')}; "
-                  "exchange-side protection retained.")
+        if matching_remaining:
+            print(f"CLOSE PARTIAL {symbol}: remaining_size={matching_remaining[0].get('size', '?')}; "
+                  "exchange-side protection retained; no automatic retry.")
             continue
         owned_directions.pop(symbol, None)
         trailing_armed.discard(symbol)
