@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from mexc_beast import __version__
 from mexc_beast.core.config import load_config
 from mexc_beast.exchange.mexc.contract_specs import MexcContractSpec
-from mexc_beast.exchange.mexc.depth_stream import MexcDepthStream, MexcStreamError
+from mexc_beast.exchange.mexc.depth_stream import MexcDepthBookFeed, MexcDepthStream, MexcStreamError
 from mexc_beast.exchange.mexc.public_client import (
     MexcPublicAPIError,
     MexcPublicClient,
@@ -35,6 +35,7 @@ from mexc_beast.market.scanner import (
     build_scan_rows,
     filter_scan_rows,
     is_active_usdt_perpetual,
+    rank_momentum_universe,
 )
 
 
@@ -274,6 +275,10 @@ def run_paper_loop(config, args, *, aggressive: bool = False) -> int:
         name="mexc-paper-position-monitor", daemon=True,
     )
     monitor_thread.start()
+    entry_feed = MexcDepthBookFeed(
+        client, stale_after_ms=engine.config.maximum_book_age_ms,
+        on_book_update=(lambda book: journal.record_book(book, source='websocket')) if journal else None,
+    )
     deadline = time.monotonic() + args.duration_seconds
     cycles = 0
     had_error = False
@@ -299,6 +304,21 @@ def run_paper_loop(config, args, *, aggressive: bool = False) -> int:
                         max_position_equity_fraction=Decimal("0.20"),
                         max_gross_exposure_equity_multiple=Decimal("2.0"),
                     )
+                # Maintain one continuous depth feed for the ranked entry universe.
+                # If a symbol has no fresh synchronized WS book, run_paper_cycle uses REST.
+                universe_contracts = client.get_contracts()
+                universe_tickers = client.get_tickers()
+                universe_rows = filter_scan_rows(
+                    build_scan_rows(universe_contracts, universe_tickers),
+                    min(args.min_turnover, Decimal('25000')) if aggressive else args.min_turnover,
+                    min(args.max_spread_bps, Decimal('20')) if aggressive else args.max_spread_bps,
+                )
+                entry_symbols = [
+                    str(row.get('symbol', '')).upper()
+                    for row in rank_momentum_universe(universe_rows, 20 if aggressive else args.limit)
+                ]
+                if entry_symbols:
+                    entry_feed.set_symbols(entry_symbols)
                 result = run_paper_cycle(
                     client, engine, now_ms=int(time.time() * 1000),
                     min_turnover=min(args.min_turnover, Decimal("25000")) if aggressive else args.min_turnover,
@@ -308,6 +328,7 @@ def run_paper_loop(config, args, *, aggressive: bool = False) -> int:
                     aggressive_mode=aggressive,
                     manage_existing_positions=False,
                     funding_poll_interval_seconds=60.0,
+                    book_provider=lambda symbol, now_ms: entry_feed.get_book(symbol, now_ms=now_ms),
                 )
                 opened_count = sum(1 for _, decision in result.decisions if decision.accepted)
                 cycle_elapsed = time.monotonic() - cycle_started
@@ -341,6 +362,7 @@ def run_paper_loop(config, args, *, aggressive: bool = False) -> int:
                 scan_pause = min(args.interval_seconds, 2.0) if aggressive else args.interval_seconds
                 time.sleep(min(scan_pause, remaining))
     finally:
+        entry_feed.close()
         monitor_stop.set()
         monitor_thread.join(timeout=6.0)
         with engine._lock:
