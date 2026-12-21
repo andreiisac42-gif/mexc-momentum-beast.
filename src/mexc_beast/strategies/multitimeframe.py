@@ -313,7 +313,11 @@ def evaluate_momentum(
                 for item in measurements
             )
             return MomentumEvaluation(
-                None, (f"TIMEFRAME_DIVERGENCE:{divergence_detail}",)
+                None,
+                (
+                    "TIMEFRAME_DIVERGENCE",
+                    f"TIMEFRAME_DIVERGENCE_DETAIL:{divergence_detail}",
+                ),
             )
         aligned_count = 3
 
