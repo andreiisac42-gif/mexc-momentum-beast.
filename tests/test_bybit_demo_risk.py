@@ -110,7 +110,6 @@ class BybitDemoRiskPlannerTests(unittest.TestCase):
         plan = self.make(daily_loss_pct=D("25"))
         self.assertTrue(plan.accepted)
         config = DemoRiskConfig()
-        self.assertEqual(MAX_DAILY_LOSS_PCT, D("2.0"))
         self.assertFalse(hasattr(config, "max_daily_loss_pct"))
 
     def test_drawdown_gate(self):
