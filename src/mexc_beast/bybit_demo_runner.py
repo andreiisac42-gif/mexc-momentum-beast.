@@ -154,10 +154,14 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
         for fault in protection_faults:
             print(f"UNPROTECTED POSITION: {fault}")
         return 0
-    daily_loss, drawdown = ledger.update(wallet["equity"])
+    # USDT linear contracts must be sized from USDT equity, not the
+    # account-wide USD-equivalent total (which may include other coins).
+    usdt_equity = wallet["usdt_equity"]
+    usdt_available = min(wallet["usdt_wallet_balance"], usdt_equity)
+    daily_loss, drawdown = ledger.update(usdt_equity)
     config = DemoRiskConfig(max_leverage=100)
-    session_start = ledger.session_start_equity or wallet["equity"]
-    session_pnl = wallet["equity"] - session_start
+    session_start = ledger.session_start_equity or usdt_equity
+    session_pnl = usdt_equity - session_start
     session_pct = session_pnl / session_start * D("100")
     print(
         f"Account equity={wallet['account_equity_usd']} USD "
@@ -168,7 +172,7 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
         f"unrealised_pnl={wallet['usdt_unrealised_pnl']} USDT | "
         f"positions={len(positions)} daily_loss={daily_loss:.3f}% "
         f"drawdown={drawdown:.3f}% "
-        f"session_pnl={session_pnl:+.4f} USD ({session_pct:+.3f}%)"
+        f"session_pnl={session_pnl:+.4f} USDT ({session_pct:+.3f}%)"
     )
 
     if daily_loss >= config.max_daily_loss_pct or drawdown >= config.max_drawdown_pct:
@@ -209,8 +213,8 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
         if instrument is None or row.symbol in active_symbols:
             continue
         decision = build_bybit_decision(
-            row, instrument, equity=wallet["equity"],
-            available_balance=wallet["available_balance"],
+            row, instrument, equity=usdt_equity,
+            available_balance=usdt_available,
             open_positions=reserved_slots + opened,
             daily_loss_pct=daily_loss, drawdown_pct=drawdown,
             config=config,
@@ -219,10 +223,17 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
         if not decision.status == "PLAN_READY" or plan is None:
             print(f"SKIP {row.symbol}: {decision.reason}")
             continue
-        print(f"PLAN {row.symbol} {plan.direction} score={row.signal.score} "
-              f"lev={plan.leverage}x qty={plan.quantity} notional={plan.notional} "
-              f"margin={plan.margin_required} risk={plan.risk_usdt} "
-              f"SL={plan.stop_loss} TP={plan.take_profit}")
+        tf = ",".join(
+            f"{item.interval}:{item.percent_return:+.3f}%"
+            for item in row.signal.timeframe_returns
+        )
+        print(f"PLAN {row.symbol} {plan.direction} quality_points={row.signal.score} "
+              f"(not win_probability) TF=[{tf}] volume={row.signal.volume_ratio:.2f}x "
+              f"chart={row.chart_alignment}/3 regime_conf={row.regime_confidence:.2f} "
+              f"reasons={','.join(row.signal.reasons)}")
+        print(f"RISK {row.symbol} lev={plan.leverage}x qty={plan.quantity} "
+              f"notional={plan.notional} margin={plan.margin_required} "
+              f"risk={plan.risk_usdt} USDT SL={plan.stop_loss} TP={plan.take_profit}")
         if not enable_orders:
             continue
         if reserved_slots + opened >= config.max_open_positions:
