@@ -136,6 +136,38 @@ class BybitPublicClient:
                 raise BybitPublicAPIError("Invalid instrument pagination cursor")
             cursor = next_cursor
         raise BybitPublicAPIError("Instrument pagination exceeded 20 pages")
+    def get_risk_limits(self, symbol: str) -> list[dict]:
+        """Return validated, ascending USDT-linear risk tiers for one symbol."""
+        if not symbol or not symbol.isalnum() or not symbol.endswith("USDT"):
+            raise ValueError("Expected a USDT linear symbol such as BTCUSDT")
+        rows = self._get("/v5/market/risk-limit", {
+            "category": "linear", "symbol": symbol,
+        }).get("list")
+        if not isinstance(rows, list) or not rows:
+            raise BybitPublicAPIError("Risk-limit response is empty or invalid")
+        parsed = []
+        for row in rows:
+            if not isinstance(row, dict) or row.get("symbol") != symbol:
+                raise BybitPublicAPIError("Risk-limit response contains an invalid symbol row")
+            try:
+                limit = _dec(row.get("riskLimitValue"), "risk limit")
+                leverage = _dec(row.get("maxLeverage"), "risk-tier maximum leverage")
+            except BybitPublicAPIError:
+                raise
+            if leverage > Decimal("100"):
+                raise BybitPublicAPIError("Risk-tier leverage exceeds the hard 100x cap")
+            parsed.append({
+                "id": row.get("id"),
+                "symbol": symbol,
+                "risk_limit_value": limit,
+                "max_leverage": leverage,
+            })
+        parsed.sort(key=lambda tier: tier["risk_limit_value"])
+        if any(parsed[i]["risk_limit_value"] >= parsed[i + 1]["risk_limit_value"]
+               for i in range(len(parsed) - 1)):
+            raise BybitPublicAPIError("Risk-limit tiers are not strictly increasing")
+        return parsed
+
     def get_tickers(self) -> list[dict]:
         rows = self._get("/v5/market/tickers", {"category": "linear"}).get("list")
         if not isinstance(rows, list):
