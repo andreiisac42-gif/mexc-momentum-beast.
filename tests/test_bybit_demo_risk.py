@@ -20,7 +20,7 @@ class BybitDemoRiskPlannerTests(unittest.TestCase):
         plan = self.make()
         self.assertTrue(plan.accepted)
         self.assertEqual(plan.order_side, "Buy")
-        self.assertEqual(plan.leverage, 2)
+        self.assertEqual(plan.leverage, 20)
         self.assertLessEqual(plan.risk_usdt, D("2.5"))
         self.assertEqual(plan.reason, "PLAN_ONLY_NOT_SUBMITTED")
 
@@ -32,9 +32,9 @@ class BybitDemoRiskPlannerTests(unittest.TestCase):
         self.assertTrue(plan.accepted)
         self.assertEqual(plan.order_side, "Sell")
 
-    def test_score_selects_maximum_three_x(self):
+    def test_score_selects_adaptive_high_leverage_tier(self):
         plan = self.make(score=99)
-        self.assertEqual(plan.leverage, 3)
+        self.assertEqual(plan.leverage, 50)
 
     def test_low_score_rejected(self):
         self.assertEqual(self.make(score=74).reason, "SIGNAL_SCORE_TOO_LOW")
@@ -72,9 +72,9 @@ class BybitDemoRiskPlannerTests(unittest.TestCase):
         config = DemoRiskConfig(risk_per_trade=D("0.01"))
         self.assertEqual(self.make(config=config).reason, "CONFIG_EXCEEDS_HARD_RISK_LIMITS")
 
-    def test_leverage_above_three_is_rejected(self):
-        config = DemoRiskConfig(max_leverage=4)
-        self.assertEqual(self.make(config=config).reason, "LEVERAGE_CAP_MUST_BE_1_TO_3")
+    def test_leverage_above_one_hundred_is_rejected(self):
+        config = DemoRiskConfig(max_leverage=101)
+        self.assertEqual(self.make(config=config).reason, "LEVERAGE_CAP_MUST_BE_1_TO_100")
 
 
 if __name__ == "__main__":
