@@ -51,7 +51,13 @@ class BybitDemoRiskPlannerTests(unittest.TestCase):
         self.assertEqual(self.make(take_profit=D("101")).reason, "REWARD_RISK_BELOW_MINIMUM")
 
     def test_max_positions_gate(self):
-        self.assertEqual(self.make(open_positions=2).reason, "MAX_OPEN_POSITIONS_REACHED")
+        self.assertEqual(self.make(open_positions=10).reason, "MAX_OPEN_POSITIONS_REACHED")
+
+    def test_aggregate_exposure_cap_blocks_additional_entries(self):
+        self.assertEqual(
+            self.make(total_open_notional=D("2000")).reason,
+            "PORTFOLIO_NOTIONAL_LIMIT_REACHED",
+        )
 
     def test_daily_loss_gate(self):
         self.assertEqual(self.make(daily_loss_pct=D("3")).reason, "DAILY_LOSS_LIMIT_REACHED")
@@ -90,7 +96,8 @@ class BybitDemoRiskPlannerTests(unittest.TestCase):
         self.assertEqual(config.max_margin_equity_fraction, D("0.20"))
         self.assertEqual(config.minimum_reward_risk, D("1.5"))
         self.assertEqual(config.minimum_score, 75)
-        self.assertEqual(config.max_open_positions, 2)
+        self.assertEqual(config.max_open_positions, 10)
+        self.assertEqual(config.max_total_notional_equity_fraction, D("2.0"))
         self.assertEqual(config.max_daily_loss_pct, D("3"))
         self.assertFalse(config.enforce_daily_loss_stop)
         self.assertEqual(config.max_drawdown_pct, D("5"))
