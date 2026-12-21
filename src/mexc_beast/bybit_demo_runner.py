@@ -570,7 +570,7 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
                 print(f"SYMBOL BLOCKED {row.symbol}: {exc}; no retry this session.")
             else:
                 print(f"ENTRY NOT CONFIRMED {row.symbol}: {exc}; saved intent retained for reconciliation.")
-            continue
+                break
         opened += 1
         active_symbols.add(row.symbol)
         order_id = str(response.get("orderId", ""))
