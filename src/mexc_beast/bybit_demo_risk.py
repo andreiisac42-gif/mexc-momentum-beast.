@@ -18,7 +18,7 @@ ONE = Decimal("1")
 @dataclass(frozen=True, slots=True)
 class DemoRiskConfig:
     risk_per_trade: Decimal = Decimal("0.0025")
-    max_leverage: int = 3
+    max_leverage: int = 100
     max_notional_equity_fraction: Decimal = Decimal("0.50")
     max_margin_equity_fraction: Decimal = Decimal("0.20")
     minimum_reward_risk: Decimal = Decimal("1.5")
@@ -94,8 +94,8 @@ def build_demo_order_plan(
         config.minimum_reward_risk,
     )):
         return _rejected(symbol, direction, "NON_POSITIVE_INPUT")
-    if not 1 <= config.max_leverage <= 3:
-        return _rejected(symbol, direction, "LEVERAGE_CAP_MUST_BE_1_TO_3")
+    if not 1 <= config.max_leverage <= 100:
+        return _rejected(symbol, direction, "LEVERAGE_CAP_MUST_BE_1_TO_100")
     if (
         config.risk_per_trade > Decimal("0.0025")
         or config.max_notional_equity_fraction > Decimal("0.50")
