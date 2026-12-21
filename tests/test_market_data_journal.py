@@ -1,9 +1,13 @@
 import tempfile
 import unittest
+from argparse import Namespace
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 
 from mexc_beast.market.order_book import OrderBook
 from mexc_beast.paper.market_data_journal import MarketDataJournal, MarketDataJournalError
+from mexc_beast.cli import run_market_replay
 
 
 def make_book(received_at_ms=10_000):
@@ -103,6 +107,17 @@ class MarketDataJournalTests(unittest.TestCase):
             rows = list(MarketDataJournal.replay([older, newer]))
             self.assertEqual([row['received_at_ms'] for row in rows], [10_000, 11_000])
 
+    def test_cli_replay_validates_rotated_segments(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'market.jsonl'
+            for suffix, timestamp in (('.1', 10_000), ('', 11_000)):
+                journal = MarketDataJournal(Path(str(path) + suffix), min_interval_ms=0)
+                journal.record_book(make_book(timestamp), source='websocket')
+            output = StringIO()
+            with redirect_stdout(output):
+                result = run_market_replay(Namespace(journal_path=str(path), journal_max_files=3))
+            self.assertEqual(result, 0)
+            self.assertIn('Replay validation: OK', output.getvalue())
 
 if __name__ == '__main__':
     unittest.main()
