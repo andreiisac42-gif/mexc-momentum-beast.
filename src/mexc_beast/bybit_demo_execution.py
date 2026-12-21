@@ -208,7 +208,7 @@ class BybitDemoExecutionClient:
         """Read recent USDT linear executions, including exchange-reported fees."""
         self._validate_history_query(symbol, limit)
         params: dict[str, str] = {
-            "category": "linear", "settleCoin": "USDT", "limit": str(limit),
+            "category": "linear", "limit": str(limit),
         }
         if symbol:
             params["symbol"] = symbol
