@@ -1,0 +1,68 @@
+from decimal import Decimal as D
+import unittest
+
+from mexc_beast.bybit_demo_profit_exit import estimate_net_profit, should_take_profit
+
+
+class FeeAwareProfitExitTests(unittest.TestCase):
+    def position(self, *, gross="1.00", mark="101", size="1", entry="100"):
+        return {
+            "symbol": "BTCUSDT", "side": "Buy", "size": size,
+            "avgPrice": entry, "markPrice": mark, "unrealisedPnl": gross,
+        }
+
+    def test_gross_profit_is_not_enough_when_fees_consume_it(self):
+        estimate = estimate_net_profit(
+            self.position(gross="0.10", mark="100.10"),
+            taker_fee_rate=D("0.0006"),
+        )
+        self.assertIsNotNone(estimate)
+        self.assertLess(estimate.estimated_net_pnl, D("0"))
+        self.assertFalse(should_take_profit(estimate))
+
+    def test_closes_only_after_net_profit_clears_minimum(self):
+        estimate = estimate_net_profit(
+            self.position(gross="1.00", mark="101"),
+            taker_fee_rate=D("0.0006"),
+        )
+        self.assertIsNotNone(estimate)
+        self.assertGreater(estimate.estimated_net_pnl, D("0.05"))
+        self.assertTrue(should_take_profit(estimate))
+
+    def test_slippage_reserve_reduces_net_profit(self):
+        base = estimate_net_profit(
+            self.position(gross="0.50", mark="100.50"),
+            taker_fee_rate=D("0.0006"), slippage_rate=D("0"),
+        )
+        buffered = estimate_net_profit(
+            self.position(gross="0.50", mark="100.50"),
+            taker_fee_rate=D("0.0006"), slippage_rate=D("0.002"),
+        )
+        self.assertGreater(base.estimated_net_pnl, buffered.estimated_net_pnl)
+
+    def test_supplied_open_fee_is_used(self):
+        position = self.position(gross="1.00", mark="101")
+        position["openFee"] = "0.25"
+        estimate = estimate_net_profit(position, taker_fee_rate=D("0.0006"))
+        self.assertEqual(estimate.estimated_entry_fee, D("0.25"))
+
+    def test_invalid_or_missing_market_data_fails_closed(self):
+        self.assertIsNone(estimate_net_profit(
+            {"symbol": "BTCUSDT", "size": "1", "avgPrice": "100"},
+            taker_fee_rate=D("0.0006"),
+        ))
+        bad = self.position()
+        bad["unrealisedPnl"] = "NaN"
+        self.assertIsNone(estimate_net_profit(bad, taker_fee_rate=D("0.0006")))
+
+    def test_negative_gross_pnl_never_triggers_profit_exit(self):
+        estimate = estimate_net_profit(
+            self.position(gross="-0.10", mark="99.90"),
+            taker_fee_rate=D("0.0006"),
+        )
+        self.assertIsNone(estimate)
+        self.assertFalse(should_take_profit(estimate))
+
+
+if __name__ == "__main__":
+    unittest.main()
