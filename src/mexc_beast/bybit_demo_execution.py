@@ -304,6 +304,24 @@ class BybitDemoExecutionClient:
                 rows_by_id[key] = row
         return list(rows_by_id.values())[:limit]
 
+    def get_taker_fee_rate(self, symbol: str) -> Decimal:
+        """Read the account's actual USDT-linear taker fee rate for a symbol."""
+        if not re.fullmatch(r"[A-Z0-9]{2,30}USDT", symbol):
+            raise ValueError("A valid USDT linear symbol is required")
+        result = self._request("GET", "/v5/account/fee-rate", {
+            "category": "linear", "symbol": symbol,
+        })
+        rows = result.get("list")
+        if not isinstance(rows, list) or not rows or not isinstance(rows[0], dict):
+            raise BybitDemoExecutionError("Bybit fee-rate response is empty or invalid")
+        try:
+            rate = Decimal(str(rows[0][" takerFeeRate".strip()]))
+        except (KeyError, ValueError, TypeError) as exc:
+            raise BybitDemoExecutionError("Bybit taker fee rate is missing or invalid") from exc
+        if not rate.is_finite() or rate < 0 or rate > Decimal("0.01"):
+            raise BybitDemoExecutionError("Bybit taker fee rate is outside safe bounds")
+        return rate
+
     def set_leverage(self, symbol: str, leverage: int, instrument_max_leverage: Decimal) -> None:
         maximum = min(Decimal("100"), instrument_max_leverage)
         if not symbol.endswith("USDT") or not 1 <= leverage <= 100:
