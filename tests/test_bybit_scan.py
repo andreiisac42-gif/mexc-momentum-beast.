@@ -43,8 +43,8 @@ class BybitScanTests(unittest.TestCase):
             SimpleNamespace(symbol=symbol) for symbol in symbols
         ]
         client.get_tickers = lambda: [
-            {"symbol": symbol, "lastPrice": "10", "bid1Price": "9.99",
-             "ask1Price": "10.01", "turnover24h": "90000000"}
+            {"symbol": symbol, "lastPrice": "10", "bid1Price": "9.999",
+             "ask1Price": "10.001", "turnover24h": "90000000"}
             for symbol in symbols
         ]
         with patch("mexc_beast.bybit_scan.evaluate_momentum",
