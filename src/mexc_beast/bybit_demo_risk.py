@@ -50,6 +50,11 @@ class DemoOrderPlan:
     reward_risk: Optional[Decimal] = None
     price_risk_usdt: Optional[Decimal] = None
     cost_reserve_usdt: Optional[Decimal] = None
+    gross_reward_per_unit: Optional[Decimal] = None
+    net_reward_per_unit: Optional[Decimal] = None
+    all_in_stop_risk_per_unit: Optional[Decimal] = None
+    target_cost_per_unit: Optional[Decimal] = None
+    minimum_reward_risk: Optional[Decimal] = None
 
 
 def _rejected(symbol: str, direction: str, reason: str) -> DemoOrderPlan:
@@ -166,7 +171,17 @@ def build_demo_order_plan(
         return _rejected(symbol, direction, "FEES_AND_SLIPPAGE_ERASE_EXPECTED_REWARD")
     reward_risk = net_reward_per_unit / all_in_stop_risk_per_unit
     if reward_risk < config.minimum_reward_risk:
-        return _rejected(symbol, direction, "REWARD_RISK_BELOW_MINIMUM_AFTER_COSTS")
+        return DemoOrderPlan(
+            False, "REWARD_RISK_BELOW_MINIMUM_AFTER_COSTS", symbol, direction,
+            "Buy" if direction == "LONG" else "Sell",
+            entry_price=entry_price, stop_loss=stop_loss, take_profit=take_profit,
+            reward_risk=reward_risk,
+            gross_reward_per_unit=reward_distance,
+            net_reward_per_unit=net_reward_per_unit,
+            all_in_stop_risk_per_unit=all_in_stop_risk_per_unit,
+            target_cost_per_unit=target_cost_per_unit,
+            minimum_reward_risk=config.minimum_reward_risk,
+        )
 
     leverage_decision = select_adaptive_leverage(
         score=score, spread_bps=spread_bps, atr_pct=atr_pct,
@@ -224,4 +239,6 @@ def build_demo_order_plan(
         quantity, entry_price, stop_loss, take_profit, leverage,
         notional, margin_required, actual_risk, reward_risk,
         price_risk, cost_reserve,
+        reward_distance, net_reward_per_unit, all_in_stop_risk_per_unit,
+        target_cost_per_unit, config.minimum_reward_risk,
     )
