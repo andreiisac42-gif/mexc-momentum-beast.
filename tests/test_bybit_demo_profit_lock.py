@@ -1,6 +1,12 @@
 from decimal import Decimal as D
 import unittest
+import tempfile
+from pathlib import Path
+from types import SimpleNamespace
 
+from mexc_beast.bybit_demo_runner import (
+    _confirmed_position_reversal, load_profit_lock_state, persist_profit_lock_state,
+)
 from mexc_beast.bybit_demo_profit_lock import evaluate_profit_lock
 
 
@@ -68,6 +74,46 @@ class ProfitLockStateMachineTests(unittest.TestCase):
     def test_negative_peak_is_not_accepted(self):
         with self.assertRaises(ValueError):
             self.evaluate({"peak_net_profit": "-1", "armed": "false"}, "1")
+
+
+    def test_four_timeframe_reversal_requires_min1_min5_and_three_of_four(self):
+        rows = SimpleNamespace(
+            signal=None,
+            rejection=("TIMEFRAME_DIVERGENCE_DETAIL:Min1=SHORT:-0.2%(strong);"
+                       "Min5=SHORT:-0.3%(strong);Min15=SHORT:-0.4%(strong);"
+                       "Min60=LONG:+0.8%(strong)",),
+        )
+        self.assertTrue(_confirmed_position_reversal(rows, "LONG"))
+        weak_confirmation = SimpleNamespace(
+            signal=None,
+            rejection=("TIMEFRAME_DIVERGENCE_DETAIL:Min1=SHORT:-0.2%(strong);"
+                       "Min5=SHORT:-0.3%(strong);Min15=LONG:+0.4%(strong);"
+                       "Min60=LONG:+0.8%(strong)",),
+        )
+        self.assertFalse(_confirmed_position_reversal(weak_confirmation, "LONG"))
+
+    def test_reversal_does_not_trigger_without_min1_and_min5_alignment(self):
+        rows = SimpleNamespace(
+            signal=None,
+            rejection=("TIMEFRAME_DIVERGENCE_DETAIL:Min1=LONG:+0.2%(strong);"
+                       "Min5=SHORT:-0.3%(strong);Min15=SHORT:-0.4%(strong);"
+                       "Min60=SHORT:-0.8%(strong)",),
+        )
+        self.assertFalse(_confirmed_position_reversal(rows, "LONG"))
+
+    def test_profit_lock_state_round_trips_atomically(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "profit-lock.json"
+            expected = {"BTCUSDT:LONG": {"peak_net_profit": "12.5", "armed": "true"}}
+            persist_profit_lock_state(path, expected)
+            self.assertEqual(load_profit_lock_state(path), expected)
+
+    def test_corrupt_profit_lock_state_fails_closed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "profit-lock.json"
+            path.write_text('{"schema_version":1,"positions":{"BTCUSDT:LONG":{"peak_net_profit":"NaN","armed":"true"}}}')
+            with self.assertRaises(ValueError):
+                load_profit_lock_state(path)
 
 
 if __name__ == "__main__":
