@@ -55,13 +55,32 @@ class FeeAwareProfitExitTests(unittest.TestCase):
         bad["unrealisedPnl"] = "NaN"
         self.assertIsNone(estimate_net_profit(bad, taker_fee_rate=D("0.0006")))
 
-    def test_negative_gross_pnl_never_triggers_profit_exit(self):
+    def test_negative_gross_pnl_is_valid_and_never_triggers_profit_exit(self):
         estimate = estimate_net_profit(
             self.position(gross="-0.10", mark="99.90"),
             taker_fee_rate=D("0.0006"),
         )
-        self.assertIsNone(estimate)
+        self.assertIsNotNone(estimate)
+        self.assertLess(estimate.estimated_net_pnl, D("0"))
         self.assertFalse(should_take_profit(estimate))
+
+    def test_missing_exchange_pnl_is_reconstructed_from_side_and_prices(self):
+        position = {
+            "symbol": "NEARUSDT", "side": "Sell", "size": "100",
+            "avgPrice": "2.192", "markPrice": "2.196",
+        }
+        estimate = estimate_net_profit(position, taker_fee_rate=D("0.0006"))
+        self.assertIsNotNone(estimate)
+        self.assertEqual(estimate.gross_unrealised_pnl, D("-0.400"))
+        self.assertFalse(should_take_profit(estimate))
+
+    def test_accepts_spelling_alias_for_exchange_pnl(self):
+        position = self.position(gross="1.00", mark="101")
+        position["unrealisedPnl"] = None
+        position["unrealizedPnl"] = "1.00"
+        estimate = estimate_net_profit(position, taker_fee_rate=D("0.0006"))
+        self.assertIsNotNone(estimate)
+        self.assertEqual(estimate.gross_unrealised_pnl, D("1.00"))
 
 
 if __name__ == "__main__":
