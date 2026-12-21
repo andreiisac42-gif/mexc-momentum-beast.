@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import re
 from decimal import Decimal, InvalidOperation
 
 
 ZERO = Decimal("0")
 ONE = Decimal("1")
 BPS = Decimal("10000")
+MEXC_SYMBOL_RE = re.compile(r"^[A-Z0-9]{2,30}_[A-Z0-9]{2,20}$")
 
 
 def as_decimal(value: object) -> Decimal:
@@ -31,7 +33,7 @@ def is_active_usdt_perpetual(contract: dict) -> bool:
         and pair_type != 2
         and str(contract.get("quoteCoin", "")).upper() == "USDT"
         and str(contract.get("settleCoin", "")).upper() == "USDT"
-        and bool(contract.get("symbol"))
+        and bool(MEXC_SYMBOL_RE.fullmatch(str(contract.get("symbol", "")).strip().upper()))
     )
 
 
@@ -52,15 +54,16 @@ class ScanRow:
 
 def build_scan_rows(contracts: list[dict], tickers: list[dict]) -> list[ScanRow]:
     ticker_by_symbol = {
-        str(item.get("symbol", "")): item
+        str(item.get("symbol", "")).strip().upper(): item
         for item in tickers
         if item.get("symbol")
+        and MEXC_SYMBOL_RE.fullmatch(str(item.get("symbol", "")).strip().upper())
     }
     rows: list[ScanRow] = []
     for contract in contracts:
         if not is_active_usdt_perpetual(contract):
             continue
-        symbol = str(contract["symbol"])
+        symbol = str(contract["symbol"]).strip().upper()
         ticker = ticker_by_symbol.get(symbol)
         if ticker is None:
             continue
