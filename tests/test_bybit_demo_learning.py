@@ -28,7 +28,11 @@ class BybitDemoLearningJournalTests(unittest.TestCase):
             first = self.outcome(path)
             second = self.outcome(path)
             self.assertEqual(first["sample_size"], 1)
+            self.assertTrue(first["recorded"])
+            self.assertFalse(first["duplicate"])
             self.assertEqual(second["sample_size"], 1)
+            self.assertFalse(second["recorded"])
+            self.assertTrue(second["duplicate"])
 
     def test_tracks_consecutive_losses_without_changing_risk(self):
         with tempfile.TemporaryDirectory() as directory:
