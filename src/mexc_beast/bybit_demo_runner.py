@@ -404,7 +404,7 @@ class DemoRiskLedger:
                 start = D(str(data["day_start_equity"]))
                 if not start.is_finite() or start <= 0:
                     raise ValueError("Invalid daily equity baseline in Demo risk state")
-                if version >= 2 and peak < start:
+                if version >= 2 and peak is not None and peak < start:
                     raise ValueError("Invalid daily equity baseline in Demo risk state")
             else:
                 start = None
