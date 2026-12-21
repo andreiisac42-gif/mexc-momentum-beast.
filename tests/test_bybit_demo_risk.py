@@ -1,0 +1,77 @@
+import unittest
+from decimal import Decimal as D
+
+from mexc_beast.bybit_demo_risk import DemoRiskConfig, build_demo_order_plan
+
+
+class BybitDemoRiskPlannerTests(unittest.TestCase):
+    def make(self, **overrides):
+        args = dict(
+            symbol="BTCUSDT", direction="LONG", score=90,
+            entry_price=D("100"), stop_loss=D("99"),
+            take_profit=D("102"), equity=D("1000"),
+            available_balance=D("1000"), quantity_step=D("0.001"),
+            minimum_quantity=D("0.001"), minimum_notional=D("5"),
+        )
+        args.update(overrides)
+        return build_demo_order_plan(**args)
+
+    def test_long_plan_is_bounded_and_not_submitted(self):
+        plan = self.make()
+        self.assertTrue(plan.accepted)
+        self.assertEqual(plan.order_side, "Buy")
+        self.assertEqual(plan.leverage, 2)
+        self.assertLessEqual(plan.risk_usdt, D("2.5"))
+        self.assertEqual(plan.reason, "PLAN_ONLY_NOT_SUBMITTED")
+
+    def test_short_direction_maps_to_sell_and_valid_stop(self):
+        plan = self.make(
+            direction="SHORT", entry_price=D("100"),
+            stop_loss=D("101"), take_profit=D("98"),
+        )
+        self.assertTrue(plan.accepted)
+        self.assertEqual(plan.order_side, "Sell")
+
+    def test_score_selects_maximum_three_x(self):
+        plan = self.make(score=99)
+        self.assertEqual(plan.leverage, 3)
+
+    def test_low_score_rejected(self):
+        self.assertEqual(self.make(score=74).reason, "SIGNAL_SCORE_TOO_LOW")
+
+    def test_bad_long_stop_rejected(self):
+        self.assertEqual(self.make(stop_loss=D("101")).reason, "INVALID_LONG_STOP_OR_TARGET")
+
+    def test_bad_short_stop_rejected(self):
+        plan = self.make(direction="SHORT", stop_loss=D("99"), take_profit=D("98"))
+        self.assertEqual(plan.reason, "INVALID_SHORT_STOP_OR_TARGET")
+
+    def test_reward_risk_gate(self):
+        self.assertEqual(self.make(take_profit=D("101")).reason, "REWARD_RISK_BELOW_MINIMUM")
+
+    def test_max_positions_gate(self):
+        self.assertEqual(self.make(open_positions=2).reason, "MAX_OPEN_POSITIONS_REACHED")
+
+    def test_daily_loss_gate(self):
+        self.assertEqual(self.make(daily_loss_pct=D("3")).reason, "DAILY_LOSS_LIMIT_REACHED")
+
+    def test_drawdown_gate(self):
+        self.assertEqual(self.make(drawdown_pct=D("5")).reason, "DRAWDOWN_LIMIT_REACHED")
+
+    def test_quantity_rounds_down_to_step(self):
+        plan = self.make(quantity_step=D("0.01"))
+        self.assertTrue(plan.accepted)
+        self.assertEqual(plan.quantity % D("0.01"), D("0"))
+
+    def test_low_available_balance_caps_margin(self):
+        plan = self.make(available_balance=D("10"))
+        self.assertTrue(plan.accepted)
+        self.assertLessEqual(plan.margin_required, D("10"))
+
+    def test_leverage_above_three_is_rejected(self):
+        config = DemoRiskConfig(max_leverage=4)
+        self.assertEqual(self.make(config=config).reason, "LEVERAGE_CAP_MUST_BE_1_TO_3")
+
+
+if __name__ == "__main__":
+    unittest.main()
