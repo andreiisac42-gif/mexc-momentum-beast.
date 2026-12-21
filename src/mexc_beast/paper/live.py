@@ -223,7 +223,7 @@ def run_paper_cycle(
     scan = scan_momentum_candidates(
         selected,
         lambda symbol, interval: client.get_klines(symbol, interval),
-        now_seconds=scan_started_ms // 1000,
+        now_seconds=(client.server_now_seconds() if hasattr(client, "server_now_seconds") else scan_started_ms // 1000),
         minimum_score=engine.config.minimum_score,
         minimum_volume_ratio=minimum_volume_ratio,
         max_symbols=max_symbols,
