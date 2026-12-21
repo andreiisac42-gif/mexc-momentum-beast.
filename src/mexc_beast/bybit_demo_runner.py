@@ -756,7 +756,9 @@ def main() -> int:
                       blocked_symbols=blocked_symbols,
                       owned_directions=owned_directions,
                       trailing_armed=trailing_armed,
-                      position_state_path=args.position_state_file)
+                      position_state_path=args.position_state_file,
+                      pending_entries=pending_entries,
+                      pending_entry_state_path=args.pending_entry_state_file)
         except (OSError, ValueError, RuntimeError) as exc:
             # Fail closed for this cycle; never retry an ambiguous order POST.
             print(f"CYCLE ERROR (no blind order retry): {type(exc).__name__}: {exc}")
