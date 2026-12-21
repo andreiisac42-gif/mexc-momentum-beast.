@@ -119,3 +119,20 @@ The portfolio state defaults to `reports/paper_portfolio.json`; override it with
 - Live order placement отсутствует и остаётся отключённым.
 - Любой будущий режим исполнения обязан иметь обязательный risk gate и emergency circuit breaker.
 - Исследовательский сигнал не является торговым приказом и не доказывает прибыльность.
+
+
+## Bybit Demo risk-planning foundation (plan-only)
+
+The separate `mexc_beast.bybit_demo_risk` module builds a bounded order proposal
+from an already-approved LONG/SHORT signal. It does not connect to the network
+and cannot submit, amend, or cancel orders. Defaults cap leverage at 3x, risk
+per trade at 0.25% of equity, notional at 50% of equity, margin at 20% of
+equity, and require at least 1.5:1 reward-to-risk. It also blocks low-score
+signals, exhausted daily-loss/drawdown limits, invalid stop placement, and
+position-count overflow. Quantity is rounded down to the exchange step.
+
+This is a calculation/test foundation only. Bybit Demo order submission,
+exchange instrument metadata, attached stop-loss/take-profit verification,
+reconciliation after disconnect, and a monitored demo soak are not yet
+implemented. No order should be sent until those safeguards are completed
+and a separate operator confirmation is given.
