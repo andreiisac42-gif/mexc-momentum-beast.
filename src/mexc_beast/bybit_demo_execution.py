@@ -104,21 +104,45 @@ class BybitDemoExecutionClient:
         result = self._request("GET", "/v5/account/wallet-balance",
                                {"accountType": "UNIFIED", "coin": "USDT"})
         accounts = result.get("list")
-        if not isinstance(accounts, list) or len(accounts) != 1:
+        if not isinstance(accounts, list) or len(accounts) != 1 or not isinstance(accounts[0], dict):
             raise BybitDemoExecutionError("Invalid Unified wallet response")
-        coins = accounts[0].get("coin", [])
-        row = next((x for x in coins if x.get("coin") == "USDT"), None)
+        account = accounts[0]
+        coins = account.get("coin", [])
+        if not isinstance(coins, list):
+            raise BybitDemoExecutionError("Invalid Unified coin list")
+        row = next((x for x in coins if isinstance(x, dict) and x.get("coin") == "USDT"), None)
         if row is None:
             raise BybitDemoExecutionError("USDT wallet row missing")
         try:
-            equity = Decimal(str(row.get("equity", row.get("walletBalance"))))
-            wallet = Decimal(str(row["walletBalance"]))
-            available = Decimal(str(accounts[0].get("totalAvailableBalance", "0")))
+            # Bybit account-wide totals are USD-valued; coin fields are denominated in that coin.
+            account_equity_usd = Decimal(str(account["totalEquity"]))
+            account_wallet_usd = Decimal(str(account["totalWalletBalance"]))
+            account_available_usd = Decimal(str(account["totalAvailableBalance"]))
+            usdt_equity = Decimal(str(row["equity"]))
+            usdt_wallet = Decimal(str(row["walletBalance"]))
+            usdt_unrealised_pnl = Decimal(str(row.get("unrealisedPnl", "0")))
         except Exception as exc:
-            raise BybitDemoExecutionError("Invalid wallet numeric fields") from exc
-        if any(not x.is_finite() or x < 0 for x in (equity, wallet, available)):
-            raise BybitDemoExecutionError("Invalid wallet numeric fields")
-        return {"equity": equity, "wallet_balance": wallet, "available_balance": available}
+            raise BybitDemoExecutionError("Invalid Unified wallet numeric fields") from exc
+        values = (account_equity_usd, account_wallet_usd, account_available_usd,
+                  usdt_equity, usdt_wallet, usdt_unrealised_pnl)
+        if any(not x.is_finite() for x in values) or any(
+            x < 0 for x in values[:5]
+        ):
+            raise BybitDemoExecutionError("Invalid Unified wallet numeric fields")
+        if account_equity_usd <= 0 or account_available_usd > account_equity_usd * Decimal("1.05"):
+            raise BybitDemoExecutionError("Inconsistent account-wide USD balance fields")
+        return {
+            # Compatibility keys now intentionally contain account-wide USD values,
+            # so risk sizing uses a consistent USD-equivalent basis.
+            "equity": account_equity_usd,
+            "available_balance": account_available_usd,
+            "account_equity_usd": account_equity_usd,
+            "account_wallet_balance_usd": account_wallet_usd,
+            "account_available_balance_usd": account_available_usd,
+            "usdt_equity": usdt_equity,
+            "usdt_wallet_balance": usdt_wallet,
+            "usdt_unrealised_pnl": usdt_unrealised_pnl,
+        }
 
     def get_positions(self, symbol: str | None = None) -> list[dict[str, Any]]:
         params: dict[str, str] = {"category": "linear", "settleCoin": "USDT"}
