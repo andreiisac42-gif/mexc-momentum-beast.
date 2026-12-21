@@ -92,7 +92,7 @@ class BybitDemoExecutionClient:
         if body.get("retCode") != 0:
             # retMsg is an exchange diagnostic, not a credential; sanitize and cap it.
             code = body.get("retCode", "unknown")
-            message = re.sub(r"[\\x00-\\x1f\\x7f]", " ", str(body.get("retMsg", "")))[:180]
+            message = re.sub(r"[\x00-\x1f\x7f]", " ", str(body.get("retMsg", "")))[:180]
             suffix = f": {message}" if message else ""
             raise BybitDemoExecutionError(f"Bybit retCode={code}{suffix}")
         result = body.get("result")
