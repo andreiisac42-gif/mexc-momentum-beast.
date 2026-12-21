@@ -427,16 +427,23 @@ def manage_fee_aware_profit_exits(
             print(f"CLOSE PARTIAL {symbol}: remaining_size={matching_remaining[0].get('size', '?')}; "
                   "exchange-side protection retained; no automatic retry.")
             continue
+        try:
+            # Persist the exchange close identity BEFORE clearing local ownership.
+            # If persistence fails, retain local state and block new entries.
+            queue_pending_close(
+                DEFAULT_PENDING_CLOSES, order_id=order_id, symbol=symbol,
+                direction=direction, exit_reason=exit_reason,
+            )
+        except (OSError, ValueError, RuntimeError, TypeError) as exc:
+            faults.append(f"{symbol}: close verified but durable learning queue failed: {exc}")
+            print(f"LEARNING RECONCILIATION PENDING {symbol}: {exc}")
+            continue
         owned_directions.pop(symbol, None)
         trailing_armed.discard(symbol)
         lock_state.pop(key, None)
         persist_position_state(position_state_path, owned_directions, trailing_armed)
         persist_profit_lock_state(profit_lock_state_path, lock_state)
         try:
-            queue_pending_close(
-                DEFAULT_PENDING_CLOSES, order_id=order_id, symbol=symbol,
-                direction=direction, exit_reason=exit_reason,
-            )
             reconcile_pending_learning_outcomes(private)
             print(f"CLOSE VERIFIED {symbol}: reduce-only close confirmed; learning reconciliation queued.")
         except (OSError, ValueError, RuntimeError, TypeError) as exc:
@@ -907,9 +914,7 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
     daily_loss, drawdown = ledger.update(
         usdt_equity, account_equity_usd=wallet["account_equity_usd"]
     )
-    # Recovery sizing follows actual equity drawdown from the persisted peak.
-    # Base risk is scaled from 0.25% to at most 0.50%; the 5% drawdown stop remains active.
-    # No loss-chasing/martingale: every entry uses the same 0.25% risk budget.
+    # Risk is fixed below the hard ceiling; losses never trigger risk increases.
     config = replace(DEMO_RISK_CONFIG, recovery_multiplier=D("1"))
     print("POSITION RISK: base 0.15% per trade; max leverage 20x; max 5 positions; "
           "aggregate gross exposure <= 1.0x USDT equity; no martingale.")
@@ -1374,7 +1379,8 @@ def main() -> int:
     print("Endpoint pinned to https://api-demo.bybit.com")
     print("Orders: ENABLED (Demo only)" if enabled else "Orders: DISABLED (plan-only)")
     print("Adaptive leverage: 0x / 10x / 15x / 20x / 30x / 50x / 80x / 100x, capped per contract")
-    print("Risk: fixed 0.25% per trade; max 10 positions; aggregate exposure <=2.0x equity; no martingale; daily loss stop DISABLED; drawdown stop 5%")
+    print("Risk: 0.15% per trade; max leverage 20x; max 5 positions; gross exposure <=1.0x equity; "
+          "daily loss stop 2%; drawdown stop 5%; no martingale")
     print("Maximum Demo entry attempts: UNLIMITED" if args.max_demo_orders == 0 else f"Maximum Demo entry attempts for this run: {args.max_demo_orders}")
     print("Runtime: CONTINUOUS until Ctrl+C" if args.duration_seconds == 0 else f"Entry window: {args.duration_seconds} seconds")
     print(f"Hard per-entry Demo notional cap: {args.max_demo_notional_usdt} USDT")
