@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import threading
 import time
+from email.utils import parsedate_to_datetime
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
@@ -35,6 +36,38 @@ class MexcPublicClient:
         self._request_min_interval = 0.50
         self._cache_lock = threading.Lock()
         self._cache: dict[tuple, tuple[float, object]] = {}
+        self._server_time_offset_seconds: float | None = None
+        self._server_time_lock = threading.Lock()
+
+    def server_now_seconds(self) -> int:
+        """Return exchange-clock time when an HTTP Date header has been observed.
+
+        Android/Termux device clocks can drift. Candle validation must use the
+        exchange's clock, not a potentially incorrect handset clock. Until a
+        server Date header is available, fall back to local wall-clock time.
+        """
+        with self._server_time_lock:
+            offset = self._server_time_offset_seconds
+        return int(time.time() + offset) if offset is not None else int(time.time())
+
+    def _observe_server_date(self, response) -> None:
+        headers = getattr(response, "headers", None)
+        if headers is None:
+            return
+        try:
+            raw_date = headers.get("Date")
+            if not raw_date:
+                return
+            server_timestamp = parsedate_to_datetime(raw_date).timestamp()
+            offset = server_timestamp - time.time()
+            # Reject obviously malformed/intercepted clock values. A large
+            # handset drift is valid; a multi-year offset is not.
+            if abs(offset) > 7 * 24 * 60 * 60:
+                return
+            with self._server_time_lock:
+                self._server_time_offset_seconds = offset
+        except (TypeError, ValueError, OverflowError):
+            return
 
     def _cached(self, key: tuple, ttl: float, loader):
         now = time.monotonic()
@@ -70,6 +103,7 @@ class MexcPublicClient:
             )
             try:
                 with urlopen(request, timeout=self.timeout) as response:
+                    self._observe_server_date(response)
                     raw = response.read()
             except HTTPError as exc:
                 detail = exc.read(500).decode("utf-8", errors="replace")
