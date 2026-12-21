@@ -129,6 +129,7 @@ DEMO_RISK_CONFIG = DemoRiskConfig(
     minimum_score=75,
     max_open_positions=2,
     max_daily_loss_pct=D("3"),
+    enforce_daily_loss_stop=False,
     max_drawdown_pct=D("5"),
 )
 def audit_position_protection(positions: list[dict], protective_orders: list[dict]) -> list[str]:
@@ -505,8 +506,10 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
         f"session_pnl={session_pnl:+.4f} USDT ({session_pct:+.3f}%)"
     )
 
-    if daily_loss >= config.max_daily_loss_pct or drawdown >= config.max_drawdown_pct:
-        print("RISK STOP: new entries disabled. Existing positions are left untouched;")
+    if config.enforce_daily_loss_stop and daily_loss >= config.max_daily_loss_pct:
+        print("DAILY LOSS STOP: disabled for Demo testing; continuing within per-trade limits.")
+    if drawdown >= config.max_drawdown_pct:
+        print("DRAWDOWN STOP: new entries disabled. Existing positions are left untouched;")
         print("manage them using their exchange-side SL/TP or close them manually.")
         return 0
 
@@ -764,7 +767,7 @@ def main() -> int:
     print("Endpoint pinned to https://api-demo.bybit.com")
     print("Orders: ENABLED (Demo only)" if enabled else "Orders: DISABLED (plan-only)")
     print("Adaptive leverage: 0x / 10x / 20x / 50x / 100x, capped per contract")
-    print("Risk: 0.25% per trade; max 2 positions; daily stop 3%; drawdown stop 5%")
+    print("Risk: 0.25% per trade; max 2 positions; daily stop OFF; drawdown stop 5%")
     print("Every entry includes exchange-side MarkPrice SL/TP.")
     public = BybitPublicClient()
     private = BybitDemoExecutionClient.from_env_file()
