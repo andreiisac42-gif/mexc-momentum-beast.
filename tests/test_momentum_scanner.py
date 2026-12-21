@@ -80,14 +80,14 @@ class MomentumScannerTests(unittest.TestCase):
         self.assertEqual(result.signals, ())
         self.assertIn("TIMEFRAME_DIVERGENCE", result.items[0].rejection_reasons)
 
-    def test_aggressive_mode_accepts_three_of_four_when_short_term_agrees(self):
+    def test_aggressive_mode_accepts_weak_min1_pullback_when_higher_frames_align(self):
         def fetch(symbol, interval):
-            row = payload(interval, "down" if interval == "Min60" else "up")
-            if interval == "Min60":
-                row["close"][-3:] = ["100.2", "100.1", "100.0"]
-                row["open"][-3:] = ["100.3", "100.2", "100.1"]
-                row["high"][-3:] = ["100.4", "100.3", "100.2"]
-                row["low"][-3:] = ["100.0", "99.9", "99.8"]
+            row = payload(interval, "up")
+            if interval == "Min1":
+                row["close"][-3:] = ["112.99", "112.98", "112.95"]
+                row["open"][-3:] = ["113.00", "112.99", "112.98"]
+                row["high"][-3:] = ["113.05", "113.02", "112.99"]
+                row["low"][-3:] = ["112.90", "112.90", "112.88"]
             return row
 
         result = scan_momentum_candidates(
@@ -98,6 +98,8 @@ class MomentumScannerTests(unittest.TestCase):
         self.assertEqual(len(result.signals), 1)
         self.assertEqual(result.signals[0].signal.direction, "LONG")
         self.assertIn("THREE_OF_FOUR_TIMEFRAMES_ALIGNED",
+                      result.signals[0].signal.reasons)
+        self.assertIn("MIN1_PULLBACK_WITH_HIGHER_TIMEFRAME_ALIGNMENT",
                       result.signals[0].signal.reasons)
 
     def test_aggressive_mode_accepts_one_chart_vote_for_early_setup(self):
