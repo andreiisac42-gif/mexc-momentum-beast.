@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from mexc_beast.bybit_demo_learning import record_verified_outcome
+from mexc_beast.bybit_demo_learning import adaptive_risk_profile, record_verified_outcome
 
 
 class BybitDemoLearningJournalTests(unittest.TestCase):
@@ -45,6 +45,43 @@ class BybitDemoLearningJournalTests(unittest.TestCase):
             result = self.outcome(path, symbol="HYPEUSDT", direction="SHORT")
             self.assertEqual(result["sample_size"], 1)
             self.assertEqual(result["direction"], "SHORT")
+
+
+    def test_adaptive_risk_only_reduces_after_losses_and_win_resets_streak(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "learning.json"
+            profile = adaptive_risk_profile(path, symbol="HYPEUSDT", direction="LONG")
+            self.assertEqual(profile["risk_multiplier"], "1")
+            self.assertEqual(profile["max_leverage"], 100)
+
+            self.outcome(path, pnl="-0.10", updated="1000")
+            profile = adaptive_risk_profile(path, symbol="HYPEUSDT", direction="LONG")
+            self.assertEqual(profile["risk_multiplier"], "0.75")
+            self.assertEqual(profile["max_leverage"], 50)
+
+            self.outcome(path, pnl="-0.10", updated="2000")
+            profile = adaptive_risk_profile(path, symbol="HYPEUSDT", direction="LONG")
+            self.assertEqual(profile["risk_multiplier"], "0.50")
+            self.assertEqual(profile["max_leverage"], 30)
+
+            self.outcome(path, pnl="-0.10", updated="3000")
+            profile = adaptive_risk_profile(path, symbol="HYPEUSDT", direction="LONG")
+            self.assertEqual(profile["risk_multiplier"], "0.25")
+            self.assertEqual(profile["max_leverage"], 15)
+
+            self.outcome(path, pnl="0.25", updated="4000")
+            profile = adaptive_risk_profile(path, symbol="HYPEUSDT", direction="LONG")
+            self.assertEqual(profile["risk_multiplier"], "1")
+            self.assertEqual(profile["max_leverage"], 100)
+
+    def test_adaptive_profile_isolated_by_symbol_and_direction(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "learning.json"
+            self.outcome(path, pnl="-0.10", updated="1000", symbol="HYPEUSDT", direction="LONG")
+            profile = adaptive_risk_profile(path, symbol="HYPEUSDT", direction="SHORT")
+            self.assertEqual(profile["risk_multiplier"], "1")
+            profile = adaptive_risk_profile(path, symbol="BTCUSDT", direction="LONG")
+            self.assertEqual(profile["risk_multiplier"], "1")
 
     def test_corrupt_learning_state_fails_closed(self):
         with tempfile.TemporaryDirectory() as directory:
