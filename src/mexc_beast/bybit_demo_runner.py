@@ -431,16 +431,23 @@ def manage_fee_aware_profit_exits(
                     key=lambda item: str(item.get("updatedTime", item.get("createdTime", ""))),
                 )
                 closed_pnl = latest.get("closedPnl")
-                if closed_pnl not in (None, ""):
+                learning_fields = {
+                    "closedSize": latest.get("closedSize"),
+                    "avgEntryPrice": latest.get("avgEntryPrice"),
+                    "avgExitPrice": latest.get("avgExitPrice"),
+                    "updatedTime": latest.get("updatedTime") or latest.get("createdTime"),
+                    "closedPnl": closed_pnl,
+                }
+                if all(value not in (None, "") for value in learning_fields.values()):
                     try:
                         learning = record_verified_outcome(
                             DEFAULT_LEARNING_STATE,
                             symbol=symbol, direction=direction,
-                            quantity=str(latest.get("closedSize") or latest.get("qty") or position.get("size")),
-                            entry_price=str(latest.get("avgEntryPrice") or latest.get("entryPrice") or position.get("avgPrice")),
-                            exit_price=str(latest.get("avgExitPrice") or latest.get("exitPrice") or position.get("markPrice")),
-                            closed_pnl=str(closed_pnl),
-                            updated_time=str(latest.get("updatedTime", latest.get("createdTime", ""))),
+                            quantity=str(learning_fields["closedSize"]),
+                            entry_price=str(learning_fields["avgEntryPrice"]),
+                            exit_price=str(learning_fields["avgExitPrice"]),
+                            closed_pnl=str(learning_fields["closedPnl"]),
+                            updated_time=str(learning_fields["updatedTime"]),
                             exit_reason=exit_reason,
                         )
                         print(
@@ -452,6 +459,8 @@ def manage_fee_aware_profit_exits(
                         )
                     except (OSError, ValueError, TypeError) as learning_error:
                         print(f"LEARNING JOURNAL ERROR {symbol}: {learning_error}")
+                else:
+                    print(f"LEARNING DEFERRED {symbol}: matching close row lacks exact size/prices/PnL/time.")
                 print(
                     f"CLOSE VERIFIED {symbol}: exchange_closedPnl={closed_pnl or 'pending'} "
                     f"openFee={latest.get('openFee', '?')} closeFee={latest.get('closeFee', '?')} "
