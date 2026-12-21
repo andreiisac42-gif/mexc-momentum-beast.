@@ -307,7 +307,14 @@ def evaluate_momentum(
             and len(dissenting) == 1
             and (not dissenting[0].strong or higher_timeframe_lead)
         ):
-            return MomentumEvaluation(None, ("TIMEFRAME_DIVERGENCE",))
+            divergence_detail = ";".join(
+                f"{item.interval}={item.direction}:{item.percent_return:+.4f}%"
+                f"({'strong' if item.strong else 'weak'})"
+                for item in measurements
+            )
+            return MomentumEvaluation(
+                None, (f"TIMEFRAME_DIVERGENCE:{divergence_detail}",)
+            )
         aligned_count = 3
 
     minute_rows = closed_by_interval["Min1"]
