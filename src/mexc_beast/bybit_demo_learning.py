@@ -65,6 +65,9 @@ def record_verified_outcome(
                          str(pnl), str(updated_time), close_order_id or ""))
     trade_id = hashlib.sha256(identity.encode("utf-8")).hexdigest()
     if path.exists():
+        # Validate the complete journal before appending; never preserve or extend
+        # a partially malformed file while calculating adaptive statistics.
+        build_learning_report(path)
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
             if not isinstance(data, dict) or data.get("schema_version") != 1:
@@ -292,6 +295,9 @@ def adaptive_risk_profile(
                 "risk_multiplier": "1", "max_leverage": 100,
                 "entry_blocked": False, "reason": "NO_HISTORY"}
     try:
+        # A malformed row for another symbol is still a corrupt journal.
+        # Validate the entire file rather than silently skipping bad history.
+        build_learning_report(path)
         data = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(data, dict) or data.get("schema_version") != 1:
             raise ValueError("Unsupported learning-state schema")
