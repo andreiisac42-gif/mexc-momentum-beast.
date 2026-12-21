@@ -281,7 +281,7 @@ def manage_owned_demo_positions(
         trailing_armed.add(symbol)
         print(
             f"TRAILING PROTECTION ARMED {symbol} {direction}: "
-            f"activation={activation} distance={atr_distance} (0.5 ATR; activation 0.75 ATR); "
+            f"activation={activation} distance={trailing_distance} (0.5 ATR; activation 0.75 ATR); "
             "original MarkPrice SL/TP audit PASS"
         )
     return faults
