@@ -97,7 +97,7 @@ def scan_bybit(
                 )
                 signal = replace(evaluation.signal, symbol=symbol) if evaluation.signal else None
                 rejected = evaluation.rejection_reasons
-            except (BybitPublicAPIError, ValueError, TypeError, KeyError) as exc:
+            except Exception as exc:
                 signal = None
                 rejected = (f"MARKET_DATA_ERROR:{type(exc).__name__}",)
             output.append(BybitSignalRow(symbol, last, turnover, spread, signal, rejected))
