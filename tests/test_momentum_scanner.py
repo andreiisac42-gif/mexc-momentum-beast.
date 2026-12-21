@@ -7,7 +7,7 @@ from unittest.mock import patch
 from mexc_beast.exchange.mexc.public_client import MexcPublicAPIError
 from mexc_beast.market.candles import INTERVAL_SECONDS
 from mexc_beast.market.momentum_scanner import scan_momentum_candidates
-from mexc_beast.market.scanner import ScanRow, rank_momentum_universe
+from mexc_beast.market.scanner import ScanRow, build_scan_rows, rank_momentum_universe
 
 
 NOW = 1_800_000_000
@@ -203,6 +203,26 @@ class MomentumScannerTests(unittest.TestCase):
         middle = scan_row("MID_USDT", turnover="5000000")
         selected = rank_momentum_universe([quiet_major, middle, active_mover], 1)
         self.assertEqual([row.symbol for row in selected], ["MOVER_USDT"])
+
+    def test_market_universe_rejects_malformed_symbols_before_websocket_selection(self):
+        contracts = [
+            {"symbol": "BTC_USDT", "state": 0, "futureType": 1,
+             "quoteCoin": "USDT", "settleCoin": "USDT"},
+            {"symbol": "BAD-SYMBOL", "state": 0, "futureType": 1,
+             "quoteCoin": "USDT", "settleCoin": "USDT"},
+            {"symbol": " btc_usdt ", "state": 0, "futureType": 1,
+             "quoteCoin": "USDT", "settleCoin": "USDT"},
+        ]
+        tickers = [
+            {"symbol": "BTC_USDT", "lastPrice": "100", "bid1": "99.9",
+             "ask1": "100.1", "amount24": "250000"},
+            {"symbol": "BAD-SYMBOL", "lastPrice": "100", "bid1": "99.9",
+             "ask1": "100.1", "amount24": "250000"},
+            {"symbol": " btc_usdt ", "lastPrice": "100", "bid1": "99.9",
+             "ask1": "100.1", "amount24": "250000"},
+        ]
+        rows = build_scan_rows(contracts, tickers)
+        self.assertEqual([row.symbol for row in rows], ["BTC_USDT"])
 
     def test_universe_ranking_rejects_invalid_limit(self):
         with self.assertRaises(ValueError):
