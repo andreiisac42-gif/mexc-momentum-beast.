@@ -199,10 +199,54 @@ def main() -> int:
     parser.add_argument("--confirm-demo-only", action="store_true")
     parser.add_argument("--duration-seconds", type=int, default=3600)
     parser.add_argument("--interval-seconds", type=int, default=30)
+    parser.add_argument("--history", action="store_true",
+                        help="Read recent Demo order and execution history; never submits orders")
+    parser.add_argument("--history-symbol", help="Optional USDT linear symbol, e.g. BTCUSDT")
+    parser.add_argument("--history-limit", type=int, default=50)
     parser.add_argument("--state-file", type=Path, default=DEFAULT_STATE)
     args = parser.parse_args()
     if args.duration_seconds < 1 or args.interval_seconds < 5:
         parser.error("duration must be positive and interval must be at least 5 seconds")
+    if args.history:
+        if args.enable_demo_orders or args.confirm_demo_only:
+            parser.error("--history cannot be combined with order-execution flags")
+        if not 1 <= args.history_limit <= 50:
+            parser.error("--history-limit must be between 1 and 50")
+        try:
+            private = BybitDemoExecutionClient.from_env_file()
+            orders = private.get_order_history(
+                symbol=args.history_symbol, limit=args.history_limit)
+            executions = private.get_execution_history(
+                symbol=args.history_symbol, limit=args.history_limit)
+        except (OSError, ValueError, RuntimeError) as exc:
+            print(f"DEMO HISTORY ERROR: {type(exc).__name__}: {exc}")
+            return 1
+        print("BYBIT DEMO HISTORY (READ ONLY)")
+        print(f"Endpoint pinned to {private.base_url}; no orders or positions changed.")
+        print(f"Orders returned: {len(orders)}")
+        for row in orders:
+            print(
+                f"ORDER {row.get('symbol', '?')} {row.get('side', '?')} "
+                f"status={row.get('orderStatus', '?')} "
+                f"qty={row.get('qty', '?')} filled={row.get('cumExecQty', '?')} "
+                f"avg_price={row.get('avgPrice', '?')} "
+                f"orderId={row.get('orderId', '?')} "
+                f"createdTime={row.get('createdTime', '?')}"
+            )
+        print(f"Executions returned: {len(executions)}")
+        for row in executions:
+            print(
+                f"EXECUTION {row.get('symbol', '?')} {row.get('side', '?')} "
+                f"qty={row.get('execQty', '?')} price={row.get('execPrice', '?')} "
+                f"fee={row.get('execFee', '?')} feeCurrency={row.get('feeCurrency', '?')} "
+                f"realizedPnl={row.get('execPnl', '?')} "
+                f"orderId={row.get('orderId', '?')} execTime={row.get('execTime', '?')}"
+            )
+        return 0
+    if args.history_symbol and not args.history:
+        parser.error("--history-symbol requires --history")
+    if args.history_limit != 50 and not args.history:
+        parser.error("--history-limit requires --history")
     enabled = args.enable_demo_orders and args.confirm_demo_only
     if args.enable_demo_orders != args.confirm_demo_only:
         parser.error("order execution requires BOTH --enable-demo-orders and --confirm-demo-only")
