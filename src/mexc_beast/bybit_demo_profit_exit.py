@@ -32,16 +32,30 @@ def estimate_net_profit(
 ) -> NetProfitEstimate | None:
     """Estimate conservative net PnL; return None when position data is incomplete."""
     try:
-        size = D(str(position["size"]))
-        entry = D(str(position.get("avgPrice") or position["entryPrice"]))
-        mark = D(str(position.get("markPrice") or position["markPrice"]))
-        gross = D(str(position["unrealisedPnl"]))
+        size = D(str(position.get("size") or position.get("positionSize")))
+        entry_raw = (position.get("avgPrice") or position.get("entryPrice")
+                     or position.get("entry_price"))
+        mark_raw = (position.get("markPrice") or position.get("mark_price"))
+        entry = D(str(entry_raw))
+        mark = D(str(mark_raw))
+        side = str(position.get("side", "")).lower()
+        gross_raw = (position.get("unrealisedPnl")
+                     or position.get("unrealizedPnl")
+                     or position.get("unrealised_pnl"))
+        if gross_raw not in (None, ""):
+            gross = D(str(gross_raw))
+        elif side in {"buy", "long"}:
+            gross = (mark - entry) * size
+        elif side in {"sell", "short"}:
+            gross = (entry - mark) * size
+        else:
+            return None
     except (KeyError, ValueError, TypeError, InvalidOperation):
         return None
     values = (size, entry, mark, gross, taker_fee_rate, slippage_rate, min_net_profit_usdt)
     if any(not value.is_finite() for value in values):
         return None
-    if (size <= ZERO or entry <= ZERO or mark <= ZERO or gross < ZERO
+    if (size <= ZERO or entry <= ZERO or mark <= ZERO
             or taker_fee_rate < ZERO or taker_fee_rate > D("0.01")
             or slippage_rate < ZERO or slippage_rate > D("0.01")
             or min_net_profit_usdt < ZERO):
