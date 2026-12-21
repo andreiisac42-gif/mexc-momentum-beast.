@@ -27,6 +27,7 @@ from mexc_beast.market.order_book import OrderBook
 from mexc_beast.paper.engine import PaperEngineConfig, PaperTradingEngine, build_execution_quote
 from mexc_beast.paper.live import run_paper_cycle
 from mexc_beast.paper.position_monitor import MexcPositionMonitor
+from mexc_beast.paper.allocation import equity_scaled_portfolio_config
 from mexc_beast.paper.exits import ExitPolicy
 from mexc_beast.paper.portfolio import PaperPortfolio, PortfolioConfig
 from mexc_beast.market.scanner import (
@@ -206,8 +207,8 @@ def run_paper_loop(config, args, *, aggressive: bool = False) -> int:
             portfolio.config,
             max_leverage=Decimal("500"),
             max_positions=max(portfolio.config.max_positions, 10),
-            max_position_notional=min(portfolio.config.max_position_notional, args.paper_balance * Decimal("0.20")),
-            max_gross_exposure=min(portfolio.config.max_gross_exposure, args.paper_balance * Decimal("2.0")),
+            max_position_notional=args.paper_balance * Decimal("0.20"),
+            max_gross_exposure=args.paper_balance * Decimal("2.0"),
             max_daily_loss_pct=min(portfolio.config.max_daily_loss_pct, Decimal("5")),
             max_drawdown_pct=min(portfolio.config.max_drawdown_pct, Decimal("10")),
         )
@@ -219,12 +220,14 @@ def run_paper_loop(config, args, *, aggressive: bool = False) -> int:
         maximum_spread_bps=min(args.max_spread_bps, Decimal("20")) if aggressive else args.max_spread_bps,
         minimum_abs_imbalance=Decimal("0.03") if aggressive else Decimal("0.10"),
         auto_leverage=aggressive,
-        recovery_sizing=aggressive,
-        recovery_multiplier=Decimal("1.75"),
-        maximum_recovery_steps=3,
-        maximum_recovery_total_multiplier=Decimal("1.5"),
-        max_trade_risk_fraction=Decimal("0.005"),
-        max_recovery_risk_fraction=Decimal("0.0075"),
+        # Loss recovery is tracked as a reporting objective, never as a reason
+        # to increase the next trade's risk (no martingale / loss chasing).
+        recovery_sizing=False,
+        recovery_multiplier=Decimal("1"),
+        maximum_recovery_steps=0,
+        maximum_recovery_total_multiplier=Decimal("1"),
+        max_trade_risk_fraction=Decimal("0.0025"),
+        max_recovery_risk_fraction=Decimal("0.0025"),
         aggressive_order_flow=aggressive,
         # Three-of-four timeframe agreement is accepted in aggressive mode;
         # 100x-500x tiers still require exceptional confluence in leverage.py.
@@ -277,6 +280,15 @@ def run_paper_loop(config, args, *, aggressive: bool = False) -> int:
         while time.monotonic() < deadline:
             try:
                 cycle_started = time.monotonic()
+                if aggressive:
+                    # Recalculate allocation ceilings from current equity each cycle:
+                    # profits can scale the next position budget up; drawdown scales it down.
+                    portfolio.config = equity_scaled_portfolio_config(
+                        portfolio.config,
+                        portfolio.equity,
+                        max_position_equity_fraction=Decimal("0.20"),
+                        max_gross_exposure_equity_multiple=Decimal("2.0"),
+                    )
                 result = run_paper_cycle(
                     client, engine, now_ms=int(time.time() * 1000),
                     min_turnover=min(args.min_turnover, Decimal("25000")) if aggressive else args.min_turnover,
