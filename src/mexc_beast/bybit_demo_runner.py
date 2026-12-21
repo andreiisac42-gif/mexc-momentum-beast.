@@ -26,7 +26,7 @@ from mexc_beast.bybit_demo_profit_exit import (
 )
 from mexc_beast.bybit_demo_profit_lock import evaluate_profit_lock
 from mexc_beast.bybit_demo_learning import (
-    DEFAULT_LEARNING_STATE, DEFAULT_PENDING_CLOSES, adaptive_risk_profile, build_learning_report,\n    queue_pending_close, record_verified_outcome, remove_pending_close,
+    DEFAULT_LEARNING_STATE, DEFAULT_PENDING_CLOSES, adaptive_risk_profile, build_learning_report,\n    queue_pending_close, record_verified_outcome, remove_pending_close, load_pending_closes,
 )
 from mexc_beast.bybit_scan import scan_bybit
 from mexc_beast.exchange.bybit_public import BybitPublicClient
@@ -706,7 +706,7 @@ def remaining_demo_order_budget(max_demo_orders: int, submitted_attempts: int) -
 
 def reconcile_pending_learning_outcomes(private: BybitDemoExecutionClient) -> int:
     """Retry delayed Bybit closed-PnL history by exact close order ID."""
-    pending = _load_pending_closes(DEFAULT_PENDING_CLOSES)
+    pending = load_pending_closes(DEFAULT_PENDING_CLOSES)
     for item in list(pending):
         history = private.get_closed_pnl_history(symbol=item["symbol"], limit=50)
         matches = [
