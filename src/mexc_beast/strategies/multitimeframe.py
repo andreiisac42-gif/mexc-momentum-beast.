@@ -232,9 +232,10 @@ def evaluate_momentum(
 ) -> MomentumEvaluation:
     """Score a closed-candle-only LONG/SHORT setup across four timeframes.
 
-    By default all four intervals must agree. Aggressive paper mode may accept
-    a 3-of-4 majority only when Min1 and Min5 agree and the dissenting interval
-    is weak. Incomplete current candles are never used.
+    By default all four intervals must agree. The Bybit Demo entry profile may
+    accept a weak Min1 pullback only when Min5, Min15 and Min60 all agree.
+    A strong Min1 counter-move or any higher-timeframe disagreement remains a veto.
+    Incomplete current candles are never used.
     This is a research signal, not an order instruction or profitability claim.
     """
     if not symbol or any(ch not in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_" for ch in symbol):
@@ -288,24 +289,21 @@ def evaluate_momentum(
         }
         selected_direction = max(counts, key=counts.get)
         dissenting = [item for item in measurements if item.direction != selected_direction]
-        short_term_aligned = (
-            measurements[0].direction == selected_direction
-            and measurements[1].direction == selected_direction
-        )
-        # For fast momentum scalps, Min1/Min5/Min15 may lead a still-opposing
-        # H1 candle. Permit that specific 3-of-4 setup in aggressive PAPER mode:
-        # the three execution-relevant frames must agree; H1 is context, not a
-        # veto. A dissenting Min1/Min5/Min15 frame still must be weak.
-        higher_timeframe_lead = (
-            dissenting[0].interval == "Min60"
-            and all(item.direction == selected_direction for item in measurements[:3])
+        # Min1 is an entry-timing frame, not a trend veto. Permit a pullback
+        # only when the three higher frames (5m/15m/60m) all agree and Min1
+        # momentum against them is weak. Never trade against a disagreeing
+        # 15m/60m trend, and never buy/sell into a strong 1m counter-impulse.
+        weak_min1_pullback = (
+            len(dissenting) == 1
+            and dissenting[0].interval == "Min1"
+            and not dissenting[0].strong
+            and all(item.direction == selected_direction for item in measurements[1:])
         )
         if not (
             allow_three_timeframe_alignment
             and counts[selected_direction] == 3
-            and short_term_aligned
             and len(dissenting) == 1
-            and (not dissenting[0].strong or higher_timeframe_lead)
+            and weak_min1_pullback
         ):
             divergence_detail = ";".join(
                 f"{item.interval}={item.direction}:{item.percent_return:+.4f}%"
@@ -387,6 +385,9 @@ def evaluate_momentum(
                else ["THREE_OF_FOUR_TIMEFRAMES_ALIGNED"])
     if aligned_count == 4:
         score += 15
+    elif measurements[0].direction != selected_direction:
+        score += 5
+        reasons.append("MIN1_PULLBACK_WITH_HIGHER_TIMEFRAME_ALIGNMENT")
     # Only momentum supporting the selected direction contributes to the
     # strength bonus. A strong counter-trend H1 candle must not inflate score.
     strong_count = sum(
