@@ -331,6 +331,23 @@ def manage_fee_aware_profit_exits(
             continue
         key = f"{symbol}:{direction}"
         live_keys.add(key)
+        # A close order already accepted by Bybit remains a hard per-position
+        # lock until its exact closed-PnL record is reconciled. Never submit a
+        # second market close merely because the follow-up position read failed.
+        try:
+            pending_for_position = [
+                item for item in load_pending_closes(DEFAULT_PENDING_CLOSES)
+                if item["symbol"] == symbol and item["direction"] == direction
+            ]
+        except (OSError, ValueError, RuntimeError, TypeError) as exc:
+            faults.append(f"{symbol}: pending close journal unavailable; close blocked: {exc}")
+            continue
+        if pending_for_position:
+            print(
+                f"CLOSE PENDING {symbol}: existing orderId="
+                f"{pending_for_position[0]['order_id']}; duplicate close blocked pending reconciliation."
+            )
+            continue
         fee_lookup = getattr(private, "get_taker_fee_rate", None)
         try:
             fee_rate = fee_lookup(symbol) if callable(fee_lookup) else FALLBACK_TAKER_FEE_RATE
@@ -413,6 +430,13 @@ def manage_fee_aware_profit_exits(
             if not order_id:
                 raise ValueError("Bybit accepted no verifiable orderId; close status is uncertain")
             print(f"CLOSE SUBMITTED {symbol}: reduce-only market orderId={order_id}.")
+            # Persist the accepted exchange identity before any further network
+            # request. If get_positions() fails or the process restarts, the
+            # next cycle sees this lock and cannot blindly resubmit the close.
+            queue_pending_close(
+                DEFAULT_PENDING_CLOSES, order_id=order_id, symbol=symbol,
+                direction=direction, exit_reason=exit_reason,
+            )
             remaining = private.get_positions(symbol)
             matching_remaining = [
                 item for item in remaining
@@ -427,17 +451,8 @@ def manage_fee_aware_profit_exits(
             print(f"CLOSE PARTIAL {symbol}: remaining_size={matching_remaining[0].get('size', '?')}; "
                   "exchange-side protection retained; no automatic retry.")
             continue
-        try:
-            # Persist the exchange close identity BEFORE clearing local ownership.
-            # If persistence fails, retain local state and block new entries.
-            queue_pending_close(
-                DEFAULT_PENDING_CLOSES, order_id=order_id, symbol=symbol,
-                direction=direction, exit_reason=exit_reason,
-            )
-        except (OSError, ValueError, RuntimeError, TypeError) as exc:
-            faults.append(f"{symbol}: close verified but durable learning queue failed: {exc}")
-            print(f"LEARNING RECONCILIATION PENDING {symbol}: {exc}")
-            continue
+        # The exact order identity was durably queued immediately after POST,
+        # before the position verification request above.
         owned_directions.pop(symbol, None)
         trailing_armed.discard(symbol)
         lock_state.pop(key, None)
