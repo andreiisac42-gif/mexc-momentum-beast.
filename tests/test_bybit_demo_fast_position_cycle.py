@@ -1,3 +1,4 @@
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -62,6 +63,21 @@ class FastPositionCycleTests(unittest.TestCase):
             )
         scan.assert_not_called()
         manage.assert_not_called()
+
+    def test_exchange_flat_position_clears_owned_and_profit_lock_state(self):
+        private = FakePrivate([], [])
+        owned = {"BTCUSDT": "LONG"}
+        armed = {"BTCUSDT"}
+        lock_state = {"BTCUSDT:LONG": {"peak_net_profit": "1", "armed": "true"}}
+        with tempfile.TemporaryDirectory() as directory:
+            run_position_management_cycle(
+                object(), private, owned, armed,
+                Path(directory) / "positions.json", lock_state,
+                Path(directory) / "profit.json", enable_orders=True,
+            )
+        self.assertEqual(owned, {})
+        self.assertEqual(armed, set())
+        self.assertEqual(lock_state, {})
 
 
 if __name__ == "__main__":
