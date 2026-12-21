@@ -129,7 +129,7 @@ class BybitDemoReadOnlyClient:
         return rows
 
     def get_open_linear_orders(self) -> list[dict[str, Any]]:
-        result = self._get("/v5/order/realtime", {"category": "linear", "openOnly": "0"})
+        result = self._get("/v5/order/realtime", {"category": "linear", "settleCoin": "USDT"})
         rows = result.get("list", [])
         if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
             raise BybitDemoError("Invalid order list in Bybit response")
