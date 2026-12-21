@@ -428,7 +428,17 @@ def manage_fee_aware_profit_exits(
             response = private.close_position_market(matching[0])
             order_id = str(response.get("orderId", ""))
             if not order_id:
-                raise ValueError("Bybit accepted no verifiable orderId; close status is uncertain")
+                # The POST may have reached Bybit even when its response omitted
+                # the identifier. Persist a non-reconcilable sentinel lock so
+                # the runner cannot blindly submit another close next cycle.
+                unresolved_id = f"UNRESOLVED-{symbol}-{position_idx}"
+                queue_pending_close(
+                    DEFAULT_PENDING_CLOSES, order_id=unresolved_id, symbol=symbol,
+                    direction=direction, exit_reason="UNRESOLVED_CLOSE_SUBMISSION",
+                )
+                raise ValueError(
+                    "Bybit close response omitted orderId; position is locked for manual reconciliation"
+                )
             print(f"CLOSE SUBMITTED {symbol}: reduce-only market orderId={order_id}.")
             # Persist the accepted exchange identity before any further network
             # request. If get_positions() fails or the process restarts, the
