@@ -199,7 +199,7 @@ class PaperTradingEngine:
         rsi_value = None
         regime_name = "UNKNOWN"
         regime_bias = "NEUTRAL"
-        regime_confidence = 0
+        regime_confidence: int | None = None
         for diagnostic in signal.chart_diagnostics:
             if diagnostic.startswith("CHART_ALIGNMENT_"):
                 try:
@@ -226,7 +226,7 @@ class PaperTradingEngine:
                 try:
                     regime_confidence = int(diagnostic.split("=", 1)[1])
                 except ValueError:
-                    regime_confidence = 0
+                    regime_confidence = None
         if cfg.require_full_timeframe_alignment and (
             len(signal.timeframe_returns) != 4
             or any(frame.direction != signal.direction for frame in signal.timeframe_returns)
@@ -297,10 +297,17 @@ class PaperTradingEngine:
                 chart_alignment=chart_alignment, flow_aligned=flow_aligned,
                 microprice_edge_bps=signed_microprice_edge, atr_pct=atr_pct,
             )
-            regime_cap = leverage_cap_for_regime(
-                regime_name, signal.direction, regime_bias, regime_confidence
-            )
-            leverage = min(decision.leverage, regime_cap)
+            # A missing regime is not a low-confidence regime. In particular,
+            # insufficient higher-timeframe history must not silently clamp every
+            # otherwise valid auto-leverage decision to 3x. The independent
+            # signal/flow/volatility/drawdown/contract limits still apply.
+            if regime_name != "UNKNOWN" and regime_confidence is not None:
+                regime_cap = leverage_cap_for_regime(
+                    regime_name, signal.direction, regime_bias, regime_confidence
+                )
+                leverage = min(decision.leverage, regime_cap)
+            else:
+                leverage = decision.leverage
             if leverage < cfg.minimum_auto_leverage:
                 return PaperEntryDecision(
                     False,
