@@ -205,7 +205,7 @@ class PositionMonitorTests(unittest.TestCase):
     def test_time_exit_cuts_small_net_loss_after_max_holding_time(self):
         position = next(iter(self.portfolio.positions.values()))
         object.__setattr__(position, "opened_at_ms", self.now_ms - 2_000)
-        self.monitor.exit_policy = ExitPolicy(max_holding_ms=1_000)
+        self.monitor.exit_policy = ExitPolicy(max_holding_ms=1_000, time_exit_enabled=True)
         book = OrderBook("BTC_USDT")
         book.load_snapshot(
             {"data": {"version": 9, "timestamp": self.now_ms,
