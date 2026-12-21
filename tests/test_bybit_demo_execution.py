@@ -95,6 +95,30 @@ class BybitDemoExecutionClientTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 self.client.get_wallet_balance()
 
+    def test_order_history_is_read_only_and_scoped_to_linear_usdt(self):
+        expected = [{"symbol": "BTCUSDT", "orderStatus": "Filled"}]
+        with patch.object(self.client, "_request", return_value={"list": expected}) as request:
+            result = self.client.get_order_history(symbol="BTCUSDT", limit=10)
+        self.assertEqual(result, expected)
+        self.assertEqual(request.call_args.args[1], "/v5/order/history")
+        self.assertEqual(request.call_args.args[2]["category"], "linear")
+        self.assertEqual(request.call_args.args[2]["settleCoin"], "USDT")
+        self.assertEqual(request.call_args.args[2]["limit"], "10")
+
+    def test_execution_history_returns_exchange_fee_records(self):
+        expected = [{"symbol": "BTCUSDT", "execFee": "0.01"}]
+        with patch.object(self.client, "_request", return_value={"list": expected}) as request:
+            result = self.client.get_execution_history(limit=25)
+        self.assertEqual(result, expected)
+        self.assertEqual(request.call_args.args[1], "/v5/execution/list")
+        self.assertEqual(request.call_args.args[2]["limit"], "25")
+
+    def test_history_rejects_invalid_limit_and_non_usdt_symbol(self):
+        with self.assertRaises(ValueError):
+            self.client.get_order_history(limit=51)
+        with self.assertRaises(ValueError):
+            self.client.get_execution_history(symbol="BTCUSD")
+
     def test_close_is_reduce_only_and_uses_opposite_side(self):
         position = {"symbol": "BTCUSDT", "side": "Buy", "size": "0.01", "positionIdx": 0}
         with patch.object(self.client, "_request", return_value={}) as request:
