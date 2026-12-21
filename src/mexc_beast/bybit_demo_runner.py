@@ -131,17 +131,29 @@ def persist_pending_entry_state(path: Path, entries: dict[str, dict[str, str]]) 
             os.unlink(temp_name)
 
 # Explicit Demo-only limits. Never inherit the much looser PAPER profile.
+# Conservative Demo defaults: these are risk ceilings, not targets to maximize.
 DEMO_RISK_CONFIG = DemoRiskConfig(
-    risk_per_trade=D("0.0025"),
-    max_leverage=100,
-    max_notional_equity_fraction=D("0.50"),
-    max_margin_equity_fraction=D("0.20"),
-    minimum_reward_risk=D("1.5"),
-    minimum_score=75,
-    max_open_positions=10,
-    max_total_notional_equity_fraction=D("2.0"),
+    risk_per_trade=D("0.0015"),
+    max_leverage=20,
+    max_notional_equity_fraction=D("0.25"),
+    max_margin_equity_fraction=D("0.10"),
+    minimum_reward_risk=D("1.75"),
+    minimum_score=80,
+    max_open_positions=5,
+    max_total_notional_equity_fraction=D("1.0"),
     max_drawdown_pct=D("5"),
 )
+MAX_DAILY_LOSS_PCT = D("2.0")
+
+
+def daily_loss_stop_triggered(daily_loss_pct: Decimal,
+                              maximum_daily_loss_pct: Decimal = MAX_DAILY_LOSS_PCT) -> bool:
+    """Block new entries after a verified UTC-day equity loss threshold."""
+    if (not daily_loss_pct.is_finite() or not maximum_daily_loss_pct.is_finite()
+            or daily_loss_pct < ZERO or maximum_daily_loss_pct <= ZERO
+            or maximum_daily_loss_pct > D("5")):
+        raise ValueError("Invalid daily-loss stop input")
+    return daily_loss_pct >= maximum_daily_loss_pct
 def audit_position_protection(positions: list[dict], protective_orders: list[dict]) -> list[str]:
     """Return fail-closed diagnostics for live positions lacking full MarkPrice TP/SL."""
     faults: list[str] = []
@@ -899,8 +911,8 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
     # Base risk is scaled from 0.25% to at most 0.50%; the 5% drawdown stop remains active.
     # No loss-chasing/martingale: every entry uses the same 0.25% risk budget.
     config = replace(DEMO_RISK_CONFIG, recovery_multiplier=D("1"))
-    print("POSITION RISK: fixed 0.25% per trade; no martingale or loss-recovery multiplier; "
-          "max 10 positions; aggregate gross exposure <= 2.0x USDT equity.")
+    print("POSITION RISK: base 0.15% per trade; max leverage 20x; max 5 positions; "
+          "aggregate gross exposure <= 1.0x USDT equity; no martingale.")
     session_start = ledger.session_start_equity or usdt_equity
     session_pnl = usdt_equity - session_start
     session_pct = session_pnl / session_start * D("100")
@@ -916,8 +928,11 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
         f"session_pnl={session_pnl:+.4f} USDT ({session_pct:+.3f}%)"
     )
 
-    # Daily loss stopping is intentionally disabled. Position-level SL/TP
-    # and the independent 5% peak-to-equity drawdown guard remain active.
+    # Keep managing existing positions above; this stop only blocks NEW entries.
+    if daily_loss_stop_triggered(daily_loss):
+        print(f"DAILY LOSS STOP: {daily_loss:.3f}% >= {MAX_DAILY_LOSS_PCT}% UTC-day limit; "
+              "new entries disabled until the next UTC day.")
+        return 0
     if drawdown >= config.max_drawdown_pct:
         print("DRAWDOWN STOP: new entries disabled. Existing positions are left untouched;")
         print("manage them using their exchange-side SL/TP or close them manually.")
