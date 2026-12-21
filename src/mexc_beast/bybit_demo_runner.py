@@ -150,7 +150,7 @@ def daily_loss_stop_triggered(daily_loss_pct: Decimal,
                               maximum_daily_loss_pct: Decimal = MAX_DAILY_LOSS_PCT) -> bool:
     """Block new entries after a verified UTC-day equity loss threshold."""
     if (not daily_loss_pct.is_finite() or not maximum_daily_loss_pct.is_finite()
-            or daily_loss_pct < ZERO or maximum_daily_loss_pct <= ZERO
+            or daily_loss_pct < D('0') or maximum_daily_loss_pct <= D('0')
             or maximum_daily_loss_pct > D("5")):
         raise ValueError("Invalid daily-loss stop input")
     return daily_loss_pct >= maximum_daily_loss_pct
