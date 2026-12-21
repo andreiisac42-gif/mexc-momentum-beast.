@@ -757,7 +757,7 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
                 f"chart={row.chart_alignment}/3"
             )
             if (plan is not None and plan.entry_price is not None
-                    and plan.entry_price > ZERO
+                    and plan.entry_price > D("0")
                     and plan.gross_reward_per_unit is not None
                     and plan.net_reward_per_unit is not None
                     and plan.all_in_stop_risk_per_unit is not None
