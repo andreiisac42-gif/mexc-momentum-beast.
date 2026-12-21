@@ -70,6 +70,15 @@ class BybitDemoRiskPlannerTests(unittest.TestCase):
     def test_drawdown_gate(self):
         self.assertEqual(self.make(drawdown_pct=D("5")).reason, "DRAWDOWN_LIMIT_REACHED")
 
+    def test_contract_risk_tier_notional_cap_is_enforced(self):
+        plan = self.make(max_notional_override=D("100"))
+        self.assertTrue(plan.accepted)
+        self.assertLessEqual(plan.notional, D("100"))
+
+    def test_invalid_contract_risk_tier_notional_cap_fails_closed(self):
+        plan = self.make(max_notional_override=D("0"))
+        self.assertEqual(plan.reason, "INVALID_CONTRACT_NOTIONAL_CAP")
+
     def test_quantity_rounds_down_to_step(self):
         plan = self.make(quantity_step=D("0.01"))
         self.assertTrue(plan.accepted)
