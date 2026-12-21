@@ -119,6 +119,36 @@ class BybitDemoExecutionClientTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.client.get_execution_history(symbol="BTCUSD")
 
+    def test_closed_pnl_history_uses_exchange_endpoint_and_is_read_only(self):
+        expected = [{"symbol": "BTCUSDT", "closedPnl": "12.34"}]
+        with patch.object(self.client, "_request", return_value={"list": expected}) as request:
+            result = self.client.get_closed_pnl_history(symbol="BTCUSDT", limit=20)
+        self.assertEqual(result, expected)
+        self.assertEqual(request.call_args.args[1], "/v5/position/closed-pnl")
+        self.assertEqual(request.call_args.args[2],
+                         {"category": "linear", "limit": "20", "symbol": "BTCUSDT"})
+
+    def test_protective_history_queries_both_bybit_filters_and_deduplicates(self):
+        tpsl = {"orderId": "tp-1", "orderStatus": "Deactivated", "createdTime": "2"}
+        stop = {"orderId": "sl-1", "orderStatus": "Filled", "createdTime": "1"}
+        with patch.object(self.client, "_request",
+                          side_effect=[{"list": [tpsl]}, {"list": [stop]}]) as request:
+            result = self.client.get_protective_order_history(limit=10)
+        self.assertEqual({row["orderId"] for row in result}, {"tp-1", "sl-1"})
+        self.assertEqual(request.call_count, 2)
+        self.assertEqual(request.call_args_list[0].args[2]["orderFilter"], "tpslOrder")
+        self.assertEqual(request.call_args_list[1].args[2]["orderFilter"], "StopOrder")
+
+    def test_active_protective_orders_query_both_filters(self):
+        tp = {"orderId": "tp-1", "triggerPrice": "105"}
+        sl = {"orderId": "sl-1", "triggerPrice": "95"}
+        with patch.object(self.client, "_request",
+                          side_effect=[{"list": [tp]}, {"list": [sl]}]) as request:
+            result = self.client.get_active_protective_orders(symbol="BTCUSDT")
+        self.assertEqual({row["orderId"] for row in result}, {"tp-1", "sl-1"})
+        self.assertEqual(request.call_count, 2)
+        self.assertEqual(request.call_args_list[0].args[2]["symbol"], "BTCUSDT")
+
     def test_close_is_reduce_only_and_uses_opposite_side(self):
         position = {"symbol": "BTCUSDT", "side": "Buy", "size": "0.01", "positionIdx": 0}
         with patch.object(self.client, "_request", return_value={}) as request:
