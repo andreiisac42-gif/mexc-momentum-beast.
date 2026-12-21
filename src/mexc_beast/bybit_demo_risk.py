@@ -55,6 +55,10 @@ class DemoOrderPlan:
     all_in_stop_risk_per_unit: Optional[Decimal] = None
     target_cost_per_unit: Optional[Decimal] = None
     minimum_reward_risk: Optional[Decimal] = None
+    stop_fee_per_unit: Optional[Decimal] = None
+    stop_slippage_per_unit: Optional[Decimal] = None
+    target_fee_per_unit: Optional[Decimal] = None
+    target_slippage_per_unit: Optional[Decimal] = None
 
 
 def _rejected(symbol: str, direction: str, reason: str) -> DemoOrderPlan:
@@ -153,19 +157,13 @@ def build_demo_order_plan(
     reward_distance = abs(take_profit - entry_price)
     # Size against the full estimated loss at the stop: price movement,
     # taker fee on entry and stop exit, plus conservative exit slippage.
-    stop_cost_per_unit = (
-        entry_price * config.taker_fee_rate
-        + stop_loss * config.taker_fee_rate
-        + entry_price * config.slippage_rate
-        + stop_loss * config.slippage_rate
-    )
+    stop_fee_per_unit = (entry_price + stop_loss) * config.taker_fee_rate
+    stop_slippage_per_unit = (entry_price + stop_loss) * config.slippage_rate
+    stop_cost_per_unit = stop_fee_per_unit + stop_slippage_per_unit
     all_in_stop_risk_per_unit = stop_distance + stop_cost_per_unit
-    target_cost_per_unit = (
-        entry_price * config.taker_fee_rate
-        + entry_price * config.slippage_rate
-        + take_profit * config.taker_fee_rate
-        + take_profit * config.slippage_rate
-    )
+    target_fee_per_unit = (entry_price + take_profit) * config.taker_fee_rate
+    target_slippage_per_unit = (entry_price + take_profit) * config.slippage_rate
+    target_cost_per_unit = target_fee_per_unit + target_slippage_per_unit
     net_reward_per_unit = reward_distance - target_cost_per_unit
     if all_in_stop_risk_per_unit <= ZERO or net_reward_per_unit <= ZERO:
         return _rejected(symbol, direction, "FEES_AND_SLIPPAGE_ERASE_EXPECTED_REWARD")
@@ -181,6 +179,10 @@ def build_demo_order_plan(
             all_in_stop_risk_per_unit=all_in_stop_risk_per_unit,
             target_cost_per_unit=target_cost_per_unit,
             minimum_reward_risk=config.minimum_reward_risk,
+            stop_fee_per_unit=stop_fee_per_unit,
+            stop_slippage_per_unit=stop_slippage_per_unit,
+            target_fee_per_unit=target_fee_per_unit,
+            target_slippage_per_unit=target_slippage_per_unit,
         )
 
     leverage_decision = select_adaptive_leverage(
@@ -241,4 +243,6 @@ def build_demo_order_plan(
         price_risk, cost_reserve,
         reward_distance, net_reward_per_unit, all_in_stop_risk_per_unit,
         target_cost_per_unit, config.minimum_reward_risk,
+        stop_fee_per_unit, stop_slippage_per_unit,
+        target_fee_per_unit, target_slippage_per_unit,
     )
