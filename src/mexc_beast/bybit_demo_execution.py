@@ -90,8 +90,11 @@ class BybitDemoExecutionClient:
         if not isinstance(body, dict):
             raise BybitDemoExecutionError("Unexpected Bybit response")
         if body.get("retCode") != 0:
-            # Never surface retMsg: authentication errors can echo signed request data.
-            raise BybitDemoExecutionError(f"Bybit retCode={body.get('retCode', 'unknown')}")
+            # retMsg is an exchange diagnostic, not a credential; sanitize and cap it.
+            code = body.get("retCode", "unknown")
+            message = re.sub(r"[\\x00-\\x1f\\x7f]", " ", str(body.get("retMsg", "")))[:180]
+            suffix = f": {message}" if message else ""
+            raise BybitDemoExecutionError(f"Bybit retCode={code}{suffix}")
         result = body.get("result")
         if not isinstance(result, dict):
             raise BybitDemoExecutionError("Bybit response is missing result")
@@ -128,7 +131,12 @@ class BybitDemoExecutionClient:
         return [x for x in rows if Decimal(str(x.get("size", "0"))) > 0]
 
     def get_open_orders(self, symbol: str | None = None) -> list[dict[str, Any]]:
-        params: dict[str, str] = {"category": "linear", "settleCoin": "USDT", "openOnly": "0"}
+        # Only ordinary active entry orders reserve a position slot. Position-attached
+        # TP/SL orders are returned under tpslOrder/StopOrder and must not block entries.
+        params: dict[str, str] = {
+            "category": "linear", "settleCoin": "USDT",
+            "openOnly": "0", "orderFilter": "Order",
+        }
         if symbol:
             params["symbol"] = symbol
         result = self._request("GET", "/v5/order/realtime", params)
@@ -136,6 +144,18 @@ class BybitDemoExecutionClient:
         if not isinstance(rows, list) or any(not isinstance(x, dict) for x in rows):
             raise BybitDemoExecutionError("Invalid open-order list")
         return rows
+
+    def get_order_status(self, symbol: str, order_id: str) -> dict[str, Any]:
+        if not symbol.endswith("USDT") or not order_id:
+            raise ValueError("A valid USDT symbol and order ID are required")
+        result = self._request("GET", "/v5/order/realtime", {
+            "category": "linear", "symbol": symbol, "orderId": order_id,
+            "orderFilter": "Order",
+        })
+        rows = result.get("list")
+        if not isinstance(rows, list) or not rows or not isinstance(rows[0], dict):
+            raise BybitDemoExecutionError("Order status is not yet available")
+        return rows[0]
 
     def set_leverage(self, symbol: str, leverage: int, instrument_max_leverage: Decimal) -> None:
         maximum = min(Decimal("100"), instrument_max_leverage)
