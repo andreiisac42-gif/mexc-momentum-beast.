@@ -80,8 +80,8 @@ def scan_bybit(
     diagnostics: dict[str, int] | None = None,
 ) -> tuple[BybitSignalRow, ...]:
     """Scan liquid USDT linear contracts using the existing four-timeframe strategy."""
-    if not 1 <= limit <= 20:
-        raise ValueError("limit must be between 1 and 20")
+    if not 1 <= limit <= 40:
+        raise ValueError("limit must be between 1 and 40")
     now = int(time.time()) if now_seconds is None else int(now_seconds)
     instruments = {item.symbol: item for item in client.get_instruments()}
     tickers = client.get_tickers()
@@ -174,7 +174,7 @@ def scan_bybit(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Bybit Demo four-timeframe LONG/SHORT scanner")
-    parser.add_argument("--limit", type=int, default=20)
+    parser.add_argument("--limit", type=int, default=40)
     parser.add_argument("--min-turnover", type=Decimal, default=Decimal("1000000"))
     parser.add_argument("--max-spread-bps", type=Decimal, default=Decimal("12"))
     parser.add_argument("--minimum-score", type=int, default=75)
