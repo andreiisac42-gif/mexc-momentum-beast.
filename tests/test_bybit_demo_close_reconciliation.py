@@ -170,10 +170,18 @@ class CloseReconciliationTests(unittest.TestCase):
         private = FakePrivate([fresh], [], response={})
         owned = {"BTCUSDT": "LONG"}
         with tempfile.TemporaryDirectory() as directory:
-            faults = self.run_exit(private, owned, directory)
-        self.assertEqual(len(private.closed), 1)
-        self.assertTrue(any("no verifiable orderId" in fault for fault in faults))
-        self.assertEqual(owned, {"BTCUSDT": "LONG"})
+            root = Path(directory)
+            pending_path = root / "pending-learning.json"
+            with patch("mexc_beast.bybit_demo_runner.DEFAULT_PENDING_CLOSES", pending_path):
+                faults = self.run_exit(private, owned, directory)
+                self.assertEqual(len(private.closed), 1)
+                self.assertTrue(any("omitted orderId" in fault for fault in faults))
+                self.assertEqual(owned, {"BTCUSDT": "LONG"})
+                pending = json.loads(pending_path.read_text(encoding="utf-8"))["pending"]
+                self.assertEqual(pending[0]["exit_reason"], "UNRESOLVED_CLOSE_SUBMISSION")
+                # Ambiguous POST response is locked; no blind second submission.
+                self.run_exit(private, owned, directory)
+                self.assertEqual(len(private.closed), 1)
 
 
 if __name__ == "__main__":
