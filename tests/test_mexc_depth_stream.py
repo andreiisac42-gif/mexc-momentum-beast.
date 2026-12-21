@@ -101,5 +101,15 @@ class MexcDepthBookFeedTests(unittest.TestCase):
         feed = MexcDepthBookFeed(MexcPublicClient('https://api.mexc.com'))
         self.assertIsNone(feed.get_book('ETH_USDT', now_ms=1_700_000_000_500))
 
+    def test_callback_failure_is_diagnostic_and_does_not_discard_book(self):
+        def broken_callback(book):
+            raise OSError('journal disk unavailable')
+        feed = MexcDepthBookFeed(
+            MexcPublicClient('https://api.mexc.com'), on_book_update=broken_callback
+        )
+        feed._store_book(self._book())
+        self.assertIn('journal disk unavailable', feed.last_error)
+        self.assertIsNotNone(feed.get_book('BTC_USDT', now_ms=1_700_000_000_500))
+
 if __name__ == "__main__":
     unittest.main()
