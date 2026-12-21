@@ -155,6 +155,50 @@ class MultiTimeframeMomentumTests(unittest.TestCase):
         self.assertIn("Min60=SHORT:", result.rejection_reasons[1])
         self.assertIn("Min1=LONG:", result.rejection_reasons[1])
 
+
+    def test_weak_min1_pullback_is_allowed_when_5m_15m_60m_align(self):
+        rows = dataset()
+        base = rows["Min1"][-4].close
+        for offset, index in enumerate(range(len(rows["Min1"]) - 3, len(rows["Min1"])) , 1):
+            close = base * (Decimal("1") - Decimal(offset) * Decimal("0.0001"))
+            old = rows["Min1"][index]
+            rows["Min1"][index] = Candle(
+                old.symbol, old.interval, old.timestamp,
+                close, close + Decimal("0.02"), close - Decimal("0.02"),
+                close, Decimal("250") if index == len(rows["Min1"]) - 1 else old.volume,
+            )
+        with patch(
+            "mexc_beast.strategies.multitimeframe._chart_context",
+            return_value=(("CHART_ALIGNMENT_2_OF_3", "INDICATOR_ALIGNMENT_5_OF_6"), 2),
+        ):
+            result = evaluate_momentum(
+                SYMBOL, rows, now_seconds=NOW, minimum_score=75,
+                allow_three_timeframe_alignment=True,
+            )
+        self.assertIsNotNone(result.signal)
+        self.assertEqual(result.signal.direction, "LONG")
+        self.assertIn("MIN1_PULLBACK_WITH_HIGHER_TIMEFRAME_ALIGNMENT", result.signal.reasons)
+
+    def test_strong_min1_countertrend_is_still_rejected(self):
+        rows = dataset()
+        rows["Min1"] = make_rows("Min1", "down")
+        result = evaluate_momentum(
+            SYMBOL, rows, now_seconds=NOW, minimum_score=75,
+            allow_three_timeframe_alignment=True,
+        )
+        self.assertIsNone(result.signal)
+        self.assertEqual(result.rejection_reasons[0], "TIMEFRAME_DIVERGENCE")
+
+    def test_15m_60m_disagreement_is_never_overridden_by_min1(self):
+        rows = dataset()
+        rows["Min60"] = make_rows("Min60", "down")
+        result = evaluate_momentum(
+            SYMBOL, rows, now_seconds=NOW, minimum_score=75,
+            allow_three_timeframe_alignment=True,
+        )
+        self.assertIsNone(result.signal)
+        self.assertEqual(result.rejection_reasons[0], "TIMEFRAME_DIVERGENCE")
+
     def test_incomplete_current_candle_is_not_used(self):
         rows = dataset(volume_spike=False)
         last = rows["Min1"][-1]
