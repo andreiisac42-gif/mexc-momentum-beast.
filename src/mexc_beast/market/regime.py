@@ -93,8 +93,16 @@ def assess_market_regime(candles: list[Candle], *, now_seconds: int) -> MarketRe
 
 
 def leverage_cap_for_regime(regime_name: str, signal_direction: str,
-                            directional_bias: str) -> Decimal:
-    """Hard paper leverage ceiling from regime; never raises the strategy's choice."""
+                            directional_bias: str, confidence: int = 100) -> Decimal:
+    """Hard paper leverage ceiling from regime/confidence; never raises risk."""
+    if not 0 <= confidence <= 100:
+        raise ValueError("confidence must be between 0 and 100")
+    if confidence < 35:
+        return Decimal("3")
+    if confidence < 55:
+        return Decimal("5")
+    if confidence < 70:
+        return Decimal("10")
     if regime_name == "HIGH_VOLATILITY":
         return Decimal("5")
     if regime_name == "RANGE":
