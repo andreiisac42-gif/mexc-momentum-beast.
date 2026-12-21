@@ -20,6 +20,10 @@ from pathlib import Path
 from mexc_beast.bybit_decision_engine import build_bybit_decision
 from mexc_beast.bybit_demo_execution import BybitDemoExecutionClient, BybitDemoExecutionError
 from mexc_beast.bybit_demo_risk import DemoRiskConfig
+from mexc_beast.bybit_demo_profit_exit import (
+    DEFAULT_MIN_NET_PROFIT_USDT, DEFAULT_SLIPPAGE_RATE,
+    FALLBACK_TAKER_FEE_RATE, estimate_net_profit, should_take_profit,
+)
 from mexc_beast.bybit_scan import scan_bybit
 from mexc_beast.exchange.bybit_public import BybitPublicClient
 
@@ -281,6 +285,87 @@ def manage_owned_demo_positions(
     return faults
 
 
+def manage_fee_aware_profit_exits(
+    private: BybitDemoExecutionClient,
+    positions: list[dict],
+    owned_directions: dict[str, str],
+    trailing_armed: set[str],
+    position_state_path: Path,
+) -> list[str]:
+    """Close bot-owned Demo positions once estimated net PnL clears fees and slippage."""
+    faults: list[str] = []
+    for position in list(positions):
+        symbol = str(position.get("symbol", ""))
+        direction = owned_directions.get(symbol)
+        if direction not in {"LONG", "SHORT"}:
+            continue  # Never touch positions not explicitly owned by this bot.
+        expected_side = "Buy" if direction == "LONG" else "Sell"
+        if str(position.get("side", "")) != expected_side:
+            faults.append(f"{symbol}: side differs from owned direction; profit exit skipped")
+            continue
+        try:
+            fee_rate = private.get_taker_fee_rate(symbol)
+            fee_source = "account"
+        except (OSError, ValueError, RuntimeError) as exc:
+            # A conservative documented fallback keeps Demo management available.
+            fee_rate = FALLBACK_TAKER_FEE_RATE
+            fee_source = "conservative-fallback"
+            print(f"FEE RATE {symbol}: exchange lookup unavailable ({exc}); "
+                  f"using {fee_rate} taker estimate.")
+        estimate = estimate_net_profit(
+            position, taker_fee_rate=fee_rate,
+            slippage_rate=DEFAULT_SLIPPAGE_RATE,
+            min_net_profit_usdt=DEFAULT_MIN_NET_PROFIT_USDT,
+        )
+        if estimate is None:
+            print(f"PROFIT EXIT {symbol}: skipped; position PnL/price fields are incomplete or invalid.")
+            continue
+        print(
+            f"NET CHECK {symbol} gross={estimate.gross_unrealised_pnl:+.5f} "
+            f"entry_fee~{estimate.estimated_entry_fee:.5f} "
+            f"exit_fee~{estimate.estimated_exit_fee:.5f} "
+            f"slippage~{estimate.slippage_reserve:.5f} "
+            f"net~{estimate.estimated_net_pnl:+.5f} USDT "
+            f"target={estimate.close_threshold:.2f} fee_source={fee_source}"
+        )
+        if not should_take_profit(estimate):
+            continue
+        try:
+            response = private.close_position_market(position)
+            order_id = str(response.get("orderId", ""))
+            print(f"NET PROFIT TARGET HIT {symbol}: reduce-only market close submitted "
+                  f"(orderId={order_id or 'accepted'}).")
+            remaining = private.get_positions(symbol)
+        except (OSError, ValueError, RuntimeError) as exc:
+            faults.append(f"{symbol}: close/verification uncertain: {exc}")
+            continue
+        if remaining:
+            # A partial close is not treated as success; the next cycle re-reads
+            # the exact remaining exchange size before another reduce-only request.
+            print(f"PROFIT CLOSE PARTIAL {symbol}: remaining_size="
+                  f"{remaining[0].get('size', '?')}; protection retained.")
+            continue
+        owned_directions.pop(symbol, None)
+        trailing_armed.discard(symbol)
+        persist_position_state(position_state_path, owned_directions, trailing_armed)
+        try:
+            history = private.get_closed_pnl_history(symbol=symbol, limit=5)
+            if history:
+                latest = max(history, key=lambda row: str(row.get("updatedTime", row.get("createdTime", ""))))
+                print(
+                    f"PROFIT CLOSE VERIFIED {symbol}: exchange_closedPnl={latest.get('closedPnl', 'pending')} "
+                    f"openFee={latest.get('openFee', '?')} closeFee={latest.get('closeFee', '?')} "
+                    f"fundingFee={latest.get('fundingFee', '?')} orderId={order_id or '?'}"
+                )
+            else:
+                print(f"PROFIT CLOSE VERIFIED {symbol}: position is flat; "
+                      "exchange closed-PnL record is not visible yet.")
+        except (OSError, ValueError, RuntimeError) as exc:
+            print(f"PROFIT CLOSE VERIFIED {symbol}: position is flat; "
+                  f"closed-PnL history pending ({exc}).")
+    return faults
+
+
 class DemoRiskLedger:
     def __init__(self, path: Path):
         self.path = path
@@ -484,6 +569,16 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
         for fault in management_faults:
             print(f"POSITION MANAGEMENT: {fault}")
         return 0
+    profit_exit_faults = manage_fee_aware_profit_exits(
+        private, positions, owned_directions, trailing_armed, position_state_path,
+    )
+    if profit_exit_faults:
+        print("PROFIT EXIT FAULT: new entries blocked until close state is reconciled.")
+        for fault in profit_exit_faults:
+            print(f"PROFIT EXIT: {fault}")
+        return 0
+    # Refresh after any closes so freed slots can be reused in this same cycle.
+    positions = private.get_positions()
     # USDT linear contracts must be sized from USDT equity, not the
     # account-wide USD-equivalent total (which may include other coins).
     usdt_equity = wallet["usdt_equity"]
@@ -781,6 +876,7 @@ def main() -> int:
     print("Adaptive leverage: 0x / 10x / 15x / 20x / 30x / 50x / 80x / 100x, capped per contract")
     print("Adaptive recovery risk: 0.25% to 0.50% per trade; max 2 positions; daily stop OFF; drawdown stop 5%")
     print("Every entry includes exchange-side MarkPrice SL/TP.")
+    print("Early exit: estimated net profit >= 0.05 USDT after account taker fees and 2 bps slippage reserve.")
     public = BybitPublicClient()
     private = BybitDemoExecutionClient.from_env_file()
     ledger = DemoRiskLedger(args.state_file)
