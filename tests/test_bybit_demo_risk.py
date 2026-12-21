@@ -56,6 +56,11 @@ class BybitDemoRiskPlannerTests(unittest.TestCase):
     def test_daily_loss_gate(self):
         self.assertEqual(self.make(daily_loss_pct=D("3")).reason, "DAILY_LOSS_LIMIT_REACHED")
 
+    def test_daily_loss_gate_can_be_disabled_for_demo_testing(self):
+        config = DemoRiskConfig(enforce_daily_loss_stop=False)
+        plan = self.make(daily_loss_pct=D("3.5"), config=config)
+        self.assertTrue(plan.accepted)
+
     def test_drawdown_gate(self):
         self.assertEqual(self.make(drawdown_pct=D("5")).reason, "DRAWDOWN_LIMIT_REACHED")
 
@@ -87,6 +92,7 @@ class BybitDemoRiskPlannerTests(unittest.TestCase):
         self.assertEqual(config.minimum_score, 75)
         self.assertEqual(config.max_open_positions, 2)
         self.assertEqual(config.max_daily_loss_pct, D("3"))
+        self.assertFalse(config.enforce_daily_loss_stop)
         self.assertEqual(config.max_drawdown_pct, D("5"))
 
 
