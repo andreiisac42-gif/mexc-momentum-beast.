@@ -24,6 +24,26 @@ class BybitDemoLearningJournalTests(unittest.TestCase):
             self.assertEqual(result["losses"], 0)
             self.assertEqual(result["net_closed_pnl"], "0.20")
 
+
+    def test_distinct_close_order_ids_are_distinct_learning_outcomes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "learning.json"
+            first = record_verified_outcome(
+                path, symbol="HYPEUSDT", direction="LONG", quantity="1.5",
+                entry_price="65.0", exit_price="65.2", closed_pnl="0.20",
+                updated_time="1000", exit_reason="FIXED_NET_PROFIT_TARGET",
+                close_order_id="close-A",
+            )
+            second = record_verified_outcome(
+                path, symbol="HYPEUSDT", direction="LONG", quantity="1.5",
+                entry_price="65.0", exit_price="65.2", closed_pnl="0.20",
+                updated_time="1000", exit_reason="FIXED_NET_PROFIT_TARGET",
+                close_order_id="close-B",
+            )
+            self.assertTrue(first["recorded"])
+            self.assertTrue(second["recorded"])
+            self.assertEqual(second["sample_size"], 2)
+
     def test_duplicate_exchange_record_is_not_counted_twice(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "learning.json"
