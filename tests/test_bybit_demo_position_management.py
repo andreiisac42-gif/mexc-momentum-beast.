@@ -1,4 +1,6 @@
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
 from decimal import Decimal as D
 from types import SimpleNamespace
 
@@ -45,15 +47,18 @@ class DemoPositionManagementTests(unittest.TestCase):
         private = FakePrivate(protected_orders())
         owned = {"BTCUSDT": "LONG"}
         armed = set()
-        faults = manage_owned_demo_positions(
-            private, [self.position], [self.row],
-            {"BTCUSDT": self.instrument}, owned, armed,
-        )
+        output = StringIO()
+        with redirect_stdout(output):
+            faults = manage_owned_demo_positions(
+                private, [self.position], [self.row],
+                {"BTCUSDT": self.instrument}, owned, armed,
+            )
         self.assertEqual(faults, [])
         self.assertEqual(len(private.trailing_calls), 1)
         call = private.trailing_calls[0]
         self.assertEqual(call["trailing_distance"], D("0.5"))
         self.assertEqual(call["active_price"], D("100.750"))
+        self.assertIn("distance=0.50", output.getvalue())
         self.assertIn("BTCUSDT", armed)
 
     def test_does_not_arm_before_activation_price(self):
