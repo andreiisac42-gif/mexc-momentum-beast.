@@ -1,0 +1,138 @@
+from __future__ import annotations
+
+import argparse
+import time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, replace
+from decimal import Decimal
+from typing import Callable
+
+from mexc_beast.exchange.bybit_public import BybitPublicAPIError, BybitPublicClient
+from mexc_beast.market.candles import Candle
+from mexc_beast.strategies.multitimeframe import MomentumSignal, evaluate_momentum
+
+INTERVALS = {"1": "Min1", "5": "Min5", "15": "Min15", "60": "Min60"}
+
+
+@dataclass(frozen=True, slots=True)
+class BybitSignalRow:
+    symbol: str
+    last_price: Decimal
+    turnover_24h: Decimal
+    spread_bps: Decimal
+    signal: MomentumSignal | None
+    rejection: tuple[str, ...]
+
+
+def _decimal(value: object) -> Decimal:
+    try:
+        result = Decimal(str(value))
+        return result if result.is_finite() else Decimal("0")
+    except Exception:
+        return Decimal("0")
+
+
+def scan_bybit(
+    client: BybitPublicClient,
+    *,
+    limit: int = 10,
+    minimum_turnover: Decimal = Decimal("1000000"),
+    maximum_spread_bps: Decimal = Decimal("12"),
+    minimum_score: int = 75,
+    minimum_volume_ratio: Decimal = Decimal("1.5"),
+    now_seconds: int | None = None,
+    fetch_klines: Callable | None = None,
+) -> tuple[BybitSignalRow, ...]:
+    """Scan liquid USDT linear contracts using the existing four-timeframe strategy."""
+    if not 1 <= limit <= 20:
+        raise ValueError("limit must be between 1 and 20")
+    now = int(time.time()) if now_seconds is None else int(now_seconds)
+    instruments = {item.symbol: item for item in client.get_instruments()}
+    tickers = client.get_tickers()
+    candidates = []
+    for ticker in tickers:
+        symbol = str(ticker.get("symbol", "")).upper()
+        if symbol not in instruments:
+            continue
+        last = _decimal(ticker.get("lastPrice"))
+        bid, ask = _decimal(ticker.get("bid1Price")), _decimal(ticker.get("ask1Price"))
+        turnover = _decimal(ticker.get("turnover24h"))
+        if min(last, bid, ask, turnover) <= 0 or bid >= ask:
+            continue
+        spread = (ask - bid) / ((ask + bid) / 2) * Decimal("10000")
+        if turnover >= minimum_turnover and spread <= maximum_spread_bps:
+            candidates.append((symbol, last, turnover, spread))
+    candidates.sort(key=lambda item: (item[2], -item[3]), reverse=True)
+    selected = candidates[:limit]
+    loader = fetch_klines or client.get_klines
+    jobs = {}
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for symbol, *_ in selected:
+            for bybit_interval in INTERVALS:
+                jobs[(symbol, bybit_interval)] = pool.submit(
+                    loader, symbol, bybit_interval, 120
+                )
+        output = []
+        for symbol, last, turnover, spread in selected:
+            candle_map = {}
+            rejected = ()
+            try:
+                for source_interval, target_interval in INTERVALS.items():
+                    rows = jobs[(symbol, source_interval)].result()
+                    candle_map[target_interval] = [
+                        Candle(
+                            symbol=symbol.replace("USDT", "_USDT"),
+                            interval=target_interval,
+                            timestamp=int(row.timestamp_ms // 1000),
+                            open=row.open, high=row.high, low=row.low,
+                            close=row.close, volume=row.volume, amount=row.turnover,
+                        )
+                        for row in rows
+                    ]
+                evaluation = evaluate_momentum(
+                    symbol.replace("USDT", "_USDT"), candle_map,
+                    now_seconds=now, minimum_score=minimum_score,
+                    minimum_volume_ratio=minimum_volume_ratio,
+                    allow_three_timeframe_alignment=False,
+                )
+                signal = replace(evaluation.signal, symbol=symbol) if evaluation.signal else None
+                rejected = evaluation.rejection_reasons
+            except (BybitPublicAPIError, ValueError, TypeError, KeyError) as exc:
+                signal = None
+                rejected = (f"MARKET_DATA_ERROR:{type(exc).__name__}",)
+            output.append(BybitSignalRow(symbol, last, turnover, spread, signal, rejected))
+    return tuple(sorted(output, key=lambda row: (
+        row.signal.score if row.signal else -1, row.turnover_24h
+    ), reverse=True))
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Bybit Demo four-timeframe LONG/SHORT scanner")
+    parser.add_argument("--limit", type=int, default=10)
+    parser.add_argument("--min-turnover", type=Decimal, default=Decimal("1000000"))
+    parser.add_argument("--max-spread-bps", type=Decimal, default=Decimal("12"))
+    parser.add_argument("--minimum-score", type=int, default=75)
+    parser.add_argument("--minimum-volume-ratio", type=Decimal, default=Decimal("1.5"))
+    args = parser.parse_args()
+    client = BybitPublicClient()  # Official Bybit Demo public market-data host.
+    rows = scan_bybit(
+        client, limit=args.limit, minimum_turnover=args.min_turnover,
+        maximum_spread_bps=args.max_spread_bps, minimum_score=args.minimum_score,
+        minimum_volume_ratio=args.minimum_volume_ratio,
+    )
+    print("BYBIT DEMO MARKET SCAN — PUBLIC DATA ONLY / NO ORDERS")
+    print(f"Candidates: {len(rows)}")
+    for row in rows:
+        if row.signal:
+            print(f"{row.symbol} {row.signal.direction} score={row.signal.score} "
+                  f"price={row.last_price} turnover24h={row.turnover_24h:.0f} "
+                  f"spread={row.spread_bps:.2f}bps volume={row.signal.volume_ratio:.2f}x")
+        else:
+            print(f"{row.symbol} NO_SIGNAL ({','.join(row.rejection)})")
+    count = sum(row.signal is not None for row in rows)
+    print(f"Qualified signals: {count}; execution: DISABLED")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
