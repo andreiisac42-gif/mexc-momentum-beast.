@@ -25,6 +25,53 @@ from mexc_beast.exchange.bybit_public import BybitPublicClient
 D = Decimal
 DEFAULT_STATE = Path("reports/bybit_demo_risk_state.json")
 
+DEFAULT_POSITION_STATE = Path("reports/bybit_demo_position_state.json")
+
+
+def load_position_state(path: Path) -> tuple[dict[str, str], set[str]]:
+    """Restore only positions explicitly recorded as opened by this bot."""
+    if not path.exists():
+        return {}, set()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict) or data.get("schema_version") != 1:
+            raise ValueError("Unsupported position-state schema")
+        owned, armed = data.get("owned_directions"), data.get("trailing_armed")
+        if not isinstance(owned, dict) or not isinstance(armed, list):
+            raise ValueError("Malformed position-state fields")
+        for symbol, direction in owned.items():
+            if (not isinstance(symbol, str) or not symbol.endswith("USDT")
+                    or not symbol[:-4].isalnum() or direction not in {"LONG", "SHORT"}):
+                raise ValueError("Invalid owned-position record")
+        if any(not isinstance(symbol, str) for symbol in armed) or not set(armed).issubset(owned):
+            raise ValueError("Invalid trailing-state record")
+        return dict(owned), set(armed)
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        raise ValueError("Demo position state is corrupt; refusing to manage or enter") from exc
+
+
+def persist_position_state(path: Path, owned: dict[str, str], armed: set[str]) -> None:
+    """Atomically persist bot ownership so trailing management survives restarts."""
+    if not armed.issubset(owned.keys()):
+        raise ValueError("Trailing state references an unowned position")
+    for symbol, direction in owned.items():
+        if (not symbol.endswith("USDT") or not symbol[:-4].isalnum()
+                or direction not in {"LONG", "SHORT"}):
+            raise ValueError("Invalid owned-position state")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = json.dumps({"schema_version": 1, "owned_directions": dict(sorted(owned.items())),
+                          "trailing_armed": sorted(armed)}, sort_keys=True)
+    fd, temp_name = tempfile.mkstemp(prefix=path.name + ".", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp_name, path)
+    finally:
+        if os.path.exists(temp_name):
+            os.unlink(temp_name)
+
 # Explicit Demo-only limits. Never inherit the much looser PAPER profile.
 DEMO_RISK_CONFIG = DemoRiskConfig(
     risk_per_trade=D("0.0025"),
@@ -129,6 +176,14 @@ def manage_owned_demo_positions(
         expected_side = "Buy" if direction == "LONG" else "Sell"
         if str(position.get("side", "")) != expected_side:
             faults.append(f"{symbol}: live side differs from owned entry; management skipped")
+            continue
+        try:
+            existing_trailing = D(str(position.get("trailingStop", "0")))
+        except (ValueError, TypeError):
+            faults.append(f"{symbol}: invalid exchange trailing-stop state")
+            continue
+        if existing_trailing.is_finite() and existing_trailing > 0:
+            trailing_armed.add(symbol)
             continue
         if symbol in trailing_armed:
             continue
@@ -294,7 +349,8 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
               ledger: DemoRiskLedger, *, enable_orders: bool,
               blocked_symbols: set[str] | None = None,
               owned_directions: dict[str, str] | None = None,
-              trailing_armed: set[str] | None = None) -> int:
+              trailing_armed: set[str] | None = None,
+              position_state_path: Path = DEFAULT_POSITION_STATE) -> int:
     instruments = {item.symbol: item for item in public.get_instruments()}
     owned_directions = owned_directions if owned_directions is not None else {}
     trailing_armed = trailing_armed if trailing_armed is not None else set()
@@ -312,6 +368,7 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
     management_faults = manage_owned_demo_positions(
         private, positions, rows, instruments, owned_directions, trailing_armed,
     )
+    persist_position_state(position_state_path, owned_directions, trailing_armed)
     if management_faults:
         print("POSITION MANAGEMENT FAULT: new entries blocked.")
         for fault in management_faults:
@@ -452,6 +509,7 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
                 print(f"POST-ENTRY PROTECTION AUDIT PASS {row.symbol}: "
                       "live position has active MarkPrice SL and TP.")
                 owned_directions[row.symbol] = plan.direction
+                persist_position_state(position_state_path, owned_directions, trailing_armed)
         except (OSError, ValueError, RuntimeError) as exc:
             print(f"ORDER/PROTECTION AUDIT UNCERTAIN {row.symbol}: {exc}; "
                   "no further entries this cycle.")
@@ -472,6 +530,7 @@ def main() -> int:
     parser.add_argument("--history-symbol", help="Optional USDT linear symbol, e.g. BTCUSDT")
     parser.add_argument("--history-limit", type=int, default=50)
     parser.add_argument("--state-file", type=Path, default=DEFAULT_STATE)
+    parser.add_argument("--position-state-file", type=Path, default=DEFAULT_POSITION_STATE)
     args = parser.parse_args()
     if args.duration_seconds < 1 or args.interval_seconds < 5:
         parser.error("duration must be positive and interval must be at least 5 seconds")
@@ -583,17 +642,17 @@ def main() -> int:
     public = BybitPublicClient()
     private = BybitDemoExecutionClient.from_env_file()
     ledger = DemoRiskLedger(args.state_file)
+    owned_directions, trailing_armed = load_position_state(args.position_state_file)
     deadline = time.monotonic() + args.duration_seconds
     cycles = 0
     blocked_symbols: set[str] = set()
-    owned_directions: dict[str, str] = {}
-    trailing_armed: set[str] = set()
     while time.monotonic() < deadline:
         try:
             run_cycle(public, private, ledger, enable_orders=enabled,
                       blocked_symbols=blocked_symbols,
                       owned_directions=owned_directions,
-                      trailing_armed=trailing_armed)
+                      trailing_armed=trailing_armed,
+                      position_state_path=args.position_state_file)
         except (OSError, ValueError, RuntimeError) as exc:
             # Fail closed for this cycle; never retry an ambiguous order POST.
             print(f"CYCLE ERROR (no blind order retry): {type(exc).__name__}: {exc}")
