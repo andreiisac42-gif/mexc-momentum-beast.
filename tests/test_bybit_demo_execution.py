@@ -64,6 +64,17 @@ class BybitDemoExecutionClientTests(unittest.TestCase):
         self.assertEqual(result, expected)
         self.assertEqual(request.call_args.args[2]["orderId"], "demo-order")
 
+    def test_get_order_status_falls_back_to_exact_history_order_id(self):
+        expected = {"orderId": "close-order", "symbol": "BTCUSDT",
+                    "orderStatus": "Filled", "cumExecQty": "0.01"}
+        with patch.object(self.client, "_request",
+                          side_effect=[{"list": []}, {"list": [expected]}]) as request:
+            result = self.client.get_order_status("BTCUSDT", "close-order")
+        self.assertEqual(result, expected)
+        self.assertEqual(request.call_count, 2)
+        self.assertEqual(request.call_args_list[1].args[1], "/v5/order/history")
+        self.assertEqual(request.call_args_list[1].args[2]["orderId"], "close-order")
+
     def test_order_link_reconciliation_checks_realtime_then_history(self):
         expected = {"orderLinkId": "beast-restart-1", "orderStatus": "Filled",
                     "cumExecQty": "0.01"}
