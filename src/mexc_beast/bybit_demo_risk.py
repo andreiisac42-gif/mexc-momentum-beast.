@@ -90,6 +90,16 @@ def build_demo_order_plan(
         return _rejected(symbol, direction, "NON_POSITIVE_INPUT")
     if not 1 <= config.max_leverage <= 3:
         return _rejected(symbol, direction, "LEVERAGE_CAP_MUST_BE_1_TO_3")
+    if (
+        config.risk_per_trade > Decimal("0.0025")
+        or config.max_notional_equity_fraction > Decimal("0.50")
+        or config.max_margin_equity_fraction > Decimal("0.20")
+        or config.minimum_reward_risk < Decimal("1.5")
+        or config.max_daily_loss_pct > Decimal("3")
+        or config.max_drawdown_pct > Decimal("5")
+        or config.max_open_positions > 2
+    ):
+        return _rejected(symbol, direction, "CONFIG_EXCEEDS_HARD_RISK_LIMITS")
     if not 1 <= config.minimum_score <= 100 or not 1 <= score <= 100:
         return _rejected(symbol, direction, "INVALID_SIGNAL_SCORE")
     if score < config.minimum_score:
