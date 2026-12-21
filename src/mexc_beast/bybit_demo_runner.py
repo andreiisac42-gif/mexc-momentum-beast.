@@ -751,6 +751,9 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
                 f"regime_atr_pct={diag.get('REGIME_ATR_PCT', 'UNKNOWN')} "
                 f"regime_bias={diag.get('REGIME_BIAS', 'UNKNOWN')} "
                 f"regime_conf={row.regime_confidence:.2f} "
+                f"minute_atr_pct={row.atr_pct:.4f} "
+                f"stop_distance_pct={(row.atr_pct * D('1.5')):.4f} "
+                f"target_distance_pct={(row.atr_pct * D('2.7')):.4f} "
                 f"chart={row.chart_alignment}/3"
             )
             continue
