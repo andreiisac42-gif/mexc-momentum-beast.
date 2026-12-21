@@ -74,6 +74,7 @@ def build_demo_order_plan(
     atr_pct: Decimal = Decimal("1"),
     regime_confidence: Decimal = ONE,
     chart_alignment: int = 3,
+    max_notional_override: Optional[Decimal] = None,
     config: DemoRiskConfig = DemoRiskConfig(),
 ) -> DemoOrderPlan:
     """Build a bounded proposal; never sends an order to an exchange."""
@@ -163,6 +164,11 @@ def build_demo_order_plan(
         equity * config.max_notional_equity_fraction,
         portfolio_notional_remaining,
     )
+    if max_notional_override is not None:
+        if (not max_notional_override.is_finite()
+                or max_notional_override <= ZERO):
+            return _rejected(symbol, direction, "INVALID_CONTRACT_NOTIONAL_CAP")
+        max_notional = min(max_notional, max_notional_override)
     if max_notional <= ZERO:
         return _rejected(symbol, direction, "PORTFOLIO_NOTIONAL_LIMIT_REACHED")
     margin_budget = min(
