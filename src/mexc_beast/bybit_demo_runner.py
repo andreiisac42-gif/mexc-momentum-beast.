@@ -393,6 +393,7 @@ class DemoRiskLedger:
             legacy_peak_unverified = bool(
                 data.get("legacy_peak_equity_usd") is not None
                 and data.get("migration_note")
+                and not data.get("daily_baseline_verified", False)
             )
             if version < 2 or legacy_peak_unverified:
                 # Legacy state never proved the denomination of its peak.
