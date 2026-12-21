@@ -132,7 +132,8 @@ DEMO_RISK_CONFIG = DemoRiskConfig(
     max_margin_equity_fraction=D("0.20"),
     minimum_reward_risk=D("1.5"),
     minimum_score=75,
-    max_open_positions=2,
+    max_open_positions=10,
+    max_total_notional_equity_fraction=D("2.0"),
     max_daily_loss_pct=D("3"),
     enforce_daily_loss_stop=False,
     max_drawdown_pct=D("5"),
@@ -588,15 +589,10 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
     )
     # Recovery sizing follows actual equity drawdown from the persisted peak.
     # Base risk is scaled from 0.25% to at most 0.50%; the 5% drawdown stop remains active.
-    recovery_multiplier = (D("2.0") if drawdown >= D("1.0") else
-                          D("1.5") if drawdown >= D("0.5") else D("1.0"))
-    config = replace(DEMO_RISK_CONFIG, recovery_multiplier=recovery_multiplier)
-    recovery_label = ("AGGRESSIVE_2X" if recovery_multiplier == D("2.0") else
-                      "RECOVERY_1.5X" if recovery_multiplier == D("1.5") else "BASE")
-    effective_risk_pct = config.risk_per_trade * config.recovery_multiplier * D("100")
-    base_risk_pct = config.risk_per_trade * D("100")
-    print(f"RECOVERY MODE={recovery_label} risk_per_trade={effective_risk_pct:.3f}% "
-          f"(base={base_risk_pct:.3f}%; hard cap=0.50%)")
+    # No loss-chasing/martingale: every entry uses the same 0.25% risk budget.
+    config = replace(DEMO_RISK_CONFIG, recovery_multiplier=D("1"))
+    print("POSITION RISK: fixed 0.25% per trade; no martingale or loss-recovery multiplier; "
+          "max 10 positions; aggregate gross exposure <= 2.0x USDT equity.")
     session_start = ledger.session_start_equity or usdt_equity
     session_pnl = usdt_equity - session_start
     session_pct = session_pnl / session_start * D("100")
@@ -636,6 +632,27 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
     active_symbols = position_symbols | pending_symbols | durable_pending_symbols | blocked_symbols
     pending_slots = len((pending_symbols | durable_pending_symbols) - position_symbols)
     reserved_slots = len(positions) + pending_slots
+    total_open_notional = D("0")
+    try:
+        for position in positions:
+            size = D(str(position.get("size", "0")))
+            price = D(str(position.get("markPrice") or position.get("avgPrice") or "0"))
+            if not size.is_finite() or not price.is_finite() or size < 0 or price < 0:
+                raise ValueError("invalid live exposure fields")
+            total_open_notional += size * price
+        for order in open_orders:
+            qty = D(str(order.get("qty", "0")))
+            price = D(str(order.get("price", "0")))
+            if not qty.is_finite() or not price.is_finite() or qty < 0 or price < 0:
+                raise ValueError("invalid pending exposure fields")
+            total_open_notional += (qty * price if price > 0 else usdt_equity * D("0.50"))
+        # Durable intents not visible in realtime orders reserve one full per-trade cap.
+        for symbol in durable_pending_symbols - pending_symbols:
+            if symbol not in position_symbols:
+                total_open_notional += usdt_equity * D("0.50")
+    except (ValueError, TypeError):
+        print("EXPOSURE AUDIT INVALID: new entries blocked.")
+        return 0
     if open_orders:
         print(f"Pending entry orders={len(open_orders)} across {len(pending_symbols)} symbols; "
               "protective TP/SL orders are excluded.")
@@ -656,6 +673,7 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
             row, instrument, equity=usdt_equity,
             available_balance=usdt_available,
             open_positions=reserved_slots + opened,
+            total_open_notional=total_open_notional,
             daily_loss_pct=daily_loss, drawdown_pct=drawdown,
             config=config,
         )
@@ -874,7 +892,7 @@ def main() -> int:
     print("Endpoint pinned to https://api-demo.bybit.com")
     print("Orders: ENABLED (Demo only)" if enabled else "Orders: DISABLED (plan-only)")
     print("Adaptive leverage: 0x / 10x / 15x / 20x / 30x / 50x / 80x / 100x, capped per contract")
-    print("Adaptive recovery risk: 0.25% to 0.50% per trade; max 2 positions; daily stop OFF; drawdown stop 5%")
+    print("Risk: fixed 0.25% per trade; max 10 positions; aggregate exposure <=2.0x equity; no martingale; daily stop OFF; drawdown stop 5%")
     print("Every entry includes exchange-side MarkPrice SL/TP.")
     print("Early exit: estimated net profit >= 0.05 USDT after account taker fees and 2 bps slippage reserve.")
     public = BybitPublicClient()
