@@ -52,6 +52,13 @@ class DemoRiskLedgerCurrencyTests(unittest.TestCase):
             self.assertEqual(daily_loss, D("0"))
             self.assertEqual(drawdown, D("0"))
             self.assertEqual(ledger.data["peak_equity"], "48616.36802583")
+            restarted = DemoRiskLedger(path)
+            _, later_drawdown = restarted.update(
+                D("48000"), account_equity_usd=D("144000")
+            )
+            self.assertEqual(restarted.data["peak_equity"], "48616.36802583")
+            self.assertGreater(later_drawdown, D("0"))
+
     def test_ambiguous_legacy_peak_is_reinitialized_for_drawdown(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "risk.json"
