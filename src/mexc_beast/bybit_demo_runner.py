@@ -501,6 +501,7 @@ def _confirmed_position_reversal(row, direction: str) -> bool:
 
 
 def run_position_management_cycle(
+    public: BybitPublicClient,
     private: BybitDemoExecutionClient,
     owned_directions: dict[str, str],
     trailing_armed: set[str],
@@ -510,7 +511,7 @@ def run_position_management_cycle(
     *,
     enable_orders: bool,
 ) -> None:
-    """Refresh exchange MarkPrice and manage open positions between full scans."""
+    """Refresh positions and four-timeframe reversal evidence between entry scans."""
     positions = private.get_positions()
     active_protective = private.get_active_protective_orders()
     protection_faults = audit_position_protection(positions, active_protective)
@@ -521,18 +522,21 @@ def run_position_management_cycle(
         return
     if not owned_directions:
         return
+    # Fetch fresh candles only for bot-owned symbols plus one liquid reference symbol.
+    # limit=1 prevents a full 40-symbol scan on every position-management tick.
+    rows = scan_bybit(public, limit=1, watch_symbols=set(owned_directions))
     faults = manage_fee_aware_profit_exits(
         private, positions, owned_directions, trailing_armed,
         position_state_path, dry_run=not enable_orders,
         profit_lock_state=profit_lock_state,
         profit_lock_state_path=profit_lock_state_path,
-        rows=(),
+        rows=rows,
     )
     if faults:
         print("FAST POSITION CHECK FAULT: " + " | ".join(faults))
     else:
         print(f"FAST POSITION CHECK: refreshed {len(positions)} exchange positions; "
-              "net-profit peaks updated from current MarkPrice.")
+              f"fresh reversal evidence for {len(rows)} symbols; net-profit peaks updated.")
 
 
 class DemoRiskLedger:
@@ -1199,7 +1203,7 @@ def main() -> int:
         else:
             try:
                 run_position_management_cycle(
-                    private, owned_directions, trailing_armed,
+                    public, private, owned_directions, trailing_armed,
                     args.position_state_file, profit_lock_state,
                     args.profit_lock_state_file, enable_orders=enabled,
                 )
