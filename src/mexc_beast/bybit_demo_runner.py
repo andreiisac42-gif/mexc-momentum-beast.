@@ -26,7 +26,7 @@ from mexc_beast.bybit_demo_profit_exit import (
 )
 from mexc_beast.bybit_demo_profit_lock import evaluate_profit_lock
 from mexc_beast.bybit_demo_learning import (
-    DEFAULT_LEARNING_STATE, adaptive_risk_profile, build_learning_report, record_verified_outcome,
+    DEFAULT_LEARNING_STATE, DEFAULT_PENDING_CLOSES, adaptive_risk_profile, build_learning_report,\n    queue_pending_close, record_verified_outcome, remove_pending_close,
 )
 from mexc_beast.bybit_scan import scan_bybit
 from mexc_beast.exchange.bybit_public import BybitPublicClient
@@ -420,59 +420,15 @@ def manage_fee_aware_profit_exits(
         persist_position_state(position_state_path, owned_directions, trailing_armed)
         persist_profit_lock_state(profit_lock_state_path, lock_state)
         try:
-            history = private.get_closed_pnl_history(symbol=symbol, limit=5)
-            matching_history = [
-                item for item in history
-                if str(item.get("orderId", "")) == order_id
-            ]
-            if matching_history:
-                latest = max(
-                    matching_history,
-                    key=lambda item: str(item.get("updatedTime", item.get("createdTime", ""))),
-                )
-                closed_pnl = latest.get("closedPnl")
-                learning_fields = {
-                    "closedSize": latest.get("closedSize"),
-                    "avgEntryPrice": latest.get("avgEntryPrice"),
-                    "avgExitPrice": latest.get("avgExitPrice"),
-                    "updatedTime": latest.get("updatedTime") or latest.get("createdTime"),
-                    "closedPnl": closed_pnl,
-                }
-                if all(value not in (None, "") for value in learning_fields.values()):
-                    try:
-                        learning = record_verified_outcome(
-                            DEFAULT_LEARNING_STATE,
-                            symbol=symbol, direction=direction,
-                            quantity=str(learning_fields["closedSize"]),
-                            entry_price=str(learning_fields["avgEntryPrice"]),
-                            exit_price=str(learning_fields["avgExitPrice"]),
-                            closed_pnl=str(learning_fields["closedPnl"]),
-                            updated_time=str(learning_fields["updatedTime"]),
-                            exit_reason=exit_reason,
-                        )
-                        print(
-                            f"LEARNING OUTCOME {symbol} {direction}: recorded={learning['recorded']} "
-                            f"duplicate={learning['duplicate']} sample={learning['sample_size']} "
-                            f"wins={learning['wins']} losses={learning['losses']} "
-                            f"symbol_side_net={learning['net_closed_pnl']} "
-                            f"consecutive_losses={learning['consecutive_losses']}"
-                        )
-                    except (OSError, ValueError, TypeError) as learning_error:
-                        print(f"LEARNING JOURNAL ERROR {symbol}: {learning_error}")
-                else:
-                    print(f"LEARNING DEFERRED {symbol}: matching close row lacks exact size/prices/PnL/time.")
-                print(
-                    f"CLOSE VERIFIED {symbol}: exchange_closedPnl={closed_pnl or 'pending'} "
-                    f"openFee={latest.get('openFee', '?')} closeFee={latest.get('closeFee', '?')} "
-                    f"fundingFee={latest.get('fundingFee', '?')} orderId={order_id}"
-                )
-            else:
-                print(
-                    f"CLOSE VERIFIED {symbol}: position is flat; no closed-PnL record "
-                    f"matching close orderId={order_id}; learning deferred."
-                )
-        except (OSError, ValueError, RuntimeError) as exc:
-            print(f"CLOSE VERIFIED {symbol}: position is flat; closed-PnL history pending ({exc}).")
+            queue_pending_close(
+                DEFAULT_PENDING_CLOSES, order_id=order_id, symbol=symbol,
+                direction=direction, exit_reason=exit_reason,
+            )
+            reconcile_pending_learning_outcomes(private)
+            print(f"CLOSE VERIFIED {symbol}: reduce-only close confirmed; learning reconciliation queued.")
+        except (OSError, ValueError, RuntimeError, TypeError) as exc:
+            faults.append(f"{symbol}: close verified but learning reconciliation is pending: {exc}")
+            print(f"LEARNING RECONCILIATION PENDING {symbol}: {exc}")
     # Discard peak records only after the exchange confirms the position is no longer live.
     for key in list(lock_state):
         if key not in live_keys and key.split(":", 1)[0] not in owned_directions:
@@ -747,6 +703,46 @@ def remaining_demo_order_budget(max_demo_orders: int, submitted_attempts: int) -
     return None if max_demo_orders == 0 else max(0, max_demo_orders - submitted_attempts)
 
 
+
+def reconcile_pending_learning_outcomes(private: BybitDemoExecutionClient) -> int:
+    """Retry delayed Bybit closed-PnL history by exact close order ID."""
+    pending = _load_pending_closes(DEFAULT_PENDING_CLOSES)
+    for item in list(pending):
+        history = private.get_closed_pnl_history(symbol=item["symbol"], limit=50)
+        matches = [
+            row for row in history
+            if isinstance(row, dict) and str(row.get("orderId", "")) == item["order_id"]
+        ]
+        if not matches:
+            continue
+        latest = max(
+            matches,
+            key=lambda row: str(row.get("updatedTime") or row.get("createdTime") or ""),
+        )
+        fields = (
+            latest.get("closedSize"), latest.get("avgEntryPrice"),
+            latest.get("avgExitPrice"), latest.get("updatedTime") or latest.get("createdTime"),
+            latest.get("closedPnl"),
+        )
+        if any(value in (None, "") for value in fields):
+            continue
+        result = record_verified_outcome(
+            DEFAULT_LEARNING_STATE,
+            symbol=item["symbol"], direction=item["direction"],
+            quantity=str(fields[0]), entry_price=str(fields[1]),
+            exit_price=str(fields[2]), updated_time=str(fields[3]),
+            closed_pnl=str(fields[4]), exit_reason=item["exit_reason"],
+        )
+        remove_pending_close(DEFAULT_PENDING_CLOSES, item["order_id"])
+        print(
+            f"LEARNING OUTCOME {item['symbol']} {item['direction']}: "
+            f"recorded={result['recorded']} duplicate={result['duplicate']} "
+            f"net_closed_pnl={result['net_closed_pnl']} "
+            f"consecutive_losses={result['consecutive_losses']} "
+            f"close_order_id={item['order_id']}"
+        )
+    return len(_load_pending_closes(DEFAULT_PENDING_CLOSES))
+
 def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
               ledger: DemoRiskLedger, *, enable_orders: bool,
               max_new_orders: int | None = None,
@@ -881,6 +877,15 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
         print("PROFIT EXIT FAULT: new entries blocked until close state is reconciled.")
         for fault in profit_exit_faults:
             print(f"PROFIT EXIT: {fault}")
+        return 0
+    try:
+        pending_learning = reconcile_pending_learning_outcomes(private)
+    except (OSError, ValueError, RuntimeError, TypeError) as exc:
+        print(f"LEARNING RECONCILIATION ERROR: {exc}; new entries blocked.")
+        return 0
+    if pending_learning:
+        print(f"LEARNING RECONCILIATION: {pending_learning} verified close outcome(s) still pending; "
+              "new entries blocked until Bybit history confirms them.")
         return 0
     # USDT linear contracts must be sized from USDT equity, not the
     # account-wide USD-equivalent total (which may include other coins).
