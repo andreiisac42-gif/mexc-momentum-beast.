@@ -28,7 +28,7 @@ class BybitScanTests(unittest.TestCase):
         ]
         with patch("mexc_beast.bybit_scan.evaluate_momentum",
                    return_value=MomentumEvaluation(None, ("NO_SIGNAL",))):
-            rows = scan_bybit(client, now_seconds=1_800_000_000)
+            rows = scan_bybit(client, now_seconds=1_800_000_000,\n                              fetch_klines=lambda *args: [])
         self.assertEqual([row.symbol for row in rows], ["BTCUSDT"])
 
     def test_invalid_limit_is_rejected(self):
