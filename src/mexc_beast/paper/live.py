@@ -3,7 +3,7 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass, replace
 from decimal import Decimal, InvalidOperation
-from typing import Any
+from typing import Any, Callable
 
 from mexc_beast.exchange.mexc.contract_specs import ContractSpecError, MexcContractSpec
 from mexc_beast.exchange.mexc.public_client import MexcPublicAPIError
@@ -132,6 +132,7 @@ def run_paper_cycle(
     aggressive_mode: bool = False,
     manage_existing_positions: bool = True,
     funding_poll_interval_seconds: float = 0.0,
+    book_provider: Callable[[str, int], OrderBook | None] | None = None,
 ) -> PaperCycleResult:
     """Run one bounded public MEXC scan, settle funding, manage exits, then enter.
 
@@ -243,10 +244,12 @@ def run_paper_cycle(
             if raw_spec is None:
                 raise ContractSpecError("MEXC_CONTRACT_SPEC_NOT_FOUND")
             contract_spec = MexcContractSpec.from_payload(raw_spec)
-            snapshot = client.get_order_book_depth(item.symbol, limit=1000)
             quote_now_ms = max(scan_finished_ms, int(time.time() * 1000))
-            book = OrderBook(item.symbol)
-            book.load_snapshot(snapshot, received_at_ms=quote_now_ms)
+            book = book_provider(item.symbol, quote_now_ms) if book_provider is not None else None
+            if book is None or not book.is_fresh(quote_now_ms):
+                snapshot = client.get_order_book_depth(item.symbol, limit=1000)
+                book = OrderBook(item.symbol)
+                book.load_snapshot(snapshot, received_at_ms=quote_now_ms)
             metrics = calculate_order_flow(book, now_ms=quote_now_ms)
             quote = build_execution_quote(book, contract_spec, now_ms=quote_now_ms)
             decision = engine.evaluate_entry(
