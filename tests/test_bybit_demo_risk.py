@@ -112,7 +112,7 @@ class BybitDemoRiskPlannerTests(unittest.TestCase):
         self.assertEqual(config.max_open_positions, 10)
         self.assertEqual(config.max_total_notional_equity_fraction, D("2.0"))
         self.assertEqual(config.max_daily_loss_pct, D("3"))
-        self.assertTrue(config.enforce_daily_loss_stop)
+        self.assertFalse(config.enforce_daily_loss_stop)
         self.assertEqual(config.max_drawdown_pct, D("5"))
 
 
