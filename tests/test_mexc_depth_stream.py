@@ -2,7 +2,8 @@ import unittest
 from unittest.mock import Mock
 
 from mexc_beast.exchange.mexc.public_client import MexcPublicClient, MexcPublicAPIError
-from mexc_beast.exchange.mexc.depth_stream import MexcDepthStream
+from mexc_beast.exchange.mexc.depth_stream import MexcDepthBookFeed, MexcDepthStream
+from mexc_beast.market.order_book import OrderBook
 
 
 class MexcDepthSnapshotTests(unittest.TestCase):
@@ -72,6 +73,33 @@ class MexcDepthStreamConfigTests(unittest.TestCase):
         self.assertEqual(client._depth_cooldown_until, 108.0)
         self.assertEqual(client._depth_next_request, 108.0)
 
+
+class MexcDepthBookFeedTests(unittest.TestCase):
+    def _book(self, received_ms=1_700_000_000_000):
+        book = OrderBook('BTC_USDT', stale_after_ms=2_000)
+        book.load_snapshot({
+            'symbol': 'BTC_USDT',
+            'data': {
+                'version': 10, 'timestamp': received_ms,
+                'bids': [[100, 2]], 'asks': [[101, 3]],
+            },
+        }, received_at_ms=received_ms)
+        return book
+
+    def test_returns_only_fresh_detached_book_copy(self):
+        feed = MexcDepthBookFeed(MexcPublicClient('https://api.mexc.com'))
+        feed._store_book(self._book())
+        first = feed.get_book('BTC_USDT', now_ms=1_700_000_000_500)
+        self.assertIsNotNone(first)
+        first.bids.clear()
+        second = feed.get_book('BTC_USDT', now_ms=1_700_000_000_500)
+        self.assertIsNotNone(second)
+        self.assertTrue(second.bids)
+        self.assertIsNone(feed.get_book('BTC_USDT', now_ms=1_700_000_003_000))
+
+    def test_missing_symbol_returns_none(self):
+        feed = MexcDepthBookFeed(MexcPublicClient('https://api.mexc.com'))
+        self.assertIsNone(feed.get_book('ETH_USDT', now_ms=1_700_000_000_500))
 
 if __name__ == "__main__":
     unittest.main()
