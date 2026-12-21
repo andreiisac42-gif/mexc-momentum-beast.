@@ -1,0 +1,98 @@
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from mexc_beast.bybit_demo_runner import manage_fee_aware_profit_exits
+
+
+def exit_decision():
+    return (
+        {"peak_net_profit": "1", "armed": "true"},
+        SimpleNamespace(
+            action="EXIT", reason="REVERSAL_EXIT",
+            current_net_profit=-1, peak_net_profit=1,
+            exit_floor=0, armed=True,
+        ),
+    )
+
+
+class FakePrivate:
+    def __init__(self, fresh_positions, after_close=None, response=None):
+        self.fresh_positions = fresh_positions
+        self.after_close = after_close if after_close is not None else []
+        self.response = response if response is not None else {"orderId": "close-1"}
+        self.closed = []
+        self.position_reads = 0
+
+    def get_taker_fee_rate(self, symbol):
+        return 0.0006
+
+    def get_positions(self, symbol=None):
+        self.position_reads += 1
+        return self.fresh_positions if self.position_reads == 1 else self.after_close
+
+    def close_position_market(self, position):
+        self.closed.append(dict(position))
+        return self.response
+
+    def get_closed_pnl_history(self, *, symbol, limit):
+        return []
+
+
+class CloseReconciliationTests(unittest.TestCase):
+    def setUp(self):
+        self.snapshot = {
+            "symbol": "BTCUSDT", "side": "Buy", "size": "0.20",
+            "markPrice": "101", "avgPrice": "100", "positionIdx": 0,
+            "unrealisedPnl": "-0.5",
+        }
+
+    def run_exit(self, private, owned, directory):
+        path = Path(directory)
+        with patch("mexc_beast.bybit_demo_runner.estimate_net_profit", return_value=SimpleNamespace(
+            estimated_net_pnl=-1, gross_unrealised_pnl=-0.5,
+            estimated_entry_fee=0.1, estimated_exit_fee=0.1,
+            slippage_reserve=0.1,
+        )), patch("mexc_beast.bybit_demo_runner.evaluate_profit_lock", side_effect=exit_decision):
+            return manage_fee_aware_profit_exits(
+                private, [self.snapshot], owned, set(),
+                path / "positions.json",
+                profit_lock_state={}, profit_lock_state_path=path / "profit.json",
+                rows=(),
+            )
+
+    def test_close_uses_fresh_exact_position_not_stale_scan_size(self):
+        fresh = {**self.snapshot, "size": "0.07"}
+        private = FakePrivate([fresh], [])
+        owned = {"BTCUSDT": "LONG"}
+        with tempfile.TemporaryDirectory() as directory:
+            faults = self.run_exit(private, owned, directory)
+        self.assertEqual(faults, [])
+        self.assertEqual(private.closed[0]["size"], "0.07")
+        self.assertEqual(owned, {})
+
+    def test_does_not_close_other_hedge_leg_when_owned_leg_is_already_flat(self):
+        other_leg = {**self.snapshot, "side": "Sell", "positionIdx": 2, "size": "0.03"}
+        private = FakePrivate([other_leg], [other_leg])
+        owned = {"BTCUSDT": "LONG"}
+        with tempfile.TemporaryDirectory() as directory:
+            faults = self.run_exit(private, owned, directory)
+        self.assertEqual(faults, [])
+        self.assertEqual(private.closed, [])
+        self.assertEqual(owned, {})
+
+    def test_missing_order_id_is_uncertain_and_never_retried(self):
+        fresh = {**self.snapshot, "size": "0.07"}
+        private = FakePrivate([fresh], [], response={})
+        owned = {"BTCUSDT": "LONG"}
+        with tempfile.TemporaryDirectory() as directory:
+            faults = self.run_exit(private, owned, directory)
+        self.assertEqual(len(private.closed), 1)
+        self.assertTrue(any("no verifiable orderId" in fault for fault in faults))
+        self.assertEqual(owned, {"BTCUSDT": "LONG"})
+
+
+if __name__ == "__main__":
+    unittest.main()
