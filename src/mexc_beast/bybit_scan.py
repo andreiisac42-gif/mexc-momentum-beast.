@@ -108,7 +108,7 @@ def scan_bybit(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Bybit Demo four-timeframe LONG/SHORT scanner")
-    parser.add_argument("--limit", type=int, default=10)
+    parser.add_argument("--limit", type=int, default=20)
     parser.add_argument("--min-turnover", type=Decimal, default=Decimal("1000000"))
     parser.add_argument("--max-spread-bps", type=Decimal, default=Decimal("12"))
     parser.add_argument("--minimum-score", type=int, default=75)
