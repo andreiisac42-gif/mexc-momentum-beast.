@@ -1,5 +1,7 @@
 import unittest
 from decimal import Decimal
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from mexc_beast.market.candles import Candle
 from mexc_beast.strategies.multitimeframe import evaluate_chart_reversal, evaluate_momentum
@@ -68,6 +70,49 @@ class MultiTimeframeMomentumTests(unittest.TestCase):
         )
         self.assertIsNotNone(result.signal)
         self.assertEqual(result.signal.direction, "SHORT")
+
+    def test_strong_opposing_higher_timeframe_regime_blocks_entry(self):
+        rows = {
+            interval: make_rows(interval, "up", count=60, volume_spike=True)
+            for interval in STEPS
+        }
+        regime = SimpleNamespace(
+            name="TREND_DOWN", directional_bias="SHORT", confidence=80,
+            atr_pct=Decimal("0.5"),
+        )
+        with patch(
+            "mexc_beast.strategies.multitimeframe.assess_market_regime",
+            return_value=regime,
+        ), patch(
+            "mexc_beast.strategies.multitimeframe._chart_context",
+            return_value=(("CHART_ALIGNMENT_3_OF_3",), 3),
+        ):
+            result = evaluate_momentum(SYMBOL, rows, now_seconds=NOW)
+        self.assertIsNone(result.signal)
+        self.assertEqual(
+            result.rejection_reasons,
+            ("STRONG_HIGHER_TIMEFRAME_TREND_OPPOSES_SIGNAL",),
+        )
+
+    def test_regime_confidence_is_normalized_to_zero_to_one(self):
+        rows = {
+            interval: make_rows(interval, "up", count=60, volume_spike=True)
+            for interval in STEPS
+        }
+        regime = SimpleNamespace(
+            name="TREND_UP", directional_bias="LONG", confidence=80,
+            atr_pct=Decimal("0.5"),
+        )
+        with patch(
+            "mexc_beast.strategies.multitimeframe.assess_market_regime",
+            return_value=regime,
+        ), patch(
+            "mexc_beast.strategies.multitimeframe._chart_context",
+            return_value=(("CHART_ALIGNMENT_3_OF_3",), 3),
+        ):
+            result = evaluate_momentum(SYMBOL, rows, now_seconds=NOW)
+        self.assertIsNotNone(result.signal)
+        self.assertIn("REGIME_CONFIDENCE=0.8", result.signal.chart_diagnostics)
 
     def test_timeframe_divergence_is_rejected(self):
         rows = dataset()
