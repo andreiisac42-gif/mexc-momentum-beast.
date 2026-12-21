@@ -1268,48 +1268,48 @@ def main() -> int:
     next_full_scan = time.monotonic()
     try:
         while deadline is None or time.monotonic() < deadline:
-        now = time.monotonic()
-        if now >= next_full_scan:
-            if enabled and args.max_demo_orders > 0 and demo_order_attempts >= args.max_demo_orders:
-                print(f"DEMO ORDER LIMIT REACHED: {demo_order_attempts}/{args.max_demo_orders}; continuing position management only.")
-                next_full_scan = time.monotonic() + args.interval_seconds
+            now = time.monotonic()
+            if now >= next_full_scan:
+                if enabled and args.max_demo_orders > 0 and demo_order_attempts >= args.max_demo_orders:
+                    print(f"DEMO ORDER LIMIT REACHED: {demo_order_attempts}/{args.max_demo_orders}; continuing position management only.")
+                    next_full_scan = time.monotonic() + args.interval_seconds
+                else:
+                    try:
+                        attempted = run_cycle(public, private, ledger, enable_orders=enabled,
+                              max_new_orders=(remaining_demo_order_budget(args.max_demo_orders, demo_order_attempts)
+                                              if enabled and args.max_demo_orders > 0 else None),
+                              max_demo_notional_usdt=args.max_demo_notional_usdt,
+                              blocked_symbols=blocked_symbols,
+                              owned_directions=owned_directions,
+                              trailing_armed=trailing_armed,
+                              position_state_path=args.position_state_file,
+                              pending_entries=pending_entries,
+                              pending_entry_state_path=args.pending_entry_state_file,
+                              profit_lock_state=profit_lock_state,
+                              profit_lock_state_path=args.profit_lock_state_file)
+                        demo_order_attempts += attempted
+                    except (OSError, ValueError, RuntimeError) as exc:
+                        # Fail closed for this cycle; never retry an ambiguous order POST.
+                        print(f"CYCLE ERROR (no blind order retry): {type(exc).__name__}: {exc}")
+                        # Pending-entry intent is durable; conservatively consume the
+                        # one-order budget after any uncertain cycle failure.
+                        if enabled and args.max_demo_orders > 0:
+                            demo_order_attempts = args.max_demo_orders
+                    cycles += 1
+                    next_full_scan = time.monotonic() + args.interval_seconds
             else:
                 try:
-                    attempted = run_cycle(public, private, ledger, enable_orders=enabled,
-                          max_new_orders=(remaining_demo_order_budget(args.max_demo_orders, demo_order_attempts)
-                                          if enabled and args.max_demo_orders > 0 else None),
-                          max_demo_notional_usdt=args.max_demo_notional_usdt,
-                          blocked_symbols=blocked_symbols,
-                          owned_directions=owned_directions,
-                          trailing_armed=trailing_armed,
-                          position_state_path=args.position_state_file,
-                          pending_entries=pending_entries,
-                          pending_entry_state_path=args.pending_entry_state_file,
-                          profit_lock_state=profit_lock_state,
-                          profit_lock_state_path=args.profit_lock_state_file)
-                    demo_order_attempts += attempted
+                    run_position_management_cycle(
+                        public, private, owned_directions, trailing_armed,
+                        args.position_state_file, profit_lock_state,
+                        args.profit_lock_state_file, enable_orders=enabled,
+                    )
                 except (OSError, ValueError, RuntimeError) as exc:
-                    # Fail closed for this cycle; never retry an ambiguous order POST.
-                    print(f"CYCLE ERROR (no blind order retry): {type(exc).__name__}: {exc}")
-                    # Pending-entry intent is durable; conservatively consume the
-                    # one-order budget after any uncertain cycle failure.
-                    if enabled and args.max_demo_orders > 0:
-                        demo_order_attempts = args.max_demo_orders
-                cycles += 1
-                next_full_scan = time.monotonic() + args.interval_seconds
-        else:
-            try:
-                run_position_management_cycle(
-                    public, private, owned_directions, trailing_armed,
-                    args.position_state_file, profit_lock_state,
-                    args.profit_lock_state_file, enable_orders=enabled,
-                )
-            except (OSError, ValueError, RuntimeError) as exc:
-                print(f"POSITION CHECK ERROR (no blind order retry): {type(exc).__name__}: {exc}")
-        remaining = deadline - time.monotonic()
-        until_scan = max(0.0, next_full_scan - time.monotonic())
-        if remaining > 0 and until_scan > 0:
-            time.sleep(min(args.position_check_interval_seconds, until_scan, remaining))
+                    print(f"POSITION CHECK ERROR (no blind order retry): {type(exc).__name__}: {exc}")
+            remaining = (deadline - time.monotonic()) if deadline is not None else float('inf')
+            until_scan = max(0.0, next_full_scan - time.monotonic())
+            if remaining > 0 and until_scan > 0:
+                time.sleep(min(args.position_check_interval_seconds, until_scan, remaining))
     except KeyboardInterrupt:
         print("STOP REQUESTED: stopping new scans and entering safe position drain.")
     # The scan duration limits NEW entries, not the lifetime of open risk.
