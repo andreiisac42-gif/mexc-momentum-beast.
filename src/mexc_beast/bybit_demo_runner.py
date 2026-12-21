@@ -437,7 +437,7 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
                   f"filled_qty={filled_qty} avg_price={status.get('avgPrice', '0')}")
             if order_status == "Filled" and filled_qty > 0:
                 live_positions = private.get_positions(row.symbol)
-                live_protective = private.get_active_protective_orders(row.symbol)
+                live_protective = private.get_active_protective_orders(symbol=row.symbol)
                 post_fill_faults = audit_position_protection(live_positions, live_protective)
                 if post_fill_faults:
                     print(f"POST-ENTRY PROTECTION AUDIT FAIL {row.symbol}: "
