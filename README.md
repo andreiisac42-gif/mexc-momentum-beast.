@@ -42,8 +42,10 @@ mode `700`. Run:
 python -m mexc_beast.bybit_demo
 ```
 
-The diagnostic requires the Demo Trading API key created while Demo Trading
-mode is active. It is separate from the MEXC PAPER runtime.
+The diagnostic requires a **system-generated HMAC** Demo Trading API key created
+while Demo Trading mode is active. RSA-generated keys are not supported by this
+HMAC client. Keep the API key and secret as a matching pair; a mismatched secret
+causes Bybit error `10004`. It is separate from the MEXC PAPER runtime.
 
 ## Установка и тесты
 
