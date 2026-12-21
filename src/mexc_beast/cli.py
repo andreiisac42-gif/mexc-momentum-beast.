@@ -27,6 +27,7 @@ from mexc_beast.market.order_book import OrderBook
 from mexc_beast.paper.engine import PaperEngineConfig, PaperTradingEngine, build_execution_quote
 from mexc_beast.paper.live import run_paper_cycle
 from mexc_beast.paper.position_monitor import MexcPositionMonitor
+from mexc_beast.paper.market_data_journal import MarketDataJournal
 from mexc_beast.paper.allocation import equity_scaled_portfolio_config
 from mexc_beast.paper.exits import ExitPolicy
 from mexc_beast.paper.portfolio import PaperPortfolio, PortfolioConfig
@@ -253,8 +254,17 @@ def run_paper_loop(config, args, *, aggressive: bool = False) -> int:
         take_profit_pct=Decimal("0.45"),
         time_exit_enabled=True,
     )
+    journal = (
+        MarketDataJournal(
+            args.journal_path,
+            max_bytes=args.journal_max_bytes,
+            max_files=args.journal_max_files,
+        )
+        if args.journal_path else None
+    )
     monitor = MexcPositionMonitor(
         client, engine, state_path,
+        journal=journal,
         stale_after_ms=engine.config.maximum_book_age_ms,
         exit_policy=aggressive_exit_policy if aggressive else ExitPolicy(),
         on_message=lambda message: print(f"  {message}"),
@@ -448,6 +458,9 @@ def main() -> int:
     parser.add_argument("--interval-seconds", type=float, default=15.0)
     parser.add_argument("--max-reconnects", type=int, default=5)
     parser.add_argument("--paper-state", default="reports/paper_portfolio.json")
+    parser.add_argument("--journal-path", default="", help="Optional bounded JSONL order-book journal for paper-loop")
+    parser.add_argument("--journal-max-bytes", type=int, default=5_000_000)
+    parser.add_argument("--journal-max-files", type=int, default=4)
     parser.add_argument("--paper-balance", type=Decimal, default=Decimal("1000"))
     parser.add_argument("--position-id", default="")
     parser.add_argument("--acknowledge-risk", action="store_true")
