@@ -22,8 +22,9 @@ from mexc_beast.bybit_demo_execution import BybitDemoExecutionClient, BybitDemoE
 from mexc_beast.bybit_demo_risk import DemoRiskConfig
 from mexc_beast.bybit_demo_profit_exit import (
     DEFAULT_MIN_NET_PROFIT_USDT, DEFAULT_SLIPPAGE_RATE,
-    FALLBACK_TAKER_FEE_RATE, estimate_net_profit, should_take_profit,
+    FALLBACK_TAKER_FEE_RATE, estimate_net_profit,
 )
+from mexc_beast.bybit_demo_profit_lock import evaluate_profit_lock
 from mexc_beast.bybit_scan import scan_bybit
 from mexc_beast.exchange.bybit_public import BybitPublicClient
 
@@ -32,6 +33,7 @@ DEFAULT_STATE = Path("reports/bybit_demo_risk_state.json")
 
 DEFAULT_POSITION_STATE = Path("reports/bybit_demo_position_state.json")
 DEFAULT_PENDING_ENTRY_STATE = Path("reports/bybit_demo_pending_entries.json")
+DEFAULT_PROFIT_LOCK_STATE = Path("reports/bybit_demo_profit_lock_state.json")
 
 
 def load_position_state(path: Path) -> tuple[dict[str, str], set[str]]:
@@ -292,88 +294,209 @@ def manage_fee_aware_profit_exits(
     position_state_path: Path,
     *,
     dry_run: bool = False,
+    profit_lock_state: dict[str, dict[str, str]] | None = None,
+    profit_lock_state_path: Path = DEFAULT_PROFIT_LOCK_STATE,
+    rows: tuple = (),
 ) -> list[str]:
-    """Preview or close bot-owned positions after fee- and slippage-adjusted profit checks."""
+    """Track peak net PnL and close bot-owned positions on giveback or confirmed reversal."""
     faults: list[str] = []
+    lock_state = profit_lock_state if profit_lock_state is not None else {}
+    row_by_symbol = {row.symbol: row for row in rows}
+    live_keys = set()
     for position in list(positions):
         symbol = str(position.get("symbol", ""))
         direction = owned_directions.get(symbol)
         if direction not in {"LONG", "SHORT"}:
-            continue  # Never touch positions not explicitly owned by this bot.
+            continue
         expected_side = "Buy" if direction == "LONG" else "Sell"
         if str(position.get("side", "")) != expected_side:
             faults.append(f"{symbol}: side differs from owned direction; profit exit skipped")
             continue
+        key = f"{symbol}:{direction}"
+        live_keys.add(key)
         fee_lookup = getattr(private, "get_taker_fee_rate", None)
         try:
-            if not callable(fee_lookup):
-                raise RuntimeError("fee-rate endpoint is unavailable in this client")
-            fee_rate = fee_lookup(symbol)
+            fee_rate = fee_lookup(symbol) if callable(fee_lookup) else FALLBACK_TAKER_FEE_RATE
             fee_source = "conservative-fallback"
-        except (OSError, ValueError, RuntimeError) as exc:
-            # A conservative documented fallback keeps Demo management available.
+        except (OSError, ValueError, RuntimeError):
             fee_rate = FALLBACK_TAKER_FEE_RATE
             fee_source = "conservative-fallback"
-            print(f"FEE RATE {symbol}: exchange lookup unavailable ({exc}); "
-                  f"using {fee_rate} taker estimate.")
         estimate = estimate_net_profit(
             position, taker_fee_rate=fee_rate,
             slippage_rate=DEFAULT_SLIPPAGE_RATE,
             min_net_profit_usdt=DEFAULT_MIN_NET_PROFIT_USDT,
         )
         if estimate is None:
-            print(f"PROFIT EXIT {symbol}: skipped; position PnL/price fields are incomplete or invalid.")
+            print(f"PROFIT LOCK {symbol}: skipped; live PnL/price fields are incomplete or invalid.")
             continue
+        try:
+            size = D(str(position.get("size", "0")))
+            mark = D(str(position.get("markPrice") or position.get("mark_price") or "0"))
+            notional = size * mark
+            if (not size.is_finite() or size <= 0 or not mark.is_finite()
+                    or mark <= 0 or not notional.is_finite() or notional <= 0):
+                raise ValueError("invalid live position notional")
+            reversal = _confirmed_position_reversal(row_by_symbol.get(symbol), direction)
+            updated, decision = evaluate_profit_lock(
+                lock_state.get(key),
+                current_net_profit=estimate.estimated_net_pnl,
+                notional_usdt=notional,
+                reversal_confirmed=reversal,
+            )
+        except (ValueError, ArithmeticError) as exc:
+            faults.append(f"{symbol}: profit-lock calculation rejected unsafe inputs: {exc}")
+            continue
+        lock_state[key] = updated
         print(
             f"NET CHECK {symbol} gross={estimate.gross_unrealised_pnl:+.5f} "
             f"entry_fee~{estimate.estimated_entry_fee:.5f} "
             f"exit_fee~{estimate.estimated_exit_fee:.5f} "
             f"slippage~{estimate.slippage_reserve:.5f} "
             f"net~{estimate.estimated_net_pnl:+.5f} USDT "
-            f"target={estimate.close_threshold:.2f} fee_source={fee_source}"
+            f"notional={notional:.5f} fee_source={fee_source}"
         )
-        if not should_take_profit(estimate):
+        print(
+            f"PEAK NET PROFIT {symbol}: peak={decision.peak_net_profit:+.5f} "
+            f"current={decision.current_net_profit:+.5f} "
+            f"lock_floor={decision.exit_floor:.5f} armed={decision.armed}"
+        )
+        if decision.reason == "PROFIT_LOCK_ARMED":
+            print(f"PROFIT LOCK ARMED {symbol}: activation reached; tracking net-profit peak.")
+        if decision.action != "EXIT":
             continue
+        print(f"{decision.reason} {symbol}: current_net={decision.current_net_profit:+.5f} "
+              f"peak_net={decision.peak_net_profit:+.5f} floor={decision.exit_floor:.5f}.")
         if dry_run:
-            print(
-                f"PLAN-ONLY PROFIT EXIT {symbol}: net target reached; "
-                "would submit reduce-only market close; no order sent."
-            )
+            print(f"PLAN-ONLY {decision.reason} {symbol}: would submit reduce-only market close; no order sent.")
             continue
         try:
             response = private.close_position_market(position)
             order_id = str(response.get("orderId", ""))
-            print(f"NET PROFIT TARGET HIT {symbol}: reduce-only market close submitted "
-                  f"(orderId={order_id or 'accepted'}).")
+            print(f"CLOSE SUBMITTED {symbol}: reduce-only market orderId={order_id or 'accepted'}.")
             remaining = private.get_positions(symbol)
         except (OSError, ValueError, RuntimeError) as exc:
             faults.append(f"{symbol}: close/verification uncertain: {exc}")
             continue
         if remaining:
-            # A partial close is not treated as success; the next cycle re-reads
-            # the exact remaining exchange size before another reduce-only request.
-            print(f"PROFIT CLOSE PARTIAL {symbol}: remaining_size="
-                  f"{remaining[0].get('size', '?')}; protection retained.")
+            print(f"CLOSE PARTIAL {symbol}: remaining_size={remaining[0].get('size', '?')}; "
+                  "exchange-side protection retained.")
             continue
         owned_directions.pop(symbol, None)
         trailing_armed.discard(symbol)
+        lock_state.pop(key, None)
         persist_position_state(position_state_path, owned_directions, trailing_armed)
+        persist_profit_lock_state(profit_lock_state_path, lock_state)
         try:
             history = private.get_closed_pnl_history(symbol=symbol, limit=5)
             if history:
-                latest = max(history, key=lambda row: str(row.get("updatedTime", row.get("createdTime", ""))))
+                latest = max(history, key=lambda item: str(item.get("updatedTime", item.get("createdTime", ""))))
                 print(
-                    f"PROFIT CLOSE VERIFIED {symbol}: exchange_closedPnl={latest.get('closedPnl', 'pending')} "
+                    f"CLOSE VERIFIED {symbol}: exchange_closedPnl={latest.get('closedPnl', 'pending')} "
                     f"openFee={latest.get('openFee', '?')} closeFee={latest.get('closeFee', '?')} "
                     f"fundingFee={latest.get('fundingFee', '?')} orderId={order_id or '?'}"
                 )
             else:
-                print(f"PROFIT CLOSE VERIFIED {symbol}: position is flat; "
-                      "exchange closed-PnL record is not visible yet.")
+                print(f"CLOSE VERIFIED {symbol}: position is flat; exchange closed-PnL record pending.")
         except (OSError, ValueError, RuntimeError) as exc:
-            print(f"PROFIT CLOSE VERIFIED {symbol}: position is flat; "
-                  f"closed-PnL history pending ({exc}).")
+            print(f"CLOSE VERIFIED {symbol}: position is flat; closed-PnL history pending ({exc}).")
+    # Discard peak records only after the exchange confirms the position is no longer live.
+    for key in list(lock_state):
+        if key not in live_keys and key.split(":", 1)[0] not in owned_directions:
+            lock_state.pop(key, None)
+    persist_profit_lock_state(profit_lock_state_path, lock_state)
     return faults
+
+
+
+def load_profit_lock_state(path: Path) -> dict[str, dict[str, str]]:
+    """Restore peak net PnL per bot-owned symbol and direction."""
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict) or data.get("schema_version") != 1:
+            raise ValueError("Unsupported profit-lock schema")
+        records = data.get("positions")
+        if not isinstance(records, dict):
+            raise ValueError("Malformed profit-lock records")
+        clean = {}
+        for key, record in records.items():
+            if (not isinstance(key, str) or ":" not in key
+                    or not isinstance(record, dict)
+                    or record.get("armed") not in {"true", "false"}):
+                raise ValueError("Invalid profit-lock record")
+            symbol, direction = key.rsplit(":", 1)
+            if (not symbol.endswith("USDT") or not symbol[:-4].isalnum()
+                    or direction not in {"LONG", "SHORT"}):
+                raise ValueError("Invalid profit-lock position key")
+            peak = D(str(record.get("peak_net_profit")))
+            if not peak.is_finite() or peak < 0:
+                raise ValueError("Invalid profit-lock peak")
+            clean[key] = {
+                "peak_net_profit": str(peak),
+                "armed": record["armed"],
+            }
+        return clean
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        raise ValueError("Demo profit-lock state is corrupt; refusing position management") from exc
+
+
+def persist_profit_lock_state(path: Path, records: dict[str, dict[str, str]]) -> None:
+    """Atomically persist net-profit peaks so a runner restart cannot forget them."""
+    for key, record in records.items():
+        if (not isinstance(key, str) or ":" not in key
+                or not isinstance(record, dict)
+                or record.get("armed") not in {"true", "false"}):
+            raise ValueError("Invalid profit-lock state")
+        symbol, direction = key.rsplit(":", 1)
+        peak = D(str(record.get("peak_net_profit")))
+        if (not symbol.endswith("USDT") or not symbol[:-4].isalnum()
+                or direction not in {"LONG", "SHORT"}
+                or not peak.is_finite() or peak < 0):
+            raise ValueError("Invalid profit-lock state")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = json.dumps({"schema_version": 1, "positions": records}, sort_keys=True)
+    fd, temp_name = tempfile.mkstemp(prefix=path.name + ".", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp_name, path)
+    finally:
+        if os.path.exists(temp_name):
+            os.unlink(temp_name)
+
+
+def _confirmed_position_reversal(row, direction: str) -> bool:
+    """Require Min1 and Min5 plus at least one more of four TFs to oppose."""
+    if row is None or direction not in {"LONG", "SHORT"}:
+        return False
+    opposite = "SHORT" if direction == "LONG" else "LONG"
+    directions: dict[str, str] = {}
+    signal = getattr(row, "signal", None)
+    if signal is not None:
+        for item in getattr(signal, "timeframe_returns", ()):
+            directions[str(getattr(item, "interval", ""))] = str(
+                getattr(item, "direction", "")
+            )
+    if not directions:
+        for reason in getattr(row, "rejection", ()):
+            prefix = "TIMEFRAME_DIVERGENCE_DETAIL:"
+            if not str(reason).startswith(prefix):
+                continue
+            for item in str(reason)[len(prefix):].split(";"):
+                if "=" not in item:
+                    continue
+                interval, value = item.split("=", 1)
+                directions[interval] = value.split(":", 1)[0]
+    required = {"Min1", "Min5", "Min15", "Min60"}
+    return (
+        required.issubset(directions)
+        and directions["Min1"] == opposite
+        and directions["Min5"] == opposite
+        and sum(directions[item] == opposite for item in required) >= 3
+    )
 
 
 class DemoRiskLedger:
@@ -491,11 +614,14 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
               trailing_armed: set[str] | None = None,
               position_state_path: Path = DEFAULT_POSITION_STATE,
               pending_entries: dict[str, dict[str, str]] | None = None,
-              pending_entry_state_path: Path = DEFAULT_PENDING_ENTRY_STATE) -> int:
+              pending_entry_state_path: Path = DEFAULT_PENDING_ENTRY_STATE,
+              profit_lock_state: dict[str, dict[str, str]] | None = None,
+              profit_lock_state_path: Path = DEFAULT_PROFIT_LOCK_STATE) -> int:
     instruments = {item.symbol: item for item in public.get_instruments()}
     owned_directions = owned_directions if owned_directions is not None else {}
     trailing_armed = trailing_armed if trailing_armed is not None else set()
     pending_entries = pending_entries if pending_entries is not None else {}
+    profit_lock_state = profit_lock_state if profit_lock_state is not None else {}
     scan_diagnostics: dict[str, int] = {}
     rows = scan_bybit(
         public, limit=40, watch_symbols=set(owned_directions) | set(pending_entries),
@@ -601,6 +727,9 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
     profit_exit_faults = manage_fee_aware_profit_exits(
         private, positions, owned_directions, trailing_armed,
         position_state_path, dry_run=not enable_orders,
+        profit_lock_state=profit_lock_state,
+        profit_lock_state_path=profit_lock_state_path,
+        rows=rows,
     )
     if profit_exit_faults:
         print("PROFIT EXIT FAULT: new entries blocked until close state is reconciled.")
@@ -890,6 +1019,7 @@ def main() -> int:
     parser.add_argument("--state-file", type=Path, default=DEFAULT_STATE)
     parser.add_argument("--position-state-file", type=Path, default=DEFAULT_POSITION_STATE)
     parser.add_argument("--pending-entry-state-file", type=Path, default=DEFAULT_PENDING_ENTRY_STATE)
+    parser.add_argument("--profit-lock-state-file", type=Path, default=DEFAULT_PROFIT_LOCK_STATE)
     args = parser.parse_args()
     if args.duration_seconds < 1 or args.interval_seconds < 5:
         parser.error("duration must be positive and interval must be at least 5 seconds")
@@ -998,12 +1128,13 @@ def main() -> int:
     print("Adaptive leverage: 0x / 10x / 15x / 20x / 30x / 50x / 80x / 100x, capped per contract")
     print("Risk: fixed 0.25% per trade; max 10 positions; aggregate exposure <=2.0x equity; no martingale; daily loss stop DISABLED; drawdown stop 5%")
     print("Every entry includes exchange-side MarkPrice SL/TP.")
-    print("Early exit: estimated net profit >= 0.05 USDT after account taker fees and 2 bps slippage reserve.")
+    print("Profit lock: arm at max(2 USDT, 5 bps of position notional); close on 25% peak giveback (min 0.50 USDT) or confirmed 3-of-4 timeframe reversal.")
     public = BybitPublicClient()
     private = BybitDemoExecutionClient.from_env_file()
     ledger = DemoRiskLedger(args.state_file)
     owned_directions, trailing_armed = load_position_state(args.position_state_file)
     pending_entries = load_pending_entry_state(args.pending_entry_state_file)
+    profit_lock_state = load_profit_lock_state(args.profit_lock_state_file)
     deadline = time.monotonic() + args.duration_seconds
     cycles = 0
     blocked_symbols: set[str] = set()
@@ -1015,7 +1146,9 @@ def main() -> int:
                       trailing_armed=trailing_armed,
                       position_state_path=args.position_state_file,
                       pending_entries=pending_entries,
-                      pending_entry_state_path=args.pending_entry_state_file)
+                      pending_entry_state_path=args.pending_entry_state_file,
+                      profit_lock_state=profit_lock_state,
+                      profit_lock_state_path=args.profit_lock_state_file)
         except (OSError, ValueError, RuntimeError) as exc:
             # Fail closed for this cycle; never retry an ambiguous order POST.
             print(f"CYCLE ERROR (no blind order retry): {type(exc).__name__}: {exc}")
