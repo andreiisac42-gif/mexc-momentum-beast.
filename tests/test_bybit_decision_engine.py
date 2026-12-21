@@ -55,6 +55,55 @@ class BybitDecisionRiskTierTests(unittest.TestCase):
         self.assertEqual(decision.status, "NO_TRADE")
         self.assertEqual(decision.reason, "RISK_TIER_POSITION_VALUE_EXCEEDED")
 
+    def test_high_volatility_regime_blocks_entry_even_when_minute_atr_is_low(self):
+        self.row.signal.chart_diagnostics = (
+            "REGIME_NAME=HIGH_VOLATILITY",
+            "REGIME_BIAS=LONG",
+            "REGIME_CONFIDENCE=0.60",
+            "REGIME_ATR_PCT=14.174",
+            "BREAKOUT_DOWN",
+        )
+        decision = self.decide()
+        self.assertEqual(decision.status, "NO_TRADE")
+        self.assertEqual(
+            decision.reason, "HIGHER_TIMEFRAME_VOLATILITY_TOO_HIGH"
+        )
+
+    def test_high_regime_atr_blocks_entry_even_if_regime_name_is_transition(self):
+        self.row.signal.chart_diagnostics = (
+            "REGIME_NAME=TRANSITION",
+            "REGIME_BIAS=SHORT",
+            "REGIME_CONFIDENCE=0.80",
+            "REGIME_ATR_PCT=2.500",
+        )
+        decision = self.decide()
+        self.assertEqual(decision.status, "NO_TRADE")
+        self.assertEqual(
+            decision.reason, "HIGHER_TIMEFRAME_VOLATILITY_TOO_HIGH"
+        )
+
+    def test_opposing_regime_blocks_without_directional_breakout(self):
+        self.row.signal.chart_diagnostics = (
+            "REGIME_NAME=TREND_UP",
+            "REGIME_BIAS=LONG",
+            "REGIME_CONFIDENCE=0.60",
+        )
+        decision = self.decide()
+        self.assertEqual(decision.status, "NO_TRADE")
+        self.assertEqual(
+            decision.reason, "HIGHER_TIMEFRAME_REGIME_OPPOSES_SIGNAL"
+        )
+
+    def test_opposing_regime_allows_confirmed_directional_breakout(self):
+        self.row.signal.chart_diagnostics = (
+            "REGIME_NAME=TREND_UP",
+            "REGIME_BIAS=LONG",
+            "REGIME_CONFIDENCE=0.60",
+            "BREAKOUT_DOWN",
+        )
+        decision = self.decide()
+        self.assertEqual(decision.status, "PLAN_READY")
+
     def test_missing_risk_tier_data_fails_closed(self):
         decision = self.decide(risk_limit_tiers=[])
         self.assertEqual(decision.status, "NO_TRADE")
