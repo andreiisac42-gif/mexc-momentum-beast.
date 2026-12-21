@@ -9,6 +9,7 @@ from mexc_beast.market.candles import (
     INTERVAL_SECONDS,
     assess_candle_quality,
 )
+from mexc_beast.market.regime import assess_market_regime
 
 
 ZERO = Decimal("0")
@@ -321,6 +322,22 @@ def evaluate_momentum(
     chart_diagnostics, chart_alignment = _chart_context(
         closed_by_interval["Min1"], selected_direction
     )
+    # Higher-timeframe regime is retained as context for adaptive risk sizing.
+    regime_rows = (
+        closed_by_interval["Min60"]
+        if len(closed_by_interval["Min60"]) >= 50
+        else closed_by_interval["Min15"]
+    )
+    if len(regime_rows) >= 50:
+        regime = assess_market_regime(regime_rows, now_seconds=now_seconds)
+        chart_diagnostics = chart_diagnostics + (
+            f"REGIME_NAME={regime.name}",
+            f"REGIME_BIAS={regime.directional_bias}",
+            f"REGIME_CONFIDENCE={regime.confidence}",
+            f"REGIME_ATR_PCT={regime.atr_pct:.3f}",
+        )
+    else:
+        chart_diagnostics = chart_diagnostics + ("REGIME_NAME=UNKNOWN", "REGIME_BIAS=NEUTRAL")
     minimum_chart_alignment = 1 if allow_three_timeframe_alignment else 2
     if chart_alignment < minimum_chart_alignment:
         return MomentumEvaluation(None, ("CHART_CONTEXT_CONFLICT",))
