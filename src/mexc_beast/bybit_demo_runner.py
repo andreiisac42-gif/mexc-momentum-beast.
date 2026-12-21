@@ -498,7 +498,7 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
     pending_entries = pending_entries if pending_entries is not None else {}
     scan_diagnostics: dict[str, int] = {}
     rows = scan_bybit(
-        public, limit=20, watch_symbols=set(owned_directions) | set(pending_entries),
+        public, limit=40, watch_symbols=set(owned_directions) | set(pending_entries),
         diagnostics=scan_diagnostics,
     )
     signal_count = sum(row.signal is not None for row in rows)
