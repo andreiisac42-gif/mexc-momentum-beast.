@@ -148,8 +148,8 @@ class PositionMonitorTests(unittest.TestCase):
                 "data": {
                     "version": 5,
                     "timestamp": self.now_ms,
-                    "bids": [["100", "10000"]],
-                    "asks": [["100.2", "10000"]],
+                    "bids": [["99", "10000"]],
+                    "asks": [["99.2", "10000"]],
                 }
             },
             received_at_ms=int(time.time() * 1000),
@@ -159,13 +159,16 @@ class PositionMonitorTests(unittest.TestCase):
         self.assertEqual(len(self.portfolio.closed_trades), 0)
         self.assertTrue(any("MAX_HOLD_TIME_LOSS_HOLD" in item for item in self.messages))
 
-    def test_monitor_refreshes_opposing_chart_signal_from_fresh_min1_candles(self):
+    def test_chart_reversal_requires_two_consecutive_fresh_checks(self):
+        self.monitor._refresh_chart_signal("BTC_USDT")
+        self.assertFalse(self.monitor._chart_opposite["BTC_USDT"])
         self.monitor._refresh_chart_signal("BTC_USDT")
         self.assertTrue(self.monitor._chart_opposite["BTC_USDT"])
 
-    def test_confirmed_chart_reversal_does_not_close_net_losing_position(self):
+    def test_confirmed_chart_reversal_closes_only_a_controlled_net_loss(self):
         position = next(iter(self.portfolio.positions.values()))
         self.monitor._chart_position_ids["BTC_USDT"] = position.position_id
+        self.monitor._chart_opposite_count["BTC_USDT"] = 2
         self.monitor._chart_opposite["BTC_USDT"] = True
         book = OrderBook("BTC_USDT")
         book.load_snapshot(
@@ -180,8 +183,39 @@ class PositionMonitorTests(unittest.TestCase):
             received_at_ms=int(time.time() * 1000),
         )
         self.monitor._manage_book(book)
+        self.assertEqual(len(self.portfolio.positions), 0)
+        self.assertEqual(len(self.portfolio.closed_trades), 1)
+        self.assertTrue(any("STRUCTURAL_INVALIDATION_LOSS_CUT" in item for item in self.messages))
+
+    def test_confirmed_reversal_does_not_cut_loss_above_structural_budget(self):
+        position = next(iter(self.portfolio.positions.values()))
+        self.monitor._chart_position_ids["BTC_USDT"] = position.position_id
+        self.monitor._chart_opposite_count["BTC_USDT"] = 2
+        self.monitor._chart_opposite["BTC_USDT"] = True
+        book = OrderBook("BTC_USDT")
+        book.load_snapshot(
+            {"data": {"version": 8, "timestamp": self.now_ms,
+                      "bids": [["99", "10000"]], "asks": [["99.2", "10000"]]}},
+            received_at_ms=int(time.time() * 1000),
+        )
+        self.monitor._manage_book(book)
         self.assertEqual(len(self.portfolio.positions), 1)
         self.assertEqual(len(self.portfolio.closed_trades), 0)
+
+    def test_time_exit_cuts_small_net_loss_after_max_holding_time(self):
+        position = next(iter(self.portfolio.positions.values()))
+        object.__setattr__(position, "opened_at_ms", self.now_ms - 2_000)
+        self.monitor.exit_policy = ExitPolicy(max_holding_ms=1_000)
+        book = OrderBook("BTC_USDT")
+        book.load_snapshot(
+            {"data": {"version": 9, "timestamp": self.now_ms,
+                      "bids": [["100", "10000"]], "asks": [["100.2", "10000"]]}},
+            received_at_ms=int(time.time() * 1000),
+        )
+        self.monitor._manage_book(book)
+        self.assertEqual(len(self.portfolio.positions), 0)
+        self.assertEqual(len(self.portfolio.closed_trades), 1)
+        self.assertTrue(any("MAX_HOLD_TIME_LOSS_CUT" in item for item in self.messages))
 
     def test_rest_fallback_updates_position_mark_when_stream_is_stale(self):
         # Use a quote close to entry so no exit condition is triggered.
