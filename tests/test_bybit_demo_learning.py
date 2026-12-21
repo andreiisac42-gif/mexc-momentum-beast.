@@ -164,6 +164,18 @@ class BybitDemoLearningJournalTests(unittest.TestCase):
             report = build_learning_report(Path(directory) / "missing.json")
             self.assertEqual(report, {"sample_size": 0, "groups": [], "exit_reasons": []})
 
+
+    def test_adaptive_risk_fails_closed_on_malformed_unrelated_row(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "learning.json"
+            path.write_text(
+                '{"schema_version": 1, "trades": [null]}', encoding="utf-8"
+            )
+            with self.assertRaises(ValueError):
+                adaptive_risk_profile(
+                    path, symbol="HYPEUSDT", direction="LONG", now_epoch_ms=5000
+                )
+
     def test_learning_report_rejects_malformed_rows(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "learning.json"
