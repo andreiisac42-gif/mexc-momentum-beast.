@@ -293,7 +293,7 @@ def manage_fee_aware_profit_exits(
     *,
     dry_run: bool = False,
 ) -> list[str]:
-    """Close bot-owned Demo positions once estimated net PnL clears fees and slippage."""
+    """Preview or close bot-owned positions after fee- and slippage-adjusted profit checks."""
     faults: list[str] = []
     for position in list(positions):
         symbol = str(position.get("symbol", ""))
@@ -594,7 +594,7 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
         # Refresh after any closes so freed slots can be reused in this same cycle.
         positions = private.get_positions()
     else:
-        print("PLAN-ONLY: trailing-stop changes and order execution are disabled.")
+        print("PLAN-ONLY: trailing-stop changes and close orders are disabled; read-only net-profit checks remain enabled.")
 
     # Fee-aware PnL estimation is read-only and runs in plan-only mode too.
     # Only explicitly bot-owned positions are considered; dry_run never closes.
