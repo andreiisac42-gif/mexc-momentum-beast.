@@ -4,6 +4,7 @@ import json
 import os
 import threading
 from pathlib import Path
+from decimal import Decimal, InvalidOperation
 from typing import Any, Iterator
 
 from mexc_beast.market.order_book import OrderBook
@@ -127,12 +128,42 @@ class MarketDataJournal:
                 or record.get("schema") != 1
                 or record.get("type") != "order_book_snapshot"
                 or not isinstance(record.get("symbol"), str)
+                or not record.get("symbol")
+                or record.get("source") not in {"websocket", "rest"}
                 or not isinstance(record.get("bids"), list)
                 or not isinstance(record.get("asks"), list)
             ):
                 raise MarketDataJournalError(
                     f"unsupported journal record at line {index + 1}"
                 )
+            try:
+                version = int(record["version"])
+                received_at_ms = int(record["received_at_ms"])
+                exchange_timestamp_ms = int(record["exchange_timestamp_ms"])
+            except (KeyError, TypeError, ValueError) as exc:
+                raise MarketDataJournalError(
+                    f"invalid journal timestamps/version at line {index + 1}"
+                ) from exc
+            if version < 0 or received_at_ms <= 0 or exchange_timestamp_ms <= 0:
+                raise MarketDataJournalError(
+                    f"journal timestamps/version out of range at line {index + 1}"
+                )
+            for side in ("bids", "asks"):
+                for level in record[side]:
+                    if not isinstance(level, list) or len(level) != 2:
+                        raise MarketDataJournalError(
+                            f"invalid {side} level at line {index + 1}"
+                        )
+                    try:
+                        price, quantity = (Decimal(str(value)) for value in level)
+                    except (InvalidOperation, TypeError, ValueError) as exc:
+                        raise MarketDataJournalError(
+                            f"invalid {side} decimal at line {index + 1}"
+                        ) from exc
+                    if not price.is_finite() or not quantity.is_finite() or price <= 0 or quantity < 0:
+                        raise MarketDataJournalError(
+                            f"{side} level out of range at line {index + 1}"
+                        )
             yield record
 
     @classmethod
