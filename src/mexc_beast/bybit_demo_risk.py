@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from decimal import Decimal, ROUND_DOWN
 from typing import Optional
 
+from mexc_beast.bybit_adaptive_leverage import select_adaptive_leverage
+
 ZERO = Decimal("0")
 ONE = Decimal("1")
 
@@ -64,6 +66,10 @@ def build_demo_order_plan(
     open_positions: int = 0,
     daily_loss_pct: Decimal = ZERO,
     drawdown_pct: Decimal = ZERO,
+    spread_bps: Decimal = ZERO,
+    atr_pct: Decimal = Decimal("1"),
+    regime_confidence: Decimal = ONE,
+    chart_alignment: int = 3,
     config: DemoRiskConfig = DemoRiskConfig(),
 ) -> DemoOrderPlan:
     """Build a bounded proposal; never sends an order to an exchange."""
@@ -77,7 +83,7 @@ def build_demo_order_plan(
         config.risk_per_trade, config.max_notional_equity_fraction,
         config.max_margin_equity_fraction, config.minimum_reward_risk,
         config.max_daily_loss_pct, config.max_drawdown_pct,
-        daily_loss_pct, drawdown_pct,
+        daily_loss_pct, drawdown_pct, spread_bps, atr_pct, regime_confidence,
     )
     if any(not value.is_finite() for value in values):
         return _rejected(symbol, direction, "NON_FINITE_INPUT")
@@ -128,12 +134,14 @@ def build_demo_order_plan(
     if reward_risk < config.minimum_reward_risk:
         return _rejected(symbol, direction, "REWARD_RISK_BELOW_MINIMUM")
 
-    # Leverage is tiered conservatively; it never increases the risk budget.
-    leverage = 1
-    if score >= 92:
-        leverage = min(3, config.max_leverage)
-    elif score >= 85:
-        leverage = min(2, config.max_leverage)
+    leverage_decision = select_adaptive_leverage(
+        score=score, spread_bps=spread_bps, atr_pct=atr_pct,
+        regime_confidence=regime_confidence, chart_alignment=chart_alignment,
+        max_leverage=config.max_leverage,
+    )
+    leverage = leverage_decision.leverage
+    if leverage == 0:
+        return _rejected(symbol, direction, "NO_TRADE:" + leverage_decision.reason)
 
     risk_budget = equity * config.risk_per_trade
     raw_quantity = risk_budget / stop_distance
