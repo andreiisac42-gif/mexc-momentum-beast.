@@ -26,6 +26,7 @@ D = Decimal
 DEFAULT_STATE = Path("reports/bybit_demo_risk_state.json")
 
 DEFAULT_POSITION_STATE = Path("reports/bybit_demo_position_state.json")
+DEFAULT_PENDING_ENTRY_STATE = Path("reports/bybit_demo_pending_entries.json")
 
 
 def load_position_state(path: Path) -> tuple[dict[str, str], set[str]]:
@@ -61,6 +62,52 @@ def persist_position_state(path: Path, owned: dict[str, str], armed: set[str]) -
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = json.dumps({"schema_version": 1, "owned_directions": dict(sorted(owned.items())),
                           "trailing_armed": sorted(armed)}, sort_keys=True)
+    fd, temp_name = tempfile.mkstemp(prefix=path.name + ".", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp_name, path)
+    finally:
+        if os.path.exists(temp_name):
+            os.unlink(temp_name)
+
+
+def load_pending_entry_state(path: Path) -> dict[str, dict[str, str]]:
+    """Load durable order intents used to reconcile ambiguous entry POSTs."""
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict) or data.get("schema_version") != 1:
+            raise ValueError("Unsupported pending-entry schema")
+        entries = data.get("pending_entries")
+        if not isinstance(entries, dict):
+            raise ValueError("Malformed pending-entry records")
+        for symbol, record in entries.items():
+            if (not isinstance(symbol, str) or not symbol.endswith("USDT")
+                    or not symbol[:-4].isalnum() or not isinstance(record, dict)
+                    or record.get("direction") not in {"LONG", "SHORT"}
+                    or not isinstance(record.get("order_link_id"), str)
+                    or not record["order_link_id"].startswith("beast-")):
+                raise ValueError("Invalid pending-entry record")
+        return {key: dict(value) for key, value in entries.items()}
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        raise ValueError("Pending Demo entry state is corrupt; refusing new entries") from exc
+
+
+def persist_pending_entry_state(path: Path, entries: dict[str, dict[str, str]]) -> None:
+    """Atomically save each orderLinkId before submitting its exchange POST."""
+    for symbol, record in entries.items():
+        if (not isinstance(symbol, str) or not symbol.endswith("USDT")
+                or not symbol[:-4].isalnum() or not isinstance(record, dict)
+                or record.get("direction") not in {"LONG", "SHORT"}
+                or not isinstance(record.get("order_link_id"), str)
+                or not record["order_link_id"].startswith("beast-")):
+            raise ValueError("Invalid pending-entry state")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = json.dumps({"schema_version": 1, "pending_entries": entries}, sort_keys=True)
     fd, temp_name = tempfile.mkstemp(prefix=path.name + ".", dir=str(path.parent))
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
@@ -350,11 +397,14 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
               blocked_symbols: set[str] | None = None,
               owned_directions: dict[str, str] | None = None,
               trailing_armed: set[str] | None = None,
-              position_state_path: Path = DEFAULT_POSITION_STATE) -> int:
+              position_state_path: Path = DEFAULT_POSITION_STATE,
+              pending_entries: dict[str, dict[str, str]] | None = None,
+              pending_entry_state_path: Path = DEFAULT_PENDING_ENTRY_STATE) -> int:
     instruments = {item.symbol: item for item in public.get_instruments()}
     owned_directions = owned_directions if owned_directions is not None else {}
     trailing_armed = trailing_armed if trailing_armed is not None else set()
-    rows = scan_bybit(public, limit=20, watch_symbols=set(owned_directions))
+    pending_entries = pending_entries if pending_entries is not None else {}
+    rows = scan_bybit(public, limit=20, watch_symbols=set(owned_directions) | set(pending_entries))
     wallet = private.get_wallet_balance()
     positions = private.get_positions()
     open_orders = private.get_open_orders()
@@ -365,6 +415,40 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
         for fault in protection_faults:
             print(f"UNPROTECTED POSITION: {fault}")
         return 0
+    # Resolve durable order intents before scanning for fresh entries. Unknown
+    # results remain pending; they are never mistaken for rejected orders.
+    for pending_symbol, intent in list(pending_entries.items()):
+        try:
+            order = private.get_order_status_by_link_id(pending_symbol, intent["order_link_id"])
+            status = str(order.get("orderStatus", "unknown"))
+            filled_qty = D(str(order.get("cumExecQty", "0")))
+            if not filled_qty.is_finite() or filled_qty < 0:
+                raise ValueError("Invalid cumulative execution quantity")
+            if filled_qty > 0:
+                owned_directions[pending_symbol] = intent["direction"]
+                persist_position_state(position_state_path, owned_directions, trailing_armed)
+                live = [p for p in positions if str(p.get("symbol", "")) == pending_symbol]
+                if not live:
+                    print(f"RECOVERY PENDING {pending_symbol}: execution found but position "
+                          "is not visible; fresh entries blocked.")
+                    return 0
+                symbol_orders = private.get_active_protective_orders(symbol=pending_symbol)
+                faults = audit_position_protection(live, symbol_orders)
+                if faults:
+                    print(f"RECOVERED ENTRY PROTECTION FAIL {pending_symbol}: {faults}")
+                    return 0
+                print(f"RECOVERED BOT ENTRY {pending_symbol} {intent['direction']} "
+                      f"status={status} executed={filled_qty}; protection audit PASS")
+            if status in {"Filled", "Cancelled", "Rejected", "Deactivated", "PartiallyFilledCanceled"}:
+                pending_entries.pop(pending_symbol, None)
+                persist_pending_entry_state(pending_entry_state_path, pending_entries)
+            else:
+                print(f"PENDING ENTRY RECONCILED {pending_symbol}: status={status}; "
+                      "duplicate entry blocked until terminal status.")
+        except (OSError, ValueError, RuntimeError, KeyError) as exc:
+            print(f"ENTRY RECOVERY UNCERTAIN {pending_symbol}: {exc}; no new entries this cycle.")
+            return 0
+
     management_faults = manage_owned_demo_positions(
         private, positions, rows, instruments, owned_directions, trailing_armed,
     )
@@ -415,8 +499,9 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
     blocked_symbols = blocked_symbols if blocked_symbols is not None else set()
     position_symbols = {str(p.get("symbol", "")) for p in positions}
     pending_symbols = {str(order.get("symbol", "")) for order in open_orders}
-    active_symbols = position_symbols | pending_symbols | blocked_symbols
-    pending_slots = len(pending_symbols - position_symbols)
+    durable_pending_symbols = set(pending_entries)
+    active_symbols = position_symbols | pending_symbols | durable_pending_symbols | blocked_symbols
+    pending_slots = len((pending_symbols | durable_pending_symbols) - position_symbols)
     reserved_slots = len(positions) + pending_slots
     if open_orders:
         print(f"Pending entry orders={len(open_orders)} across {len(pending_symbols)} symbols; "
@@ -463,20 +548,28 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
         # The instrument's published leverageFilter is enforced again by the client.
         try:
             private.set_leverage(row.symbol, int(plan.leverage), instrument.max_leverage)
+            order_link_id = "beast-" + hashlib.sha256(
+                f"{row.symbol}:{plan.direction}:{int(time.time_ns())}".encode("utf-8")
+            ).hexdigest()[:24]
+            pending_entries[row.symbol] = {
+                "direction": plan.direction, "order_link_id": order_link_id,
+            }
+            # Save the unique link before POST so a lost response is reconcilable.
+            persist_pending_entry_state(pending_entry_state_path, pending_entries)
             response = private.place_market_entry(
                 symbol=row.symbol, side=plan.order_side, quantity=plan.quantity,
                 stop_loss=plan.stop_loss, take_profit=plan.take_profit,
-                order_link_id="beast-" + hashlib.sha256(
-                    f"{row.symbol}:{plan.direction}:{int(time.time()) // 300}".encode("utf-8")
-                ).hexdigest()[:24],
+                order_link_id=order_link_id,
             )
         except BybitDemoExecutionError as exc:
             # Contract-specific exchange rejections are not retried every 30 seconds.
             if "Bybit retCode=" in str(exc):
+                pending_entries.pop(row.symbol, None)
+                persist_pending_entry_state(pending_entry_state_path, pending_entries)
                 blocked_symbols.add(row.symbol)
                 print(f"SYMBOL BLOCKED {row.symbol}: {exc}; no retry this session.")
             else:
-                print(f"ENTRY NOT CONFIRMED {row.symbol}: {exc}; no blind retry.")
+                print(f"ENTRY NOT CONFIRMED {row.symbol}: {exc}; saved intent retained for reconciliation.")
             continue
         opened += 1
         active_symbols.add(row.symbol)
@@ -512,9 +605,12 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
                     break
                 print(f"POST-ENTRY PROTECTION AUDIT PASS {row.symbol}: "
                       "live position has active MarkPrice SL and TP.")
-                if order_status != "Filled":
+                if order_status == "Filled":
+                    pending_entries.pop(row.symbol, None)
+                    persist_pending_entry_state(pending_entry_state_path, pending_entries)
+                else:
                     print(f"PARTIAL EXECUTION {row.symbol}: status={order_status}; "
-                          "ownership and protection recorded; no further entries this cycle.")
+                          "ownership and protection recorded; pending intent retained.")
                     break
         except (OSError, ValueError, RuntimeError) as exc:
             print(f"ORDER/PROTECTION AUDIT UNCERTAIN {row.symbol}: {exc}; "
@@ -537,6 +633,7 @@ def main() -> int:
     parser.add_argument("--history-limit", type=int, default=50)
     parser.add_argument("--state-file", type=Path, default=DEFAULT_STATE)
     parser.add_argument("--position-state-file", type=Path, default=DEFAULT_POSITION_STATE)
+    parser.add_argument("--pending-entry-state-file", type=Path, default=DEFAULT_PENDING_ENTRY_STATE)
     args = parser.parse_args()
     if args.duration_seconds < 1 or args.interval_seconds < 5:
         parser.error("duration must be positive and interval must be at least 5 seconds")
@@ -649,6 +746,7 @@ def main() -> int:
     private = BybitDemoExecutionClient.from_env_file()
     ledger = DemoRiskLedger(args.state_file)
     owned_directions, trailing_armed = load_position_state(args.position_state_file)
+    pending_entries = load_pending_entry_state(args.pending_entry_state_file)
     deadline = time.monotonic() + args.duration_seconds
     cycles = 0
     blocked_symbols: set[str] = set()
