@@ -218,6 +218,64 @@ class BybitDemoExecutionClient:
             raise BybitDemoExecutionError("Invalid execution-history response")
         return rows
 
+    def get_closed_pnl_history(self, *, symbol: str | None = None,
+                               limit: int = 50) -> list[dict[str, Any]]:
+        """Read Bybit's exchange-calculated closed-position PnL; never changes state."""
+        self._validate_history_query(symbol, limit)
+        params: dict[str, str] = {"category": "linear", "limit": str(limit)}
+        if symbol:
+            params["symbol"] = symbol
+        result = self._request("GET", "/v5/position/closed-pnl", params)
+        rows = result.get("list")
+        if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+            raise BybitDemoExecutionError("Invalid closed-PnL history response")
+        return rows
+
+    def get_protective_order_history(self, *, symbol: str | None = None,
+                                     limit: int = 50) -> list[dict[str, Any]]:
+        """Read historical TP/SL conditional orders using both Bybit order filters."""
+        self._validate_history_query(symbol, limit)
+        rows_by_id: dict[str, dict[str, Any]] = {}
+        for order_filter in ("tpslOrder", "StopOrder"):
+            params: dict[str, str] = {
+                "category": "linear", "settleCoin": "USDT",
+                "limit": str(limit), "orderFilter": order_filter,
+            }
+            if symbol:
+                params["symbol"] = symbol
+            result = self._request("GET", "/v5/order/history", params)
+            rows = result.get("list")
+            if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+                raise BybitDemoExecutionError("Invalid protective-order history response")
+            for row in rows:
+                key = str(row.get("orderId") or row.get("orderLinkId") or
+                          f"{order_filter}:{len(rows_by_id)}")
+                rows_by_id[key] = row
+        return sorted(rows_by_id.values(),
+                      key=lambda row: str(row.get("createdTime", "")), reverse=True)[:limit]
+
+    def get_active_protective_orders(self, *, symbol: str | None = None,
+                                     limit: int = 50) -> list[dict[str, Any]]:
+        """Read currently active exchange-side TP/SL conditional orders."""
+        self._validate_history_query(symbol, limit)
+        rows_by_id: dict[str, dict[str, Any]] = {}
+        for order_filter in ("tpslOrder", "StopOrder"):
+            params: dict[str, str] = {
+                "category": "linear", "settleCoin": "USDT",
+                "openOnly": "0", "limit": str(limit), "orderFilter": order_filter,
+            }
+            if symbol:
+                params["symbol"] = symbol
+            result = self._request("GET", "/v5/order/realtime", params)
+            rows = result.get("list")
+            if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+                raise BybitDemoExecutionError("Invalid active protective-order response")
+            for row in rows:
+                key = str(row.get("orderId") or row.get("orderLinkId") or
+                          f"{order_filter}:{len(rows_by_id)}")
+                rows_by_id[key] = row
+        return list(rows_by_id.values())[:limit]
+
     def set_leverage(self, symbol: str, leverage: int, instrument_max_leverage: Decimal) -> None:
         maximum = min(Decimal("100"), instrument_max_leverage)
         if not symbol.endswith("USDT") or not 1 <= leverage <= 100:
