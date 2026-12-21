@@ -25,7 +25,9 @@ from mexc_beast.bybit_demo_profit_exit import (
     FALLBACK_TAKER_FEE_RATE, estimate_net_profit,
 )
 from mexc_beast.bybit_demo_profit_lock import evaluate_profit_lock
-from mexc_beast.bybit_demo_learning import DEFAULT_LEARNING_STATE, record_verified_outcome
+from mexc_beast.bybit_demo_learning import (
+    DEFAULT_LEARNING_STATE, adaptive_risk_profile, record_verified_outcome,
+)
 from mexc_beast.bybit_scan import scan_bybit
 from mexc_beast.exchange.bybit_public import BybitPublicClient
 
@@ -985,6 +987,28 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
         except (OSError, ValueError, RuntimeError, ArithmeticError) as exc:
             print(f"SKIP {row.symbol}: risk-tier preflight unavailable ({exc}); no order submitted.")
             continue
+        try:
+            learning_profile = adaptive_risk_profile(
+                DEFAULT_LEARNING_STATE,
+                symbol=row.symbol,
+                direction=str(row.signal.direction).upper(),
+            )
+            candidate_config = replace(
+                config,
+                risk_per_trade=config.risk_per_trade * D(learning_profile["risk_multiplier"]),
+                max_leverage=min(config.max_leverage, int(learning_profile["max_leverage"])),
+            )
+        except (OSError, ValueError, TypeError, ArithmeticError) as exc:
+            print(f"SKIP {row.symbol}: adaptive learning/risk state unavailable ({exc}); fail-closed.")
+            continue
+        print(
+            f"LEARNING RISK {row.symbol} {str(row.signal.direction).upper()}: "
+            f"sample={learning_profile['sample_size']} "
+            f"loss_streak={learning_profile['consecutive_losses']} "
+            f"risk_multiplier={learning_profile['risk_multiplier']} "
+            f"max_leverage={learning_profile['max_leverage']}x "
+            f"reason={learning_profile['reason']}"
+        )
         decision = build_bybit_decision(
             row, instrument, equity=usdt_equity,
             available_balance=usdt_available,
@@ -994,7 +1018,7 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
             risk_limit_tiers=risk_tiers,
             existing_symbol_notional=existing_symbol_notional,
             max_notional_override=max_demo_notional_usdt,
-            config=config,
+            config=candidate_config,
         )
         plan = decision.plan
         if not decision.status == "PLAN_READY" or plan is None:
