@@ -45,6 +45,11 @@ class MarketRegimeTests(unittest.TestCase):
     def test_opposing_trend_caps_leverage(self):
         self.assertEqual(leverage_cap_for_regime("TREND_UP", "SHORT", "LONG"), Decimal("5"))
 
+    def test_low_confidence_reduces_leverage(self):
+        self.assertEqual(leverage_cap_for_regime("TREND_UP", "LONG", "LONG", 30), Decimal("3"))
+        self.assertEqual(leverage_cap_for_regime("TREND_UP", "LONG", "LONG", 50), Decimal("5"))
+        self.assertEqual(leverage_cap_for_regime("TREND_UP", "LONG", "LONG", 65), Decimal("10"))
+
     def test_rejects_open_or_mixed_candles(self):
         rows, now = self.candles()
         with self.assertRaises(ValueError):
