@@ -75,6 +75,7 @@ def scan_bybit(
     minimum_volume_ratio: Decimal = Decimal("1.5"),
     now_seconds: int | None = None,
     fetch_klines: Callable | None = None,
+    watch_symbols: set[str] | None = None,
 ) -> tuple[BybitSignalRow, ...]:
     """Scan liquid USDT linear contracts using the existing four-timeframe strategy."""
     if not 1 <= limit <= 20:
@@ -82,6 +83,7 @@ def scan_bybit(
     now = int(time.time()) if now_seconds is None else int(now_seconds)
     instruments = {item.symbol: item for item in client.get_instruments()}
     tickers = client.get_tickers()
+    watched = {str(symbol).upper() for symbol in (watch_symbols or set())}
     candidates = []
     for ticker in tickers:
         symbol = str(ticker.get("symbol", "")).upper()
@@ -93,10 +95,17 @@ def scan_bybit(
         if min(last, bid, ask, turnover) <= 0 or bid >= ask:
             continue
         spread = (ask - bid) / ((ask + bid) / 2) * Decimal("10000")
-        if turnover >= minimum_turnover and spread <= maximum_spread_bps:
+        if ((turnover >= minimum_turnover and spread <= maximum_spread_bps)
+                or symbol in watched):
             candidates.append((symbol, last, turnover, spread))
     candidates.sort(key=lambda item: (item[2], -item[3]), reverse=True)
-    selected = candidates[:limit]
+    selected_by_symbol = {item[0]: item for item in candidates[:limit]}
+    # Keep open bot-owned positions in the market-data set even when they fall
+    # outside the liquidity-ranked entry universe.
+    for item in candidates:
+        if item[0] in watched:
+            selected_by_symbol[item[0]] = item
+    selected = list(selected_by_symbol.values())
     loader = fetch_klines or client.get_klines
     jobs = {}
     with ThreadPoolExecutor(max_workers=4) as pool:
