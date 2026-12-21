@@ -11,9 +11,9 @@ from typing import Any
 
 D = Decimal
 ZERO = D("0")
-DEFAULT_ACTIVATION_USDT = D("2.00")
-DEFAULT_MIN_GIVEBACK_USDT = D("0.50")
-DEFAULT_GIVEBACK_FRACTION = D("0.25")
+DEFAULT_ACTIVATION_USDT = D("0.05")
+DEFAULT_MIN_GIVEBACK_USDT = D("0.03")
+DEFAULT_GIVEBACK_FRACTION = D("0.20")
 MIN_LOCKED_NET_USDT = D("0.05")
 
 
@@ -48,12 +48,11 @@ def evaluate_profit_lock(
     giveback_fraction: Decimal = DEFAULT_GIVEBACK_FRACTION,
     minimum_locked_net_usdt: Decimal = MIN_LOCKED_NET_USDT,
 ) -> tuple[dict[str, str], ProfitLockDecision]:
-    """Update one position's peak and decide whether a verified close is due.
+    """Arm on at least max(0.05 USDT, 5 bps of notional) net profit.
 
-    Activation scales with position notional (5 bps), with a 2 USDT floor.
-    Once armed, the giveback allowance is max(0.50 USDT, 25% of peak).
-    A confirmed multi-timeframe reversal exits regardless of current net PnL;
-    reversal is a risk exit, not a profit-lock condition.
+    Once armed, close after a giveback of max(0.03 USDT, 20% of peak),
+    preserving at least 0.05 USDT estimated net profit. A confirmed
+    multi-timeframe reversal remains a risk exit regardless of PnL.
     """
     current = _decimal(current_net_profit, "current net profit")
     notional = _decimal(notional_usdt, "position notional")
