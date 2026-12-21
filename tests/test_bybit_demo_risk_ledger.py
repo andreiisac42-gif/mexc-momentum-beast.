@@ -24,12 +24,12 @@ class DemoRiskLedgerCurrencyTests(unittest.TestCase):
                 account_equity_usd=D("145882.4775455"),
             )
             self.assertLess(daily_loss, D("3"))
-            self.assertEqual(drawdown, D("0"))
+            self.assertEqual(drawdown, (D("50000") - D("49043.28805834")) / D("50000") * D("100"))
             saved = json.loads(path.read_text())
             self.assertEqual(saved["schema_version"], 2)
             self.assertEqual(saved["equity_currency"], "USDT")
             self.assertEqual(saved["day_start_equity"], "50000")
-            self.assertEqual(saved["peak_equity"], "49043.28805834")
+            self.assertEqual(saved["peak_equity"], "50000")
             self.assertEqual(saved["legacy_peak_equity_usd"], "146698.30449106")
             self.assertIn("account-wide USD", saved["migration_note"])
 
