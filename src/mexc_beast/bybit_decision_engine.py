@@ -45,6 +45,7 @@ def build_bybit_decision(
     drawdown_pct: Decimal = ZERO,
     risk_limit_tiers: list[dict] | None = None,
     existing_symbol_notional: Decimal = ZERO,
+    max_notional_override: Decimal | None = None,
     config: DemoRiskConfig = DemoRiskConfig(),
 ) -> BybitDecision:
     """Turn a qualified scanner row into a fully bounded plan-only decision."""
@@ -155,6 +156,7 @@ def build_bybit_decision(
         atr_pct=row.atr_pct,
         regime_confidence=row.regime_confidence,
         chart_alignment=row.chart_alignment,
+        max_notional_override=max_notional_override,
         config=effective_config,
     )
     plan = build_demo_order_plan(**planner_args)
@@ -213,7 +215,10 @@ def build_bybit_decision(
         tier_config = replace(effective_config, max_leverage=effective_max_leverage)
         tier_args = dict(planner_args)
         tier_args["config"] = tier_config
-        tier_args["max_notional_override"] = remaining_tier_notional
+        tier_args["max_notional_override"] = (
+            min(remaining_tier_notional, max_notional_override)
+            if max_notional_override is not None else remaining_tier_notional
+        )
         plan = build_demo_order_plan(**tier_args)
     if not plan.accepted:
         return BybitDecision(row.symbol, "NO_TRADE", plan.reason, plan)
