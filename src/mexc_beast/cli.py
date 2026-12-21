@@ -199,6 +199,11 @@ def run_paper_scan(config, args) -> int:
 
 
 
+def _ranked_entry_symbols(rows) -> list[str]:
+    """Extract normalized symbols from ranked ScanRow objects."""
+    return [str(row.symbol).upper() for row in rows]
+
+
 def run_paper_loop(config, args, *, aggressive: bool = False) -> int:
     if aggressive and args.paper_state == "reports/paper_portfolio.json":
         args.paper_state = "reports/aggressive_paper.json"
@@ -313,10 +318,9 @@ def run_paper_loop(config, args, *, aggressive: bool = False) -> int:
                     min(args.min_turnover, Decimal('25000')) if aggressive else args.min_turnover,
                     min(args.max_spread_bps, Decimal('20')) if aggressive else args.max_spread_bps,
                 )
-                entry_symbols = [
-                    str(row.get('symbol', '')).upper()
-                    for row in rank_momentum_universe(universe_rows, 20 if aggressive else args.limit)
-                ]
+                entry_symbols = _ranked_entry_symbols(
+                    rank_momentum_universe(universe_rows, 20 if aggressive else args.limit)
+                )
                 entry_feed.set_symbols(entry_symbols)
                 result = run_paper_cycle(
                     client, engine, now_ms=int(time.time() * 1000),
