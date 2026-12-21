@@ -47,6 +47,22 @@ class BybitPublicClientTests(unittest.TestCase):
                          [D("100000"), D("200000")])
         self.assertEqual(tiers[1]["max_leverage"], D("8"))
 
+    def test_risk_limits_cap_exchange_leverage_at_hard_100x_limit(self):
+        payload = {"list": [
+            {"id": 1, "symbol": "BTCUSDT", "riskLimitValue": "50000",
+             "maxLeverage": "200"},
+            {"id": 2, "symbol": "BTCUSDT", "riskLimitValue": "100000",
+             "maxLeverage": "125"},
+            {"id": 3, "symbol": "BTCUSDT", "riskLimitValue": "200000",
+             "maxLeverage": "80"},
+        ]}
+        with patch.object(self.client, "_get", return_value=payload):
+            tiers = self.client.get_risk_limits("BTCUSDT")
+        self.assertEqual([tier["max_leverage"] for tier in tiers],
+                         [D("100"), D("100"), D("80")])
+        self.assertEqual([tier["exchange_max_leverage"] for tier in tiers],
+                         [D("200"), D("125"), D("80")])
+
     def test_risk_limits_reject_mismatched_symbol_rows(self):
         payload = {"list": [
             {"id": 1, "symbol": "ETHUSDT", "riskLimitValue": "100000",
