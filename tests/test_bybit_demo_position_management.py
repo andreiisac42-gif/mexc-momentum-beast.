@@ -57,7 +57,7 @@ class DemoPositionManagementTests(unittest.TestCase):
         self.assertEqual(len(private.trailing_calls), 1)
         call = private.trailing_calls[0]
         self.assertEqual(call["trailing_distance"], D("0.5"))
-        self.assertEqual(call["active_price"], D("100.750"))
+        self.assertIsNone(call["active_price"])
         self.assertIn("distance=0.50", output.getvalue())
         self.assertIn("BTCUSDT", armed)
 
