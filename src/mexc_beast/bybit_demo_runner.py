@@ -396,10 +396,9 @@ class DemoRiskLedger:
                 data.get("legacy_peak_equity_usd") is not None
                 and data.get("migration_note")
             )
-            if legacy_peak_unverified:
-                # This legacy migration never proved the denomination of its
-                # daily baseline or peak. Start drawdown tracking from the
-                # first live USDT equity observation instead.
+            if version < 2 or legacy_peak_unverified:
+                # Legacy state never proved the denomination of its peak.
+                # Start drawdown tracking from live USDT equity instead.
                 peak = None
             if same_utc_day and data.get("day_start_equity") is not None:
                 start = D(str(data["day_start_equity"]))
