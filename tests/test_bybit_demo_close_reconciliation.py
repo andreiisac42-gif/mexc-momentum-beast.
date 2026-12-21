@@ -4,7 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from mexc_beast.bybit_demo_runner import manage_fee_aware_profit_exits
+from mexc_beast.bybit_demo_runner import (\n    manage_fee_aware_profit_exits, reconcile_pending_learning_outcomes,\n)\nfrom mexc_beast.bybit_demo_learning import build_learning_report
 
 
 def exit_decision(*args, **kwargs):
@@ -24,7 +24,7 @@ class FakePrivate:
         self.after_close = after_close if after_close is not None else []
         self.response = response if response is not None else {"orderId": "close-1"}
         self.closed = []
-        self.position_reads = 0
+        self.position_reads = 0\n        self.closed_pnl_history = []
 
     def get_taker_fee_rate(self, symbol):
         return 0.0006
@@ -73,6 +73,32 @@ class CloseReconciliationTests(unittest.TestCase):
         self.assertEqual(faults, [])
         self.assertEqual(private.closed[0]["size"], "0.07")
         self.assertEqual(owned, {})
+
+
+    def test_delayed_closed_pnl_is_reconciled_once_on_later_check(self):
+        fresh = {**self.snapshot, "size": "0.07"}
+        private = FakePrivate([fresh], [])
+        owned = {"BTCUSDT": "LONG"}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            pending_path = root / "pending-learning.json"
+            learning_path = root / "learning.json"
+            with patch("mexc_beast.bybit_demo_runner.DEFAULT_PENDING_CLOSES", pending_path), \
+                 patch("mexc_beast.bybit_demo_runner.DEFAULT_LEARNING_STATE", learning_path):
+                faults = self.run_exit(private, owned, directory)
+                self.assertEqual(faults, [])
+                self.assertEqual(reconcile_pending_learning_outcomes(private), 1)
+                private.closed_pnl_history = [{
+                    "orderId": "close-1", "closedSize": "0.07",
+                    "avgEntryPrice": "100", "avgExitPrice": "99",
+                    "updatedTime": "123456", "closedPnl": "-0.10",
+                }]
+                self.assertEqual(reconcile_pending_learning_outcomes(private), 0)
+                self.assertEqual(reconcile_pending_learning_outcomes(private), 0)
+                report = build_learning_report(learning_path)
+                self.assertEqual(report["sample_size"], 1)
+                self.assertEqual(report["groups"][0]["losses"], 1)
+                self.assertFalse(pending_path.exists() and '"pending": [' in pending_path.read_text())
 
     def test_does_not_close_other_hedge_leg_when_owned_leg_is_already_flat(self):
         other_leg = {**self.snapshot, "side": "Sell", "positionIdx": 2, "size": "0.03"}
