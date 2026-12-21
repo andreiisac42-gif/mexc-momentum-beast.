@@ -37,7 +37,7 @@ class DemoPositionManagementTests(unittest.TestCase):
             "avgPrice": "100", "positionIdx": 0,
         }
         self.row = SimpleNamespace(
-            symbol="BTCUSDT", last_price=D("102"), atr_pct=D("1.0"),
+            symbol="BTCUSDT", last_price=D("102"), mark_price=D("102"), atr_pct=D("1.0"),
         )
         self.instrument = SimpleNamespace(tick_size=D("0.1"))
 
