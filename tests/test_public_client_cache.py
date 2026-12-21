@@ -1,4 +1,6 @@
 import unittest
+from datetime import datetime, timezone
+from email.utils import format_datetime
 from unittest.mock import MagicMock, Mock, patch
 
 from mexc_beast.exchange.mexc.public_client import MexcPublicClient
@@ -58,6 +60,19 @@ class PublicClientCacheTests(unittest.TestCase):
             with self.assertRaisesRegex(Exception, "cooldown active"):
                 client._get("/api/v1/contract/kline/BTC_USDT?interval=Min1")
         self.assertEqual(urlopen.call_count, 1)
+
+    def test_server_clock_uses_http_date_instead_of_device_clock(self):
+        response = MagicMock()
+        server_time = datetime(2026, 12, 21, 12, 0, 0, tzinfo=timezone.utc)
+        response.headers.get.return_value = format_datetime(server_time, usegmt=True)
+        with patch("mexc_beast.exchange.mexc.public_client.time.time", return_value=server_time.timestamp() - 180):
+            self.client._observe_server_date(response)
+        with patch("mexc_beast.exchange.mexc.public_client.time.time", return_value=server_time.timestamp() - 179):
+            self.assertEqual(self.client.server_now_seconds(), int(server_time.timestamp()) + 1)
+
+    def test_server_clock_falls_back_to_local_time_without_date_header(self):
+        with patch("mexc_beast.exchange.mexc.public_client.time.time", return_value=1_800_000_000):
+            self.assertEqual(self.client.server_now_seconds(), 1_800_000_000)
 
     def test_contracts_and_tickers_have_separate_cache_keys(self):
         self.client._get = Mock(side_effect=[[], []])
