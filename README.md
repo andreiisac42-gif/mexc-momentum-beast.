@@ -86,11 +86,11 @@ The portfolio state defaults to `reports/paper_portfolio.json`; override it with
 
 ## Завершение системы — обязательные этапы
 
-1. Интегрировать read-only WebSocket depth stream с paper coordinator: синхронизация стаканов, reconnect/resnapshot, freshness gate и REST fallback без двойного управления позициями.
-2. Добавить bounded raw market-data journal (свечи, стакан, funding, server timestamps) с атомарной записью, ротацией и replay.
-3. Расширить историческую проверку: комиссии, funding settlements, spread/slippage, задержки, пропуски данных и out-of-sample walk-forward; не подгонять параметры по тестовой выборке.
-4. Проверить все risk gates и exit scenarios: long/short, частичные данные, disconnect, stale quote, restart/recovery, daily loss и drawdown breaker.
-5. Выполнить полный набор тестов, длительный PAPER soak и опубликовать сводный отчёт. До этого система считается исследовательской, не готовой к реальным ордерам.
+1. [x] Интегрировать read-only WebSocket depth feed для новых входов и сопровождения позиций: sequence sync, reconnect/resnapshot, freshness gate и REST fallback.
+2. [x] Добавить ограниченный JSONL-журнал синхронизированных snapshots стакана из WS/REST, ротацию по размеру/количеству файлов и проверку/replay сегментов.
+3. [ ] Расширить журнал на закрытые свечи и funding settlements; добавить replay стратегии с учётом исторических funding, спреда, проскальзывания, задержки и пропусков данных.
+4. [ ] Расширить out-of-sample walk-forward и отказоустойчивые сценарии: long/short, частичные данные, disconnect, stale quote, restart/recovery, daily loss и drawdown breaker.
+5. [ ] Выполнить полный набор тестов, длительный PAPER soak и опубликовать сводный отчёт. До этого система остаётся исследовательской и не готова к реальным ордерам.
 
 ## Безопасность
 
