@@ -44,8 +44,14 @@ class BybitDecisionRiskTierTests(unittest.TestCase):
         self.assertEqual(decision.plan.leverage, 8)
         self.assertLessEqual(decision.plan.notional, D("1000"))
 
-    def test_existing_symbol_exposure_is_included_in_tier_limit(self):
+    def test_existing_symbol_exposure_reduces_candidate_to_remaining_tier_capacity(self):
         decision = self.decide(existing_symbol_notional=D("950"))
+        self.assertEqual(decision.status, "PLAN_READY")
+        self.assertLessEqual(decision.plan.notional, D("50"))
+        self.assertEqual(decision.plan.leverage, 8)
+
+    def test_existing_symbol_exposure_at_or_above_maximum_tier_blocks_entry(self):
+        decision = self.decide(existing_symbol_notional=D("1000"))
         self.assertEqual(decision.status, "NO_TRADE")
         self.assertEqual(decision.reason, "RISK_TIER_POSITION_VALUE_EXCEEDED")
 
