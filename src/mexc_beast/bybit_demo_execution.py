@@ -144,10 +144,16 @@ class BybitDemoExecutionClient:
         if Decimal(leverage) > maximum:
             raise ValueError("Selected leverage exceeds this contract's maximum")
         value = str(leverage)
-        self._request("POST", "/v5/position/set-leverage", {
-            "category": "linear", "symbol": symbol,
-            "buyLeverage": value, "sellLeverage": value,
-        })
+        try:
+            self._request("POST", "/v5/position/set-leverage", {
+                "category": "linear", "symbol": symbol,
+                "buyLeverage": value, "sellLeverage": value,
+            })
+        except BybitDemoExecutionError as exc:
+            # Bybit V5 retCode 110043 means the requested leverage is already set.
+            # This is an idempotent success; continue to the separately validated entry.
+            if "Bybit retCode=110043" not in str(exc):
+                raise
 
     def place_market_entry(self, *, symbol: str, side: str, quantity: Decimal,
                            stop_loss: Decimal, take_profit: Decimal,
