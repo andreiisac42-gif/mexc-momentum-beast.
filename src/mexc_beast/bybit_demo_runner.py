@@ -721,7 +721,10 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
               f"reasons={','.join(row.signal.reasons)}")
         print(f"RISK {row.symbol} lev={plan.leverage}x qty={plan.quantity} "
               f"notional={plan.notional} margin={plan.margin_required} "
-              f"risk={plan.risk_usdt} USDT SL={plan.stop_loss} TP={plan.take_profit}")
+              f"all_in_risk={plan.risk_usdt} USDT "
+              f"price_risk={plan.price_risk_usdt} "
+              f"fee_slippage_reserve={plan.cost_reserve_usdt} "
+              f"SL={plan.stop_loss} TP={plan.take_profit}")
         if not enable_orders:
             continue
         if reserved_slots + opened >= config.max_open_positions:
