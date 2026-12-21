@@ -199,6 +199,7 @@ class PaperTradingEngine:
         rsi_value = None
         regime_name = "UNKNOWN"
         regime_bias = "NEUTRAL"
+        regime_confidence = 0
         for diagnostic in signal.chart_diagnostics:
             if diagnostic.startswith("CHART_ALIGNMENT_"):
                 try:
@@ -221,6 +222,11 @@ class PaperTradingEngine:
                 regime_name = diagnostic.split("=", 1)[1]
             elif diagnostic.startswith("REGIME_BIAS="):
                 regime_bias = diagnostic.split("=", 1)[1]
+            elif diagnostic.startswith("REGIME_CONFIDENCE="):
+                try:
+                    regime_confidence = int(diagnostic.split("=", 1)[1])
+                except ValueError:
+                    regime_confidence = 0
         if cfg.require_full_timeframe_alignment and (
             len(signal.timeframe_returns) != 4
             or any(frame.direction != signal.direction for frame in signal.timeframe_returns)
@@ -292,7 +298,7 @@ class PaperTradingEngine:
                 microprice_edge_bps=signed_microprice_edge, atr_pct=atr_pct,
             )
             regime_cap = leverage_cap_for_regime(
-                regime_name, signal.direction, regime_bias
+                regime_name, signal.direction, regime_bias, regime_confidence
             )
             leverage = min(decision.leverage, regime_cap)
             if leverage < cfg.minimum_auto_leverage:
