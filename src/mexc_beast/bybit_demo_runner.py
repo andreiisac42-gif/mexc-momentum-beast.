@@ -392,6 +392,15 @@ class DemoRiskLedger:
             if version >= 2 and data.get("equity_currency") != "USDT":
                 raise ValueError("Demo risk state equity currency is not USDT")
             same_utc_day = data.get("utc_date") == today
+            legacy_peak_unverified = bool(
+                data.get("legacy_peak_equity_usd") is not None
+                and data.get("migration_note")
+            )
+            if not same_utc_day and legacy_peak_unverified:
+                # The earlier migration derived this USDT peak from an
+                # unverified legacy daily baseline. Do not carry it across
+                # UTC days; initialize a fresh USDT peak from live equity.
+                peak = None
             if same_utc_day and data.get("day_start_equity") is not None:
                 start = D(str(data["day_start_equity"]))
                 if not start.is_finite() or start <= 0:
@@ -421,7 +430,7 @@ class DemoRiskLedger:
                 "equity_currency": data.get("equity_currency"),
                 "utc_date": today,
                 "day_start_equity": str(start) if start is not None else None,
-                "peak_equity": str(peak),
+                "peak_equity": str(peak) if peak is not None else None,
                 "daily_baseline_verified": baseline_verified,
                 **({"legacy_peak_equity_usd": data["legacy_peak_equity_usd"]}
                    if "legacy_peak_equity_usd" in data else {}),
