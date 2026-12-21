@@ -767,7 +767,7 @@ def main() -> int:
     print("BYBIT DEMO AUTONOMOUS TRADING LOOP")
     print("Endpoint pinned to https://api-demo.bybit.com")
     print("Orders: ENABLED (Demo only)" if enabled else "Orders: DISABLED (plan-only)")
-    print("Adaptive leverage: 0x / 10x / 20x / 50x / 100x, capped per contract")
+    print("Adaptive leverage: 0x / 10x / 15x / 20x / 30x / 50x / 80x / 100x, capped per contract")
     print("Risk: 0.25% per trade; max 2 positions; daily stop OFF; drawdown stop 5%")
     print("Every entry includes exchange-side MarkPrice SL/TP.")
     public = BybitPublicClient()
