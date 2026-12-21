@@ -59,6 +59,35 @@ class BybitDemoExecutionClientTests(unittest.TestCase):
         self.assertEqual(result, expected)
         self.assertEqual(request.call_args.args[2]["orderId"], "demo-order")
 
+    def test_order_link_reconciliation_checks_realtime_then_history(self):
+        expected = {"orderLinkId": "beast-restart-1", "orderStatus": "Filled",
+                    "cumExecQty": "0.01"}
+        with patch.object(self.client, "_request",
+                          side_effect=[{"list": []}, {"list": [expected]}]) as request:
+            result = self.client.get_order_status_by_link_id("BTCUSDT", "beast-restart-1")
+        self.assertEqual(result, expected)
+        self.assertEqual(request.call_count, 2)
+        self.assertEqual(request.call_args_list[0].args[2]["orderLinkId"], "beast-restart-1")
+        self.assertEqual(request.call_args_list[1].args[1], "/v5/order/history")
+
+    def test_order_link_reconciliation_returns_realtime_match(self):
+        expected = {"orderLinkId": "beast-restart-2", "orderStatus": "New"}
+        with patch.object(self.client, "_request", return_value={"list": [expected]}) as request:
+            result = self.client.get_order_status_by_link_id("ETHUSDT", "beast-restart-2")
+        self.assertEqual(result, expected)
+        request.assert_called_once()
+
+    def test_order_link_reconciliation_fails_closed_when_not_visible(self):
+        with patch.object(self.client, "_request", side_effect=[{"list": []}, {"list": []}]):
+            with self.assertRaisesRegex(RuntimeError, "not yet visible"):
+                self.client.get_order_status_by_link_id("BTCUSDT", "beast-restart-3")
+
+    def test_order_link_reconciliation_rejects_invalid_identifiers(self):
+        with self.assertRaises(ValueError):
+            self.client.get_order_status_by_link_id("BTCUSD", "beast-1")
+        with self.assertRaises(ValueError):
+            self.client.get_order_status_by_link_id("BTCUSDT", "bad link")
+
     def test_wallet_balance_separates_account_usd_from_usdt_coin_values(self):
         response = {"list": [{
             "totalEquity": "146698.30",
