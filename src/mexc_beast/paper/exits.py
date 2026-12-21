@@ -87,6 +87,10 @@ def evaluate_exit(position: PaperPosition, *, now_ms: int,
                     return ExitDecision(True, "TRAILING_PROFIT_RETRACE")
     if now_ms - position.opened_at_ms >= policy.max_holding_ms:
         if policy.time_exit_enabled:
-            return ExitDecision(True, "MAX_HOLD_TIME_EXIT")
+            # A maximum-hold timer is not a loss-taking instruction. Only close
+            # when the estimated result after fees/funding is strictly positive.
+            if estimated_net_pnl is not None and estimated_net_pnl > ZERO:
+                return ExitDecision(True, "MAX_HOLD_TIME_PROFIT_EXIT")
+            return ExitDecision(False, "MAX_HOLD_TIME_LOSS_HOLD")
         return ExitDecision(False, "HOLD_TIME_DIAGNOSTIC")
     return ExitDecision(False, "HOLD")
