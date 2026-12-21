@@ -14,7 +14,8 @@ from mexc_beast.exchange.bybit_public import BybitInstrument
 ZERO = Decimal("0")
 ONE = Decimal("1")
 STOP_ATR_MULTIPLIER = Decimal("1.5")
-TARGET_R_MULTIPLIER = Decimal("1.8")
+BASE_TARGET_R_MULTIPLIER = Decimal("1.8")
+MAX_TARGET_R_MULTIPLIER = Decimal("4.0")
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,14 +101,36 @@ def build_bybit_decision(
 
     if signal.direction == "LONG":
         stop = _round_to_step(entry - atr_distance, instrument.tick_size, "down")
-        target = _round_to_step(entry + atr_distance * TARGET_R_MULTIPLIER,
-                                instrument.tick_size, "up")
     elif signal.direction == "SHORT":
         stop = _round_to_step(entry + atr_distance, instrument.tick_size, "up")
-        target = _round_to_step(entry - atr_distance * TARGET_R_MULTIPLIER,
-                                instrument.tick_size, "down")
     else:
         return BybitDecision(row.symbol, "NO_TRADE", "INVALID_SIGNAL_DIRECTION", None)
+
+    # Select a target that can clear the configured net reward/risk after
+    # estimated round-trip fees and slippage. Never extend beyond 4R: if the
+    # required target is farther away, the risk planner rejects the capped plan.
+    cost_rate = config.taker_fee_rate + config.slippage_rate
+    if (not cost_rate.is_finite() or cost_rate < ZERO or cost_rate >= ONE
+            or not config.minimum_reward_risk.is_finite()
+            or config.minimum_reward_risk <= ZERO):
+        return BybitDecision(row.symbol, "NO_TRADE", "INVALID_COST_OR_REWARD_RISK_CONFIG", None)
+    stop_distance = abs(entry - stop)
+    stop_cost = (entry + stop) * cost_rate
+    all_in_stop_risk = stop_distance + stop_cost
+    required_reward_distance = (
+        config.minimum_reward_risk * all_in_stop_risk
+        + (Decimal("2") * entry * cost_rate)
+    ) / (ONE - cost_rate)
+    base_reward_distance = stop_distance * BASE_TARGET_R_MULTIPLIER
+    maximum_reward_distance = stop_distance * MAX_TARGET_R_MULTIPLIER
+    target_distance = min(
+        maximum_reward_distance,
+        max(base_reward_distance, required_reward_distance),
+    )
+    if signal.direction == "LONG":
+        target = _round_to_step(entry + target_distance, instrument.tick_size, "up")
+    else:
+        target = _round_to_step(entry - target_distance, instrument.tick_size, "down")
 
     # First build a candidate under the published instrument-level maximum.
     contract_cap = max(1, min(100, int(instrument.max_leverage)))
