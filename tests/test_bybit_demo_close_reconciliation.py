@@ -6,7 +6,8 @@ from unittest.mock import patch
 
 from mexc_beast.bybit_demo_runner import (
     manage_fee_aware_profit_exits, reconcile_pending_learning_outcomes,
-)\nfrom mexc_beast.bybit_demo_learning import build_learning_report
+)
+from mexc_beast.bybit_demo_learning import build_learning_report
 
 
 def exit_decision(*args, **kwargs):
