@@ -368,9 +368,14 @@ def evaluate_momentum(
     if chart_alignment < minimum_chart_alignment:
         return MomentumEvaluation(None, ("CHART_CONTEXT_CONFLICT",))
 
-    score = 60 if aligned_count == 4 else 55
+    # Quality points combine independent evidence. The old 60+20+15 formula
+    # could award 95 while chart confirmation contributed nothing; that was
+    # deterministic scoring, not a calibrated win probability.
+    score = 50
     reasons = (["ALL_TIMEFRAMES_ALIGNED"] if aligned_count == 4
                else ["THREE_OF_FOUR_TIMEFRAMES_ALIGNED"])
+    if aligned_count == 4:
+        score += 15
     # Only momentum supporting the selected direction contributes to the
     # strength bonus. A strong counter-trend H1 candle must not inflate score.
     strong_count = sum(
@@ -378,11 +383,41 @@ def evaluate_momentum(
         if item.strong and item.direction == selected_direction
     )
     if strong_count >= 2:
-        score += 20
+        score += 10
         reasons.append("MULTI_TIMEFRAME_MOMENTUM_STRONG")
     if volume_ratio >= minimum_volume_ratio:
-        score += 15
+        score += 10
         reasons.append("VOLUME_EXPANSION")
+
+    alignment = next(
+        (int(item.split("_")[2]) for item in chart_diagnostics
+         if item.startswith("CHART_ALIGNMENT_") and "_OF_" in item),
+        0,
+    )
+    if alignment == 3:
+        score += 5
+        reasons.append("FULL_CHART_ALIGNMENT")
+
+    indicator_alignment = next(
+        (item for item in chart_diagnostics if item.startswith("INDICATOR_ALIGNMENT_")),
+        "",
+    )
+    if indicator_alignment:
+        try:
+            votes, total = indicator_alignment.split("=", 1)[1].split("_OF_")
+            if int(total) > 0 and int(votes) * 2 >= int(total) + 1:
+                score += 5
+                reasons.append("INDICATOR_MAJORITY_CONFIRMATION")
+        except (ValueError, IndexError):
+            pass
+
+    if regime_bias == selected_direction and regime_confidence >= Decimal("0.70"):
+        score += 5
+        reasons.append("HIGHER_TIMEFRAME_REGIME_CONFIRMS")
+    if breakout_in_direction:
+        score += 5
+        reasons.append("DIRECTIONAL_STRUCTURE_BREAKOUT")
+
     if score < minimum_score:
         return MomentumEvaluation(None, ("SCORE_BELOW_MINIMUM",))
 
