@@ -154,13 +154,15 @@ class BybitPublicClient:
                 leverage = _dec(row.get("maxLeverage"), "risk-tier maximum leverage")
             except BybitPublicAPIError:
                 raise
-            if leverage > Decimal("100"):
-                raise BybitPublicAPIError("Risk-tier leverage exceeds the hard 100x cap")
+            # The exchange may publish tiers above this bot's hard cap.
+            # Preserve the exchange value for diagnostics, but expose only the
+            # capped value to all downstream sizing decisions.
             parsed.append({
                 "id": row.get("id"),
                 "symbol": symbol,
                 "risk_limit_value": limit,
-                "max_leverage": leverage,
+                "exchange_max_leverage": leverage,
+                "max_leverage": min(leverage, Decimal("100")),
             })
         parsed.sort(key=lambda tier: tier["risk_limit_value"])
         if any(parsed[i]["risk_limit_value"] >= parsed[i + 1]["risk_limit_value"]
