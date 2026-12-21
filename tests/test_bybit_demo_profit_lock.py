@@ -17,12 +17,13 @@ class ProfitLockStateMachineTests(unittest.TestCase):
             reversal_confirmed=reversal,
         )
 
-    def test_arms_after_net_profit_activation_and_keeps_running(self):
-        state, decision = self.evaluate(None, "5")
+    def test_arms_after_small_fee_adjusted_net_profit_and_keeps_running(self):
+        state, decision = self.evaluate(None, "0.06", notional="100")
         self.assertEqual(decision.action, "HOLD")
         self.assertEqual(decision.reason, "PROFIT_LOCK_ARMED")
         self.assertTrue(decision.armed)
-        self.assertEqual(state["peak_net_profit"], "5")
+        self.assertEqual(state["peak_net_profit"], "0.06")
+        self.assertEqual(decision.exit_floor, D("0.05"))
 
     def test_peak_is_persisted_and_updated(self):
         state, _ = self.evaluate(None, "10")
@@ -32,22 +33,23 @@ class ProfitLockStateMachineTests(unittest.TestCase):
 
     def test_normal_pullback_does_not_exit_inside_allowance(self):
         state, _ = self.evaluate(None, "10")
-        updated, decision = self.evaluate(state, "8")
+        updated, decision = self.evaluate(state, "8.50")
         self.assertEqual(decision.action, "HOLD")
         self.assertEqual(updated["peak_net_profit"], "10")
+        self.assertEqual(decision.exit_floor, D("8.00"))
 
     def test_large_pullback_exits_and_preserves_positive_floor(self):
         state, _ = self.evaluate(None, "10")
-        _, decision = self.evaluate(state, "7")
+        _, decision = self.evaluate(state, "7.99")
         self.assertEqual(decision.action, "EXIT")
         self.assertEqual(decision.reason, "PROFIT_RETRACEMENT")
-        self.assertEqual(decision.exit_floor, D("7.50"))
+        self.assertEqual(decision.exit_floor, D("8.00"))
 
-    def test_peak_40_exits_after_25_percent_giveback(self):
+    def test_peak_40_exits_after_20_percent_giveback(self):
         state, _ = self.evaluate(None, "40")
-        _, decision = self.evaluate(state, "29.99")
+        _, decision = self.evaluate(state, "31.99")
         self.assertEqual(decision.action, "EXIT")
-        self.assertEqual(decision.exit_floor, D("30.00"))
+        self.assertEqual(decision.exit_floor, D("32.00"))
 
     def test_confirmed_reversal_exits_positive_net_profit(self):
         state, _ = self.evaluate(None, "1")
