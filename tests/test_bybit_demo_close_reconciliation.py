@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from decimal import Decimal
@@ -135,6 +136,34 @@ class CloseReconciliationTests(unittest.TestCase):
         self.assertEqual(faults, [])
         self.assertEqual(private.closed, [])
         self.assertEqual(owned, {})
+
+    def test_accepted_close_id_is_persisted_before_position_read_and_blocks_retry(self):
+        fresh = {**self.snapshot, "size": "0.07"}
+
+        class PositionReadFailsAfterSubmit(FakePrivate):
+            def get_positions(self, symbol=None):
+                self.position_reads += 1
+                if self.position_reads > 1:
+                    raise OSError("simulated position endpoint timeout")
+                return self.fresh_positions
+
+        private = PositionReadFailsAfterSubmit([fresh], [])
+        owned = {"BTCUSDT": "LONG"}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            pending_path = root / "pending-learning.json"
+            with patch("mexc_beast.bybit_demo_runner.DEFAULT_PENDING_CLOSES", pending_path):
+                faults = self.run_exit(private, owned, directory)
+                self.assertTrue(any("simulated position endpoint timeout" in fault for fault in faults))
+                self.assertEqual(private.closed, [fresh])
+                self.assertEqual(
+                    json.loads(pending_path.read_text(encoding="utf-8"))["pending"][0]["order_id"],
+                    "close-1",
+                )
+                # A later cycle sees the durable order identity and does not POST again.
+                second_faults = self.run_exit(private, owned, directory)
+                self.assertEqual(second_faults, [])
+                self.assertEqual(len(private.closed), 1)
 
     def test_missing_order_id_is_uncertain_and_never_retried(self):
         fresh = {**self.snapshot, "size": "0.07"}
