@@ -48,7 +48,7 @@ class BybitDemoRiskPlannerTests(unittest.TestCase):
         self.assertEqual(plan.reason, "INVALID_SHORT_STOP_OR_TARGET")
 
     def test_reward_risk_gate(self):
-        self.assertEqual(self.make(take_profit=D("101")).reason, "REWARD_RISK_BELOW_MINIMUM")
+        self.assertEqual(self.make(take_profit=D("101")).reason, "REWARD_RISK_BELOW_MINIMUM_AFTER_COSTS")
 
     def test_max_positions_gate(self):
         self.assertEqual(self.make(open_positions=10).reason, "MAX_OPEN_POSITIONS_REACHED")
