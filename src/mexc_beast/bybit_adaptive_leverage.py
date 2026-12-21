@@ -24,7 +24,7 @@ def select_adaptive_leverage(
     chart_alignment: int,
     max_leverage: int = 100,
 ) -> LeverageDecision:
-    """Choose 0x or a 10/20/50/100x tier from measured market context."""
+    """Choose 0x or a 10/15/20/30/50/80/100x tier from measured market context."""
     values = (spread_bps, atr_pct, regime_confidence)
     if any(not value.is_finite() for value in values):
         return LeverageDecision(0, "NON_FINITE_MARKET_CONTEXT")
@@ -53,17 +53,35 @@ def select_adaptive_leverage(
     ):
         tier, reason = 100, "EXCEPTIONAL_CONTEXT_100X"
     elif (
+        score >= 97 and spread_bps <= Decimal("1.5")
+        and atr_pct <= Decimal("1.0") and chart_alignment == 3
+        and regime_confidence >= Decimal("0.93")
+    ):
+        tier, reason = 80, "ELITE_CONTEXT_80X"
+    elif (
         score >= 95 and spread_bps <= Decimal("2")
         and atr_pct <= Decimal("1.2") and chart_alignment == 3
         and regime_confidence >= Decimal("0.90")
     ):
         tier, reason = 50, "VERY_STRONG_CONTEXT_50X"
     elif (
+        score >= 93 and spread_bps <= Decimal("2.5")
+        and atr_pct <= Decimal("1.5") and chart_alignment == 3
+        and regime_confidence >= Decimal("0.85")
+    ):
+        tier, reason = 30, "HIGH_QUALITY_CONTEXT_30X"
+    elif (
         score >= 90 and spread_bps <= Decimal("3")
         and atr_pct <= Decimal("1.8") and chart_alignment >= 2
         and regime_confidence >= Decimal("0.80")
     ):
         tier, reason = 20, "STRONG_CONTEXT_20X"
+    elif (
+        score >= 85 and spread_bps <= Decimal("4")
+        and atr_pct <= Decimal("2.2") and chart_alignment >= 2
+        and regime_confidence >= Decimal("0.70")
+    ):
+        tier, reason = 15, "GOOD_CONTEXT_15X"
     elif regime_confidence < Decimal("0.60"):
         tier, reason = 10, "UNCERTAIN_REGIME_BASELINE_10X"
 
