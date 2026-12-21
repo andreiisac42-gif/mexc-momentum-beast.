@@ -84,8 +84,8 @@ class BybitDecisionRiskTierTests(unittest.TestCase):
 
     def test_opposing_regime_blocks_without_directional_breakout(self):
         self.row.signal.chart_diagnostics = (
-            "REGIME_NAME=TREND_UP",
-            "REGIME_BIAS=LONG",
+            "REGIME_NAME=TREND_DOWN",
+            "REGIME_BIAS=SHORT",
             "REGIME_CONFIDENCE=0.60",
         )
         decision = self.decide()
@@ -96,10 +96,10 @@ class BybitDecisionRiskTierTests(unittest.TestCase):
 
     def test_opposing_regime_allows_confirmed_directional_breakout(self):
         self.row.signal.chart_diagnostics = (
-            "REGIME_NAME=TREND_UP",
-            "REGIME_BIAS=LONG",
+            "REGIME_NAME=TREND_DOWN",
+            "REGIME_BIAS=SHORT",
             "REGIME_CONFIDENCE=0.60",
-            "BREAKOUT_DOWN",
+            "BREAKOUT_UP",
         )
         decision = self.decide()
         self.assertEqual(decision.status, "PLAN_READY")
