@@ -7,6 +7,7 @@
 - Публичный MEXC Futures REST-клиент и read-only depth WebSocket с reconnect, heartbeat, bounded queue и resnapshot после sequence gap.
 - Сканер активных USDT-settled perpetual contracts и ограниченный LONG/SHORT momentum scanner.
 - Min1/Min5/Min15/Min60 закрытые свечи, проверки целостности и мульти-таймфреймовая оценка.
+- Синхронизация времени анализа по HTTP `Date` от MEXC: candle validation использует часы биржи, если серверное время получено; локальные часы остаются fallback. Это предотвращает ложные `FUTURE_CANDLES` из-за умеренного дрейфа времени Android/Termux.
 - Локальная книга ордеров с синхронизацией и freshness gate.
 - Order-flow imbalance, spread, microprice и fail-closed подтверждение направления.
 - Paper market-fill simulator: crossing spread, adverse slippage, ограниченное влияние размера заявки на глубину, taker fee.
@@ -81,11 +82,13 @@ The portfolio state defaults to `reports/paper_portfolio.json`; override it with
 
 `mexc_beast.research.backtest.run_replay` принимает проверенный Min1 ряд и timestamped `ReplaySignal`; сигнал на закрытии свечи исполняется не раньше следующего открытия. `walk_forward_replay` измеряет стратегию на последовательных out-of-sample фолдах. Модель использует фиксированные taker fee и slippage; историческая глубина стакана, funding settlements и liquidation tiers в OHLC replay не симулируются, поэтому результаты являются исследовательской оценкой, а не обещанием доходности.
 
-## Следующие этапы
+## Завершение системы — обязательные этапы
 
-1. Перевести однократный REST paper cycle в непрерывный WebSocket-driven runner с периодическим обновлением свечей и funding.
-2. Добавить сохранение сырого market replay для полноценного out-of-sample order-book backtest.
-3. Провести длительный paper soak и оценить статистику после всех расходов; не включать live orders без отдельной проверки риска.
+1. Интегрировать read-only WebSocket depth stream с paper coordinator: синхронизация стаканов, reconnect/resnapshot, freshness gate и REST fallback без двойного управления позициями.
+2. Добавить bounded raw market-data journal (свечи, стакан, funding, server timestamps) с атомарной записью, ротацией и replay.
+3. Расширить историческую проверку: комиссии, funding settlements, spread/slippage, задержки, пропуски данных и out-of-sample walk-forward; не подгонять параметры по тестовой выборке.
+4. Проверить все risk gates и exit scenarios: long/short, частичные данные, disconnect, stale quote, restart/recovery, daily loss и drawdown breaker.
+5. Выполнить полный набор тестов, длительный PAPER soak и опубликовать сводный отчёт. До этого система считается исследовательской, не готовой к реальным ордерам.
 
 ## Безопасность
 
