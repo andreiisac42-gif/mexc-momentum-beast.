@@ -99,6 +99,7 @@ class DemoRiskLedgerCurrencyTests(unittest.TestCase):
             )
             self.assertEqual(daily_loss, D("0"))
             self.assertEqual(ledger.data["day_start_equity"], "48616.36802583")
+            self.assertEqual(ledger.data["peak_equity"], "48616.36802583")
             self.assertTrue(ledger.data["daily_baseline_verified"])
             self.assertEqual(ledger.data["equity_currency"], "USDT")
 
