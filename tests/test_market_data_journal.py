@@ -117,7 +117,18 @@ class MarketDataJournalTests(unittest.TestCase):
             with redirect_stdout(output):
                 result = run_market_replay(Namespace(journal_path=str(path), journal_max_files=3))
             self.assertEqual(result, 0)
-            self.assertIn('Replay validation: OK', output.getvalue())
+            self.assertIn('Replay validation: OK', output.getvalue()) 
+    def test_replay_rejects_invalid_snapshot_metadata(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'bad.jsonl'
+            path.write_text(
+                '{"schema":1,"type":"order_book_snapshot","source":"websocket",'
+                '"symbol":"BTC_USDT","version":1,"received_at_ms":0,'
+                '"exchange_timestamp_ms":1,"bids":[],"asks":[]}\n',
+                encoding='utf-8',
+            )
+            with self.assertRaises(MarketDataJournalError):
+                list(MarketDataJournal.iter_records(path))
 
 if __name__ == '__main__':
     unittest.main()
