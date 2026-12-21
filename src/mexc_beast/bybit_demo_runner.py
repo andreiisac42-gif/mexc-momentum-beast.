@@ -737,7 +737,22 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
         )
         plan = decision.plan
         if not decision.status == "PLAN_READY" or plan is None:
-            print(f"SKIP {row.symbol}: {decision.reason}")
+            signal = row.signal
+            diag = {
+                item.split("=", 1)[0]: item.split("=", 1)[1]
+                for item in (getattr(signal, "chart_diagnostics", ()) or ())
+                if "=" in str(item)
+            }
+            print(
+                f"SKIP {row.symbol}: {decision.reason} "
+                f"direction={getattr(signal, 'direction', 'UNKNOWN')} "
+                f"score={getattr(signal, 'score', 'UNKNOWN')} "
+                f"regime={diag.get('REGIME_NAME', 'UNKNOWN')} "
+                f"regime_atr_pct={diag.get('REGIME_ATR_PCT', 'UNKNOWN')} "
+                f"regime_bias={diag.get('REGIME_BIAS', 'UNKNOWN')} "
+                f"regime_conf={row.regime_confidence:.2f} "
+                f"chart={row.chart_alignment}/3"
+            )
             continue
         tf = ",".join(
             f"{item.interval}:{item.percent_return:+.3f}%"
