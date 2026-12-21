@@ -7,7 +7,7 @@ from unittest.mock import patch
 from mexc_beast.bybit_demo_runner import manage_fee_aware_profit_exits
 
 
-def exit_decision():
+def exit_decision(*args, **kwargs):
     return (
         {"peak_net_profit": "1", "armed": "true"},
         SimpleNamespace(
