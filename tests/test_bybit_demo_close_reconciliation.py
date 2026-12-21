@@ -51,7 +51,8 @@ class CloseReconciliationTests(unittest.TestCase):
 
     def run_exit(self, private, owned, directory):
         path = Path(directory)
-        with patch("mexc_beast.bybit_demo_runner.estimate_net_profit", return_value=SimpleNamespace(
+        with patch("mexc_beast.bybit_demo_runner.DEFAULT_PENDING_CLOSES", path / "learning-pending.json"), \
+             patch("mexc_beast.bybit_demo_runner.estimate_net_profit", return_value=SimpleNamespace(
             estimated_net_pnl=-1, gross_unrealised_pnl=-0.5,
             estimated_entry_fee=0.1, estimated_exit_fee=0.1,
             slippage_reserve=0.1, close_threshold=0.20,
