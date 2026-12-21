@@ -762,13 +762,20 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
                     and plan.net_reward_per_unit is not None
                     and plan.all_in_stop_risk_per_unit is not None
                     and plan.target_cost_per_unit is not None
+                    and plan.stop_fee_per_unit is not None
+                    and plan.stop_slippage_per_unit is not None
+                    and plan.target_fee_per_unit is not None
+                    and plan.target_slippage_per_unit is not None
                     and plan.reward_risk is not None):
                 scale = D("100") / plan.entry_price
                 print(
                     f"REWARD-RISK {row.symbol}: "
                     f"gross_reward={plan.gross_reward_per_unit * scale:.4f}% "
-                    f"target_costs={plan.target_cost_per_unit * scale:.4f}% "
+                    f"target_fee={plan.target_fee_per_unit * scale:.4f}% "
+                    f"target_slippage={plan.target_slippage_per_unit * scale:.4f}% "
                     f"net_reward={plan.net_reward_per_unit * scale:.4f}% "
+                    f"stop_fee={plan.stop_fee_per_unit * scale:.4f}% "
+                    f"stop_slippage={plan.stop_slippage_per_unit * scale:.4f}% "
                     f"all_in_stop_risk={plan.all_in_stop_risk_per_unit * scale:.4f}% "
                     f"net_RR={plan.reward_risk:.3f} "
                     f"minimum_RR={plan.minimum_reward_risk:.3f}"
