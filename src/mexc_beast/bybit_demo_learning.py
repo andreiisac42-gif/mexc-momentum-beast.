@@ -70,7 +70,8 @@ def record_verified_outcome(
             raise ValueError("Learning state is corrupt; refusing to overwrite") from exc
     else:
         trades = []
-    if not any(item.get("trade_id") == trade_id for item in trades):
+    duplicate = any(item.get("trade_id") == trade_id for item in trades)
+    if not duplicate:
         trades.append({
             "trade_id": trade_id, "symbol": symbol, "direction": direction,
             "quantity": str(qty), "entry_price": str(entry), "exit_price": str(exit_),
@@ -92,8 +93,64 @@ def record_verified_outcome(
     payload = {"schema_version": 1, "trades": trades}
     _atomic_write(path, payload)
     return {
-        "recorded": True, "duplicate": any(item.get("trade_id") == trade_id for item in trades[:-1]),
+        "recorded": not duplicate, "duplicate": duplicate,
         "symbol": symbol, "direction": direction, "sample_size": len(matching),
         "wins": wins, "losses": losses, "net_closed_pnl": str(total),
         "consecutive_losses": streak,
+    }
+
+
+def adaptive_risk_profile(
+    path: Path,
+    *,
+    symbol: str,
+    direction: str,
+) -> dict[str, Any]:
+    """Return a loss-only risk brake; learning can reduce, never increase, risk.
+
+    One recent consecutive loss trims risk/leverage; repeated losses reduce
+    exposure further. The profile is scoped to the exact symbol and direction.
+    """
+    if not symbol.endswith("USDT") or direction not in {"LONG", "SHORT"}:
+        raise ValueError("Invalid adaptive risk identity")
+    if not path.exists():
+        return {"sample_size": 0, "consecutive_losses": 0,
+                "risk_multiplier": "1", "max_leverage": 100,
+                "reason": "NO_HISTORY"}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict) or data.get("schema_version") != 1:
+            raise ValueError("Unsupported learning-state schema")
+        trades = data.get("trades")
+        if not isinstance(trades, list):
+            raise ValueError("Malformed learning trade list")
+        matching = [item for item in trades
+                    if isinstance(item, dict)
+                    and item.get("symbol") == symbol
+                    and item.get("direction") == direction]
+        for item in matching:
+            value = Decimal(str(item.get("closed_pnl")))
+            if not value.is_finite():
+                raise ValueError("Non-finite learning PnL")
+        streak = 0
+        for item in reversed(matching):
+            if Decimal(str(item["closed_pnl"])) < 0:
+                streak += 1
+            else:
+                break
+    except (OSError, ValueError, TypeError, KeyError, InvalidOperation) as exc:
+        raise ValueError("Learning state invalid; refusing adaptive entry sizing") from exc
+
+    if streak == 0:
+        multiplier, leverage, reason = Decimal("1"), 100, "NO_LOSS_STREAK"
+    elif streak == 1:
+        multiplier, leverage, reason = Decimal("0.75"), 50, "ONE_CONSECUTIVE_LOSS"
+    elif streak == 2:
+        multiplier, leverage, reason = Decimal("0.50"), 30, "TWO_CONSECUTIVE_LOSSES"
+    else:
+        multiplier, leverage, reason = Decimal("0.25"), 15, "THREE_OR_MORE_CONSECUTIVE_LOSSES"
+    return {
+        "sample_size": len(matching), "consecutive_losses": streak,
+        "risk_multiplier": str(multiplier), "max_leverage": leverage,
+        "reason": reason,
     }
