@@ -96,31 +96,8 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
         print("HEDGE MODE DETECTED: refusing new entries until position mode is set to one-way.")
         return 0
 
-    # Activate a server-side trailing stop after price has moved at least 1R.
-    if enable_orders:
-        rows_by_symbol = {row.symbol: row for row in rows}
-        for position in positions:
-            row = rows_by_symbol.get(str(position.get("symbol", "")))
-            if row is None or row.atr_pct is None or D(str(position.get("trailingStop", "0"))) > 0:
-                continue
-            try:
-                entry = D(str(position["avgPrice"]))
-                mark = D(str(position["markPrice"]))
-                initial_stop = D(str(position["stopLoss"]))
-                direction = str(position["side"])
-                risk_distance = abs(entry - initial_stop)
-                favorable = mark - entry if direction == "Buy" else entry - mark
-                if risk_distance > 0 and favorable >= risk_distance:
-                    trail = entry * row.atr_pct / D("100")
-                    private.set_trailing_stop(
-                        symbol=str(position["symbol"]),
-                        position_idx=int(position.get("positionIdx", 0)),
-                        trailing_distance=trail,
-                        active_price=mark,
-                    )
-                    print(f"TRAILING STOP ACTIVATED {position['symbol']} distance={trail}")
-            except (KeyError, ValueError, ArithmeticError):
-                print(f"TRAILING STOP SKIPPED {position.get('symbol')}: missing valid position context")
+    # Do not modify account positions here: positions may have been opened manually.
+    # Exchange-side TP/SL is attached to every bot entry at order creation.
 
     # Do not create another entry while a prior order for the same contract is
     # still pending. This also makes restarts conservative after an accepted POST.
@@ -128,6 +105,8 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
     active_symbols.update(str(order.get("symbol", "")) for order in open_orders)
     if open_orders:
         print(f"Pending/open orders={len(open_orders)}; their symbols are blocked.")
+        print("Pending orders exist; skipping new entries to preserve the position limit.")
+        return 0
     if len(positions) >= config.max_open_positions:
         print("Position limit reached; no new entries this cycle.")
         return 0
