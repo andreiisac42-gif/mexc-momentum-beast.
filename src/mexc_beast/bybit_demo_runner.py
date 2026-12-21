@@ -25,6 +25,7 @@ from mexc_beast.bybit_demo_profit_exit import (
     FALLBACK_TAKER_FEE_RATE, estimate_net_profit,
 )
 from mexc_beast.bybit_demo_profit_lock import evaluate_profit_lock
+from mexc_beast.bybit_demo_learning import DEFAULT_LEARNING_STATE, record_verified_outcome
 from mexc_beast.bybit_scan import scan_bybit
 from mexc_beast.exchange.bybit_public import BybitPublicClient
 
@@ -420,8 +421,29 @@ def manage_fee_aware_profit_exits(
             history = private.get_closed_pnl_history(symbol=symbol, limit=5)
             if history:
                 latest = max(history, key=lambda item: str(item.get("updatedTime", item.get("createdTime", ""))))
+                closed_pnl = latest.get("closedPnl")
+                if closed_pnl not in (None, ""):
+                    try:
+                        learning = record_verified_outcome(
+                            DEFAULT_LEARNING_STATE,
+                            symbol=symbol, direction=direction,
+                            quantity=str(latest.get("closedSize") or latest.get("qty") or position.get("size")),
+                            entry_price=str(latest.get("avgEntryPrice") or latest.get("entryPrice") or position.get("avgPrice")),
+                            exit_price=str(latest.get("avgExitPrice") or latest.get("exitPrice") or position.get("markPrice")),
+                            closed_pnl=str(closed_pnl),
+                            updated_time=str(latest.get("updatedTime", latest.get("createdTime", ""))),
+                            exit_reason=exit_reason,
+                        )
+                        print(
+                            f"LEARNING OUTCOME {symbol} {direction}: sample={learning['sample_size']} "
+                            f"wins={learning['wins']} losses={learning['losses']} "
+                            f"symbol_side_net={learning['net_closed_pnl']} "
+                            f"consecutive_losses={learning['consecutive_losses']}"
+                        )
+                    except (OSError, ValueError, TypeError) as learning_error:
+                        print(f"LEARNING JOURNAL ERROR {symbol}: {learning_error}")
                 print(
-                    f"CLOSE VERIFIED {symbol}: exchange_closedPnl={latest.get('closedPnl', 'pending')} "
+                    f"CLOSE VERIFIED {symbol}: exchange_closedPnl={closed_pnl or 'pending'} "
                     f"openFee={latest.get('openFee', '?')} closeFee={latest.get('closeFee', '?')} "
                     f"fundingFee={latest.get('fundingFee', '?')} orderId={order_id or '?'}"
                 )
