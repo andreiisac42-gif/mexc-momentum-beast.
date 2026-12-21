@@ -1,7 +1,8 @@
 """Persistent, bounded feedback journal for Bybit Demo trade outcomes.
 
-This records verified exchange outcomes and summarizes recurring losses.
-It does not change leverage, position sizing, or strategy parameters automatically.
+This records verified exchange outcomes, summarizes recurring losses, and exposes
+read-only performance breakdowns. Adaptive risk may only reduce exposure after
+verified losses; it never raises risk above the configured baseline.
 """
 from __future__ import annotations
 
