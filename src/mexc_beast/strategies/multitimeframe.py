@@ -404,7 +404,7 @@ def evaluate_momentum(
     )
     if indicator_alignment:
         try:
-            votes, total = indicator_alignment.split("=", 1)[1].split("_OF_")
+            votes, total = indicator_alignment.split("INDICATOR_ALIGNMENT_", 1)[1].split("_OF_")
             if int(total) > 0 and int(votes) * 2 >= int(total) + 1:
                 score += 5
                 reasons.append("INDICATOR_MAJORITY_CONFIRMATION")
