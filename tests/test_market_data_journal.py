@@ -89,7 +89,7 @@ class MarketDataJournalTests(unittest.TestCase):
     def test_rejects_corrupt_complete_line(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'market.jsonl'
-            path.write_text('{bad json}\\n', encoding='utf-8')
+            path.write_text('{bad json}\n', encoding='utf-8')
             with self.assertRaises(MarketDataJournalError):
                 list(MarketDataJournal.iter_records(path))
 
