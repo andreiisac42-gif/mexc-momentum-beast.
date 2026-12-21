@@ -257,10 +257,15 @@ class DemoRiskLedger:
                     "until risk state is reviewed"
                 )
             legacy_peak = str(old_peak) if matches_account_usd else None
+            known_usdt_baseline = (
+                D(str(self.data["day_start_equity"]))
+                if self.data["day_start_equity"] else equity
+            )
+            migrated_peak = max(known_usdt_baseline, equity) if matches_account_usd else old_peak
             self.data.update(
                 schema_version=2,
                 equity_currency="USDT",
-                peak_equity=str(equity if matches_account_usd else old_peak),
+                peak_equity=str(migrated_peak),
                 legacy_peak_equity_usd=legacy_peak,
                 migration_note=(
                     "Legacy peak matched account-wide USD equity; preserved separately. "
