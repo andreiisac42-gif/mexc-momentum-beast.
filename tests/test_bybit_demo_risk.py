@@ -59,6 +59,25 @@ class BybitDemoRiskPlannerTests(unittest.TestCase):
             "PORTFOLIO_NOTIONAL_LIMIT_REACHED",
         )
 
+    def test_all_in_stop_risk_includes_both_taker_fees_and_exit_slippage(self):
+        plan = self.make()
+        self.assertTrue(plan.accepted)
+        self.assertEqual(plan.price_risk_usdt + plan.cost_reserve_usdt, plan.risk_usdt)
+        self.assertLessEqual(plan.risk_usdt, D("2.5"))
+        self.assertGreater(plan.cost_reserve_usdt, D("0"))
+        self.assertLess(plan.quantity, D("2.5"))
+
+    def test_fee_and_slippage_costs_can_make_reward_risk_insufficient(self):
+        plan = self.make(take_profit=D("101.6"))
+        self.assertFalse(plan.accepted)
+        self.assertEqual(plan.reason, "REWARD_RISK_BELOW_MINIMUM_AFTER_COSTS")
+
+    def test_unsafe_fee_or_slippage_rate_fails_closed(self):
+        config = DemoRiskConfig(taker_fee_rate=D("0.02"))
+        self.assertEqual(self.make(config=config).reason, "CONFIG_EXCEEDS_HARD_RISK_LIMITS")
+        config = DemoRiskConfig(slippage_rate=D("0.02"))
+        self.assertEqual(self.make(config=config).reason, "CONFIG_EXCEEDS_HARD_RISK_LIMITS")
+
     def test_daily_loss_never_gates_demo_entries(self):
         plan = self.make(daily_loss_pct=D("25"))
         self.assertTrue(plan.accepted)
@@ -108,6 +127,8 @@ class BybitDemoRiskPlannerTests(unittest.TestCase):
         self.assertEqual(config.max_total_notional_equity_fraction, D("2.0"))
         self.assertFalse(hasattr(config, "enforce_daily_loss_stop"))
         self.assertEqual(config.max_drawdown_pct, D("5"))
+        self.assertEqual(config.taker_fee_rate, D("0.0006"))
+        self.assertEqual(config.slippage_rate, D("0.0002"))
 
 
 if __name__ == "__main__":
