@@ -41,6 +41,7 @@ python -m unittest discover -s tests -v
 python -m mexc_beast market-scan
 python -m mexc_beast momentum-scan --limit 10
 python -m mexc_beast ws-soak --symbols BTC_USDT --duration-seconds 120
+python -m mexc_beast market-replay --journal-path reports/market-data.jsonl
 python -m mexc_beast paper-scan --limit 5
 python -m mexc_beast paper-loop --duration-seconds 600 --interval-seconds 15 --limit 5 --journal-path reports/market-data.jsonl
 python -m mexc_beast paper-status
@@ -54,7 +55,7 @@ Python 3.11+. Runtime использует Python standard library и websocket-
 ## Paper runtime commands
 
 - `paper-scan` performs one bounded public REST scan, manages existing exits first, then opens eligible paper positions.
-- `paper-loop` repeats the same cycle at a configurable interval and saves the portfolio after each cycle. New-entry scanning still uses public REST; the independent position monitor uses WebSocket depth with paced REST fallback. Pass `--journal-path reports/market-data.jsonl` to record synchronized book snapshots. `--journal-max-bytes` and `--journal-max-files` bound disk usage; journal failures are diagnostic and do not bypass freshness or risk gates.
+- `paper-loop` repeats the cycle and saves the portfolio after each cycle. Candle/contract discovery uses public REST; a continuous WebSocket depth feed is primary for entry quotes and the independent position monitor, with paced REST snapshots as fallback whenever a fresh synchronized WS book is unavailable. Pass `--journal-path reports/market-data.jsonl` to record self-contained synchronized book snapshots from both sources. `--journal-max-bytes` and `--journal-max-files` bound disk usage; snapshots are sampled at most four times per second per symbol by default. `market-replay --journal-path ...` validates and replays rotated journal segments in chronological order. Journal failures are diagnostic and do not bypass freshness or risk gates.
 - `paper-status` reports equity, margin, exposure, PnL, open positions and circuit-breaker state.
 - `paper-close` closes one paper position against a fresh MEXC depth snapshot.
 - `paper-close-all` attempts to close all open paper positions, including when the entry circuit breaker is latched.
