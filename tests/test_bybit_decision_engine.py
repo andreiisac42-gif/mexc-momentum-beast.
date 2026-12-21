@@ -104,6 +104,42 @@ class BybitDecisionRiskTierTests(unittest.TestCase):
         decision = self.decide()
         self.assertEqual(decision.status, "PLAN_READY")
 
+    def test_cost_adjusted_target_expands_to_clear_net_reward_risk(self):
+        self.row.atr_pct = D("0.20")
+        decision = self.decide()
+        self.assertEqual(decision.status, "PLAN_READY")
+        plan = decision.plan
+        self.assertGreater(abs(plan.take_profit - plan.entry_price),
+                           abs(plan.entry_price - plan.stop_loss) * D("1.8"))
+        self.assertLessEqual(
+            abs(plan.take_profit - plan.entry_price),
+            abs(plan.entry_price - plan.stop_loss) * D("4.0"),
+        )
+        self.assertGreaterEqual(plan.reward_risk, D("1.5"))
+
+    def test_cost_adjusted_target_is_capped_and_low_atr_signal_stays_rejected(self):
+        self.row.atr_pct = D("0.10")
+        decision = self.decide()
+        self.assertEqual(decision.status, "NO_TRADE")
+        self.assertEqual(
+            decision.reason, "REWARD_RISK_BELOW_MINIMUM_AFTER_COSTS"
+        )
+        plan = decision.plan
+        self.assertIsNotNone(plan)
+        self.assertLessEqual(
+            abs(plan.take_profit - plan.entry_price),
+            abs(plan.entry_price - plan.stop_loss) * D("4.0") + self.instrument.tick_size,
+        )
+        self.assertLess(plan.reward_risk, D("1.5"))
+
+    def test_cost_adjusted_target_handles_short_direction(self):
+        self.row.signal.direction = "SHORT"
+        self.row.atr_pct = D("0.20")
+        decision = self.decide()
+        self.assertEqual(decision.status, "PLAN_READY")
+        self.assertLess(decision.plan.take_profit, decision.plan.entry_price)
+        self.assertGreaterEqual(decision.plan.reward_risk, D("1.5"))
+
     def test_missing_risk_tier_data_fails_closed(self):
         decision = self.decide(risk_limit_tiers=[])
         self.assertEqual(decision.status, "NO_TRADE")
