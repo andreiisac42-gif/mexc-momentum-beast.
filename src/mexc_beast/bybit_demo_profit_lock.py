@@ -52,7 +52,8 @@ def evaluate_profit_lock(
 
     Activation scales with position notional (5 bps), with a 2 USDT floor.
     Once armed, the giveback allowance is max(0.50 USDT, 25% of peak).
-    A confirmed multi-timeframe reversal can secure any net profit above 0.05.
+    A confirmed multi-timeframe reversal exits regardless of current net PnL;
+    reversal is a risk exit, not a profit-lock condition.
     """
     current = _decimal(current_net_profit, "current net profit")
     notional = _decimal(notional_usdt, "position notional")
@@ -89,7 +90,7 @@ def evaluate_profit_lock(
 
     giveback = max(min_giveback, peak * fraction)
     exit_floor = max(floor, peak - giveback) if armed else ZERO
-    if reversal_confirmed and current >= floor:
+    if reversal_confirmed:
         action, reason = "EXIT", "REVERSAL_EXIT"
     elif armed and current <= exit_floor:
         action, reason = "EXIT", "PROFIT_RETRACEMENT"
