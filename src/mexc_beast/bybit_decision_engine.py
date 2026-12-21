@@ -4,7 +4,7 @@ This module creates proposals only. It never sends exchange orders.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal, ROUND_DOWN, ROUND_UP
 
 from mexc_beast.bybit_demo_risk import DemoOrderPlan, DemoRiskConfig, build_demo_order_plan
@@ -68,6 +68,9 @@ def build_bybit_decision(
     else:
         return BybitDecision(row.symbol, "NO_TRADE", "INVALID_SIGNAL_DIRECTION", None)
 
+    # The selected leverage may never exceed the contract's live leverageFilter.
+    contract_cap = max(1, min(100, int(instrument.max_leverage)))
+    effective_config = replace(config, max_leverage=min(config.max_leverage, contract_cap))
     plan = build_demo_order_plan(
         symbol=instrument.symbol,
         direction=signal.direction,
@@ -87,7 +90,7 @@ def build_bybit_decision(
         atr_pct=row.atr_pct,
         regime_confidence=row.regime_confidence,
         chart_alignment=row.chart_alignment,
-        config=config,
+        config=effective_config,
     )
     return BybitDecision(
         row.symbol,
