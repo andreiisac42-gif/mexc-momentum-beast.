@@ -135,7 +135,7 @@ DEMO_RISK_CONFIG = DemoRiskConfig(
     max_open_positions=10,
     max_total_notional_equity_fraction=D("2.0"),
     max_daily_loss_pct=D("3"),
-    enforce_daily_loss_stop=True,
+    enforce_daily_loss_stop=False,
     max_drawdown_pct=D("5"),
 )
 def audit_position_protection(positions: list[dict], protective_orders: list[dict]) -> list[str]:
@@ -396,10 +396,10 @@ class DemoRiskLedger:
                 data.get("legacy_peak_equity_usd") is not None
                 and data.get("migration_note")
             )
-            if not same_utc_day and legacy_peak_unverified:
-                # The earlier migration derived this USDT peak from an
-                # unverified legacy daily baseline. Do not carry it across
-                # UTC days; initialize a fresh USDT peak from live equity.
+            if legacy_peak_unverified:
+                # This legacy migration never proved the denomination of its
+                # daily baseline or peak. Start drawdown tracking from the
+                # first live USDT equity observation instead.
                 peak = None
             if same_utc_day and data.get("day_start_equity") is not None:
                 start = D(str(data["day_start_equity"]))
@@ -421,9 +421,12 @@ class DemoRiskLedger:
                     version >= 2 and not data.get("migration_note"),
                 )
             )
+            if not baseline_verified:
+                # Daily loss stopping is disabled. Do not reuse an unverified
+                # legacy daily baseline as either a loss metric or drawdown peak.
+                start = None
+                peak = None
             if start is None and not same_utc_day:
-                # A new UTC day has no inherited daily baseline. It will be
-                # initialized from the first verified USDT equity observation.
                 baseline_verified = True
             return {
                 "schema_version": version,
@@ -460,52 +463,6 @@ class DemoRiskLedger:
     ) -> tuple[Decimal, Decimal]:
         if not equity.is_finite() or equity <= 0:
             raise ValueError("Invalid Demo USDT equity; refusing execution")
-
-        # Never calculate a daily loss from a legacy baseline whose currency
-        # was not recorded. This includes the earlier v2 migration that retained
-        # a v1 day_start_equity while relabeling it as USDT.
-        if not self.data.get("daily_baseline_verified", False):
-            raise ValueError(
-                "Daily USDT risk baseline is unverified; new entries are blocked. "
-                "Reconcile the UTC-day opening USDT equity before enabling Demo trading."
-            )
-
-        # Version-1 files did not record the denomination of peak_equity.
-        # Migrate only when the old peak unambiguously matches current USDT
-        # equity or account-wide USD equity. Otherwise remain fail-closed.
-        if self.data["schema_version"] < 2:
-            old_peak = D(str(self.data["peak_equity"]))
-            tolerance = D("0.05")
-            matches_usdt = abs(old_peak - equity) / equity <= tolerance
-            matches_account_usd = False
-            if account_equity_usd is not None:
-                if not account_equity_usd.is_finite() or account_equity_usd <= 0:
-                    raise ValueError("Invalid account USD equity; refusing risk-state migration")
-                matches_account_usd = abs(old_peak - account_equity_usd) / account_equity_usd <= tolerance
-            if matches_usdt == matches_account_usd:
-                raise ValueError(
-                    "Legacy Demo risk peak denomination is ambiguous; refusing trading "
-                    "until risk state is reviewed"
-                )
-            legacy_peak = str(old_peak) if matches_account_usd else None
-            known_usdt_baseline = (
-                D(str(self.data["day_start_equity"]))
-                if self.data["day_start_equity"] else equity
-            )
-            migrated_peak = max(known_usdt_baseline, equity) if matches_account_usd else old_peak
-            self.data.update(
-                schema_version=2,
-                equity_currency="USDT",
-                daily_baseline_verified=True,
-                peak_equity=str(migrated_peak),
-                legacy_peak_equity_usd=legacy_peak,
-                migration_note=(
-                    "Legacy peak matched account-wide USD equity; preserved separately. "
-                    "USDT drawdown baseline starts from verified current USDT equity."
-                    if matches_account_usd else
-                    "Legacy peak matched current USDT equity; denomination verified."
-                ),
-            )
 
         start = D(self.data["day_start_equity"]) if self.data["day_start_equity"] else equity
         peak = max(D(self.data["peak_equity"]), equity) if self.data["peak_equity"] else equity
@@ -654,10 +611,8 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
         f"session_pnl={session_pnl:+.4f} USDT ({session_pct:+.3f}%)"
     )
 
-    if config.enforce_daily_loss_stop and daily_loss >= config.max_daily_loss_pct:
-        print("DAILY LOSS STOP: new entries disabled at the 3% daily loss limit.")
-        print("Existing positions remain under exchange-side SL/TP and normal position management.")
-        return 0
+    # Daily loss stopping is intentionally disabled. Position-level SL/TP
+    # and the independent 5% peak-to-equity drawdown guard remain active.
     if drawdown >= config.max_drawdown_pct:
         print("DRAWDOWN STOP: new entries disabled. Existing positions are left untouched;")
         print("manage them using their exchange-side SL/TP or close them manually.")
@@ -972,7 +927,7 @@ def main() -> int:
     print("Endpoint pinned to https://api-demo.bybit.com")
     print("Orders: ENABLED (Demo only)" if enabled else "Orders: DISABLED (plan-only)")
     print("Adaptive leverage: 0x / 10x / 15x / 20x / 30x / 50x / 80x / 100x, capped per contract")
-    print("Risk: fixed 0.25% per trade; max 10 positions; aggregate exposure <=2.0x equity; no martingale; daily stop 3%; drawdown stop 5%")
+    print("Risk: fixed 0.25% per trade; max 10 positions; aggregate exposure <=2.0x equity; no martingale; daily loss stop DISABLED; drawdown stop 5%")
     print("Every entry includes exchange-side MarkPrice SL/TP.")
     print("Early exit: estimated net profit >= 0.05 USDT after account taker fees and 2 bps slippage reserve.")
     public = BybitPublicClient()
