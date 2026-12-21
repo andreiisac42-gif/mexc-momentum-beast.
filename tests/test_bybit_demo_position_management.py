@@ -58,7 +58,7 @@ class DemoPositionManagementTests(unittest.TestCase):
 
     def test_does_not_arm_before_activation_price(self):
         private = FakePrivate(protected_orders())
-        row = SimpleNamespace(symbol="BTCUSDT", last_price=D("101"), atr_pct=D("1"))
+        row = SimpleNamespace(symbol="BTCUSDT", last_price=D("101"), mark_price=D("101"), atr_pct=D("1"))
         manage_owned_demo_positions(
             private, [self.position], [row], {"BTCUSDT": self.instrument},
             {"BTCUSDT": "LONG"}, set(),
