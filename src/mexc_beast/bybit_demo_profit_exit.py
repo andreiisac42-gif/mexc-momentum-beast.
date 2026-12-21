@@ -10,7 +10,7 @@ ZERO = D("0")
 # Conservative fallback for accounts where the exchange fee endpoint is unavailable.
 FALLBACK_TAKER_FEE_RATE = D("0.0006")
 DEFAULT_SLIPPAGE_RATE = D("0.0002")
-DEFAULT_MIN_NET_PROFIT_USDT = D("0.05")
+DEFAULT_MIN_NET_PROFIT_USDT = D("0.20")
 
 
 @dataclass(frozen=True, slots=True)
