@@ -33,6 +33,19 @@ class AdaptiveLeverageTests(unittest.TestCase):
                                      atr_pct=D("1.5"), regime_confidence=D("0.85"),
                                      chart_alignment=2).leverage, 20)
 
+    def test_elite_context_allows_80x(self):
+        self.assertEqual(self.decide(score=97, spread_bps=D("1.2"),
+                                     atr_pct=D("0.9"), regime_confidence=D("0.94")).leverage, 80)
+
+    def test_high_quality_context_allows_30x(self):
+        self.assertEqual(self.decide(score=94, spread_bps=D("2"),
+                                     atr_pct=D("1.4"), regime_confidence=D("0.88")).leverage, 30)
+
+    def test_good_context_allows_15x(self):
+        self.assertEqual(self.decide(score=87, spread_bps=D("3.5"),
+                                     atr_pct=D("2"), regime_confidence=D("0.75"),
+                                     chart_alignment=2).leverage, 15)
+
     def test_uncertain_regime_uses_10x(self):
         self.assertEqual(self.decide(regime_confidence=D("0.4")).leverage, 10)
 
