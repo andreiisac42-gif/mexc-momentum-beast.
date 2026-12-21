@@ -152,7 +152,7 @@ def scan_bybit(
                     symbol.replace("USDT", "_USDT"), candle_map,
                     now_seconds=now, minimum_score=minimum_score,
                     minimum_volume_ratio=minimum_volume_ratio,
-                    allow_three_timeframe_alignment=False,
+                    allow_three_timeframe_alignment=True,
                 )
                 signal = replace(evaluation.signal, symbol=symbol) if evaluation.signal else None
                 rejected = evaluation.rejection_reasons
