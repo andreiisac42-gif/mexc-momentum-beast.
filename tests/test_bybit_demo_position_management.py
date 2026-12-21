@@ -41,7 +41,7 @@ class DemoPositionManagementTests(unittest.TestCase):
         )
         self.instrument = SimpleNamespace(tick_size=D("0.1"))
 
-    def test_arms_trailing_only_after_favorable_1_5_atr_move(self):
+    def test_arms_trailing_after_favorable_0_75_atr_move(self):
         private = FakePrivate(protected_orders())
         owned = {"BTCUSDT": "LONG"}
         armed = set()
@@ -52,13 +52,13 @@ class DemoPositionManagementTests(unittest.TestCase):
         self.assertEqual(faults, [])
         self.assertEqual(len(private.trailing_calls), 1)
         call = private.trailing_calls[0]
-        self.assertEqual(call["trailing_distance"], D("1.0"))
-        self.assertEqual(call["active_price"], D("101.50"))
+        self.assertEqual(call["trailing_distance"], D("0.5"))
+        self.assertEqual(call["active_price"], D("100.750"))
         self.assertIn("BTCUSDT", armed)
 
     def test_does_not_arm_before_activation_price(self):
         private = FakePrivate(protected_orders())
-        row = SimpleNamespace(symbol="BTCUSDT", last_price=D("101"), mark_price=D("101"), atr_pct=D("1"))
+        row = SimpleNamespace(symbol="BTCUSDT", last_price=D("101"), mark_price=D("100.5"), atr_pct=D("1"))
         manage_owned_demo_positions(
             private, [self.position], [row], {"BTCUSDT": self.instrument},
             {"BTCUSDT": "LONG"}, set(),
