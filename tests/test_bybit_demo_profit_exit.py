@@ -32,6 +32,17 @@ class FeeAwareProfitExitTests(unittest.TestCase):
         self.assertGreater(estimate.estimated_net_pnl, D("0.05"))
         self.assertTrue(should_take_profit(estimate))
 
+
+    def test_fixed_close_threshold_is_exactly_twenty_cents_net(self):
+        estimate = estimate_net_profit(
+            self.position(gross="0.3408", mark="101"),
+            taker_fee_rate=D("0.0006"),
+        )
+        self.assertIsNotNone(estimate)
+        self.assertEqual(estimate.close_threshold, D("0.20"))
+        self.assertEqual(estimate.estimated_net_pnl, D("0.2000"))
+        self.assertTrue(should_take_profit(estimate))
+
     def test_slippage_reserve_reduces_net_profit(self):
         base = estimate_net_profit(
             self.position(gross="0.50", mark="100.50"),
