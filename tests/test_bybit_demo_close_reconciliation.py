@@ -42,7 +42,7 @@ class FakePrivate:
         return self.response
 
     def get_closed_pnl_history(self, *, symbol, limit):
-        return []
+        return self.closed_pnl_history
 
 
 class CloseReconciliationTests(unittest.TestCase):
