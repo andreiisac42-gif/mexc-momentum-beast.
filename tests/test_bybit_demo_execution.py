@@ -43,6 +43,22 @@ class BybitDemoExecutionClientTests(unittest.TestCase):
                 order_link_id="bad id with spaces",
             )
 
+
+    def test_open_orders_only_returns_active_entry_orders(self):
+        with patch.object(self.client, "_request", return_value={"list": []}) as request:
+            self.client.get_open_orders()
+        self.assertEqual(request.call_args.args[1], "/v5/order/realtime")
+        self.assertEqual(request.call_args.args[2]["orderFilter"], "Order")
+        self.assertEqual(request.call_args.args[2]["openOnly"], "0")
+
+    def test_get_order_status_queries_exact_order(self):
+        expected = {"orderId": "demo-order", "orderStatus": "Filled",
+                    "cumExecQty": "0.01", "avgPrice": "100"}
+        with patch.object(self.client, "_request", return_value={"list": [expected]}) as request:
+            result = self.client.get_order_status("BTCUSDT", "demo-order")
+        self.assertEqual(result, expected)
+        self.assertEqual(request.call_args.args[2]["orderId"], "demo-order")
+
     def test_close_is_reduce_only_and_uses_opposite_side(self):
         position = {"symbol": "BTCUSDT", "side": "Buy", "size": "0.01", "positionIdx": 0}
         with patch.object(self.client, "_request", return_value={}) as request:
