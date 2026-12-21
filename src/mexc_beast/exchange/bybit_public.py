@@ -32,6 +32,7 @@ class BybitInstrument:
     qty_step: Decimal
     min_qty: Decimal
     min_notional: Decimal
+    max_leverage: Decimal = Decimal("100")
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,7 +115,8 @@ class BybitPublicClient:
                     continue
                 lot = row.get("lotSizeFilter") or {}
                 price = row.get("priceFilter") or {}
-                if not isinstance(lot, dict) or not isinstance(price, dict):
+                leverage_filter = row.get("leverageFilter") or {}
+                if not isinstance(lot, dict) or not isinstance(price, dict) or not isinstance(leverage_filter, dict):
                     continue
                 try:
                     found.append(BybitInstrument(
@@ -123,6 +125,7 @@ class BybitPublicClient:
                         qty_step=_dec(lot.get("qtyStep"), "quantity step"),
                         min_qty=_dec(lot.get("minOrderQty"), "minimum quantity"),
                         min_notional=_dec(lot.get("minNotionalValue", "0"), "minimum notional", zero=True),
+                        max_leverage=_dec(leverage_filter.get("maxLeverage", "1"), "maximum leverage"),
                     ))
                 except (KeyError, BybitPublicAPIError):
                     continue
