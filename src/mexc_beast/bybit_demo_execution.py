@@ -172,14 +172,33 @@ class BybitDemoExecutionClient:
     def get_order_status(self, symbol: str, order_id: str) -> dict[str, Any]:
         if not symbol.endswith("USDT") or not order_id:
             raise ValueError("A valid USDT symbol and order ID are required")
-        result = self._request("GET", "/v5/order/realtime", {
+        params = {
             "category": "linear", "symbol": symbol, "orderId": order_id,
             "orderFilter": "Order",
-        })
+        }
+        result = self._request("GET", "/v5/order/realtime", params)
         rows = result.get("list")
-        if not isinstance(rows, list) or not rows or not isinstance(rows[0], dict):
-            raise BybitDemoExecutionError("Order status is not yet available")
-        return rows[0]
+        if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+            raise BybitDemoExecutionError("Invalid realtime order-status response")
+        matches = [row for row in rows if str(row.get("orderId", "")) == order_id]
+        if matches:
+            return matches[0]
+        # Market orders may leave the realtime window quickly. Recover by the
+        # exact orderId from history; never accept a merely same-symbol row.
+        history = self._request("GET", "/v5/order/history", {
+            **params, "limit": "1",
+        })
+        history_rows = history.get("list")
+        if not isinstance(history_rows, list) or any(not isinstance(row, dict) for row in history_rows):
+            raise BybitDemoExecutionError("Invalid order-history status response")
+        history_matches = [
+            row for row in history_rows
+            if str(row.get("orderId", "")) == order_id
+            and str(row.get("symbol", "")) == symbol
+        ]
+        if history_matches:
+            return history_matches[0]
+        raise BybitDemoExecutionError("Order status is not yet available in realtime or history")
 
     def get_order_status_by_link_id(self, symbol: str, order_link_id: str) -> dict[str, Any]:
         """Reconcile an entry after a restart when the POST response/order ID was lost."""
