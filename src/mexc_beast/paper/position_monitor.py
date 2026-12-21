@@ -15,6 +15,7 @@ from mexc_beast.paper.engine import PaperTradingEngine, build_execution_quote
 from mexc_beast.paper.exits import ExitPolicy, evaluate_exit
 from mexc_beast.paper.execution import PaperExecutionError
 from mexc_beast.paper.portfolio import PortfolioError
+from mexc_beast.paper.market_data_journal import MarketDataJournal, MarketDataJournalError
 from mexc_beast.strategies.multitimeframe import evaluate_chart_reversal
 
 
@@ -38,6 +39,7 @@ class MexcPositionMonitor:
         hold_report_interval_seconds: float = 15.0,
         chart_refresh_interval_seconds: float = 15.0,
         on_message: Callable[[str], None] | None = None,
+        journal: MarketDataJournal | None = None,
     ) -> None:
         if stale_after_ms < 250:
             raise ValueError("stale_after_ms must be at least 250")
@@ -57,6 +59,7 @@ class MexcPositionMonitor:
         self.hold_report_interval_seconds = hold_report_interval_seconds
         self.chart_refresh_interval_seconds = chart_refresh_interval_seconds
         self.on_message = on_message or (lambda message: None)
+        self.journal = journal
         self._last_update_ms: dict[str, int] = {}
         self._last_fallback: dict[str, float] = {}
         self._last_hold_report: dict[str, float] = {}
@@ -175,13 +178,21 @@ class MexcPositionMonitor:
             self._chart_opposite[symbol] = False
             self.on_message(f"CHART CHECK UNAVAILABLE {symbol}: {exc}")
 
+    def _record_and_manage_book(self, book: OrderBook, *, source: str) -> None:
+        if self.journal is not None:
+            try:
+                self.journal.record_book(book, source=source)
+            except (OSError, MarketDataJournalError, ValueError) as exc:
+                self.on_message(f"MARKET JOURNAL WRITE FAILED {book.symbol}: {exc}")
+        self._manage_book(book)
+
     def _rest_fallback(self, symbol: str) -> None:
         try:
             snapshot = self.client.get_order_book_depth(symbol, limit=1000)
             received_ms = int(time.time() * 1000)
             book = OrderBook(symbol, stale_after_ms=self.stale_after_ms)
             book.load_snapshot(snapshot, received_at_ms=received_ms)
-            self._manage_book(book)
+            self._record_and_manage_book(book, source="rest")
         except (MexcPublicAPIError, OrderBookError, ValueError) as exc:
             self.on_message(f"MONITOR REST FALLBACK {symbol}: {exc}")
 
@@ -190,7 +201,7 @@ class MexcPositionMonitor:
             stream.run(
                 duration_seconds=86_400.0,
                 max_reconnects=10_000,
-                on_book_update=self._manage_book,
+                on_book_update=lambda book: self._record_and_manage_book(book, source="websocket"),
                 stop_event=stop_event,
             )
         except Exception as exc:
