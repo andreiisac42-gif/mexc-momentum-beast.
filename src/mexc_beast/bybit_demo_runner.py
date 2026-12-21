@@ -309,7 +309,7 @@ def manage_fee_aware_profit_exits(
             if not callable(fee_lookup):
                 raise RuntimeError("fee-rate endpoint is unavailable in this client")
             fee_rate = fee_lookup(symbol)
-            fee_source = "demo-default"
+            fee_source = "conservative-fallback"
         except (OSError, ValueError, RuntimeError) as exc:
             # A conservative documented fallback keeps Demo management available.
             fee_rate = FALLBACK_TAKER_FEE_RATE
@@ -752,8 +752,8 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
                 f"regime_bias={diag.get('REGIME_BIAS', 'UNKNOWN')} "
                 f"regime_conf={row.regime_confidence:.2f} "
                 f"minute_atr_pct={row.atr_pct:.4f} "
-                f"stop_distance_pct={(row.atr_pct * D('1.5')):.4f} "
-                f"target_distance_pct={(row.atr_pct * D('2.7')):.4f} "
+                f"stop_distance_pct={((abs(plan.entry_price - plan.stop_loss) / plan.entry_price * D('100')) if plan is not None and plan.entry_price and plan.stop_loss else D('0')):.4f} "
+                f"target_distance_pct={((abs(plan.take_profit - plan.entry_price) / plan.entry_price * D('100')) if plan is not None and plan.entry_price and plan.take_profit else D('0')):.4f} "
                 f"chart={row.chart_alignment}/3"
             )
             if (plan is not None and plan.entry_price is not None
