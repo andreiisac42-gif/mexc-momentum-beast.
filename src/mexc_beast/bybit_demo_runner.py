@@ -213,7 +213,7 @@ def manage_owned_demo_positions(
 
     Existing/manual positions are never modified. The original exchange-side
     StopLoss and TakeProfit remain attached; trailing protection activates only
-    after a favorable move of 1.5 ATR and trails by 1 ATR.
+    after a favorable move of 0.75 ATR and trails by 0.5 ATR.
     """
     faults: list[str] = []
     row_by_symbol = {row.symbol: row for row in rows}
@@ -263,13 +263,14 @@ def manage_owned_demo_positions(
             faults.append(f"{symbol}: unsafe trailing-stop inputs")
             continue
         atr_distance = max(entry * atr_pct / D("100"), instrument.tick_size)
-        activation = entry + atr_distance * D("1.5") if direction == "LONG" else entry - atr_distance * D("1.5")
+        trailing_distance = max(atr_distance * D("0.5"), instrument.tick_size)
+        activation = entry + atr_distance * D("0.75") if direction == "LONG" else entry - atr_distance * D("0.75")
         activated = current >= activation if direction == "LONG" else current <= activation
         if not activated:
             continue
         private.set_trailing_stop(
             symbol=symbol, position_idx=position_idx,
-            trailing_distance=atr_distance, active_price=activation,
+            trailing_distance=trailing_distance, active_price=activation,
         )
         active_orders = private.get_active_protective_orders(symbol=symbol)
         protection_faults = audit_position_protection([position], active_orders)
@@ -280,7 +281,7 @@ def manage_owned_demo_positions(
         trailing_armed.add(symbol)
         print(
             f"TRAILING PROTECTION ARMED {symbol} {direction}: "
-            f"activation={activation} distance={atr_distance} (1.0 ATR); "
+            f"activation={activation} distance={atr_distance} (0.5 ATR; activation 0.75 ATR); "
             "original MarkPrice SL/TP audit PASS"
         )
     return faults
