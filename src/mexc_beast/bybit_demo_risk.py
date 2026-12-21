@@ -117,7 +117,9 @@ def build_demo_order_plan(
         or config.max_total_notional_equity_fraction > Decimal("2.0")
         or config.max_drawdown_pct > Decimal("5")
         or config.max_open_positions > 10
+        or config.taker_fee_rate < ZERO
         or config.taker_fee_rate > Decimal("0.01")
+        or config.slippage_rate < ZERO
         or config.slippage_rate > Decimal("0.01")
     ):
         return _rejected(symbol, direction, "CONFIG_EXCEEDS_HARD_RISK_LIMITS")
