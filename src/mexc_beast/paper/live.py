@@ -52,9 +52,9 @@ def _apply_aggressive_safety_profile(engine: PaperTradingEngine) -> None:
     )
     portfolio.config = replace(
         portfolio.config,
-        # Aggressive AUTO is allowed to select up to 500x in PAPER only.
+        # Keep PAPER leverage consistent with the bounded Demo strategy.
         # Position risk budgets and circuit breakers remain the loss controls.
-        max_leverage=Decimal("500"),
+        max_leverage=min(portfolio.config.max_leverage, Decimal("100")),
         max_positions=max(portfolio.config.max_positions, 10),
         max_position_notional=min(
             portfolio.config.max_position_notional, portfolio.equity * Decimal("0.10")
@@ -63,13 +63,13 @@ def _apply_aggressive_safety_profile(engine: PaperTradingEngine) -> None:
             portfolio.config.max_gross_exposure, portfolio.equity * Decimal("2.0")
         ),
         max_daily_loss_pct=min(portfolio.config.max_daily_loss_pct, Decimal("5")),
-        max_drawdown_pct=min(portfolio.config.max_drawdown_pct, Decimal("10")),
+        max_drawdown_pct=min(portfolio.config.max_drawdown_pct, Decimal("5")),
     )
     if not _SAFE_PROFILE_ANNOUNCED:
         print(
-            "AGGRESSIVE AUTO PAPER PROFILE ACTIVE: leverage<=500x (quality-tiered), "
+            "BOUNDED AUTO PAPER PROFILE ACTIVE: leverage<=100x (quality-tiered), "
             "no recovery/martingale, risk<=0.25% equity/trade, max 10 positions, "
-            "gross exposure<=2.0x, daily loss stop<=5%, drawdown stop<=10%."
+            "gross exposure<=2.0x, daily loss stop<=5%, drawdown stop<=5%."
         )
         _SAFE_PROFILE_ANNOUNCED = True
 
