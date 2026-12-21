@@ -1,0 +1,57 @@
+import unittest
+from decimal import Decimal as D
+from unittest.mock import patch
+
+from mexc_beast.bybit_demo_execution import BybitDemoExecutionClient
+
+
+class BybitDemoExecutionClientTests(unittest.TestCase):
+    def setUp(self):
+        self.client = BybitDemoExecutionClient("demo-key", "demo-secret")
+
+    def test_client_rejects_mainnet_host(self):
+        with self.assertRaises(ValueError):
+            BybitDemoExecutionClient("key", "secret", base_url="https://api.bybit.com")
+
+    def test_set_leverage_obeys_contract_maximum(self):
+        with patch.object(self.client, "_request", return_value={}) as request:
+            self.client.set_leverage("BTCUSDT", 20, D("50"))
+            self.assertEqual(request.call_args.args[1], "/v5/position/set-leverage")
+            self.assertEqual(request.call_args.args[2]["buyLeverage"], "20")
+        with self.assertRaises(ValueError):
+            self.client.set_leverage("BTCUSDT", 100, D("50"))
+
+    def test_market_entry_attaches_exchange_side_stop_and_target(self):
+        with patch.object(self.client, "_request", return_value={"orderId": "demo-order"}) as request:
+            result = self.client.place_market_entry(
+                symbol="BTCUSDT", side="Buy", quantity=D("0.01"),
+                stop_loss=D("99000"), take_profit=D("102000"),
+                order_link_id="beast-test-001",
+            )
+        body = request.call_args.args[2]
+        self.assertEqual(result["orderId"], "demo-order")
+        self.assertEqual(body["stopLoss"], "99000")
+        self.assertEqual(body["takeProfit"], "102000")
+        self.assertEqual(body["tpslMode"], "Full")
+        self.assertEqual(body["slTriggerBy"], "MarkPrice")
+
+    def test_market_entry_rejects_invalid_link_id(self):
+        with self.assertRaises(ValueError):
+            self.client.place_market_entry(
+                symbol="BTCUSDT", side="Buy", quantity=D("0.01"),
+                stop_loss=D("90"), take_profit=D("110"),
+                order_link_id="bad id with spaces",
+            )
+
+    def test_close_is_reduce_only_and_uses_opposite_side(self):
+        position = {"symbol": "BTCUSDT", "side": "Buy", "size": "0.01", "positionIdx": 0}
+        with patch.object(self.client, "_request", return_value={}) as request:
+            self.client.close_position_market(position)
+        body = request.call_args.args[2]
+        self.assertEqual(body["side"], "Sell")
+        self.assertTrue(body["reduceOnly"])
+        self.assertTrue(body["closeOnTrigger"])
+
+
+if __name__ == "__main__":
+    unittest.main()
