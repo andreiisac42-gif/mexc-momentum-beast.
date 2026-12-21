@@ -181,6 +181,43 @@ class BybitDemoExecutionClient:
             raise BybitDemoExecutionError("Order status is not yet available")
         return rows[0]
 
+    @staticmethod
+    def _validate_history_query(symbol: str | None, limit: int) -> None:
+        if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 50:
+            raise ValueError("History limit must be between 1 and 50")
+        if symbol is not None and not re.fullmatch(r"[A-Z0-9]{2,30}USDT", symbol):
+            raise ValueError("History symbol must be a USDT linear symbol")
+
+    def get_order_history(self, *, symbol: str | None = None,
+                          limit: int = 50) -> list[dict[str, Any]]:
+        """Read recent USDT linear order history; never changes exchange state."""
+        self._validate_history_query(symbol, limit)
+        params: dict[str, str] = {
+            "category": "linear", "settleCoin": "USDT", "limit": str(limit),
+        }
+        if symbol:
+            params["symbol"] = symbol
+        result = self._request("GET", "/v5/order/history", params)
+        rows = result.get("list")
+        if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+            raise BybitDemoExecutionError("Invalid order-history response")
+        return rows
+
+    def get_execution_history(self, *, symbol: str | None = None,
+                              limit: int = 50) -> list[dict[str, Any]]:
+        """Read recent USDT linear executions, including exchange-reported fees."""
+        self._validate_history_query(symbol, limit)
+        params: dict[str, str] = {
+            "category": "linear", "settleCoin": "USDT", "limit": str(limit),
+        }
+        if symbol:
+            params["symbol"] = symbol
+        result = self._request("GET", "/v5/execution/list", params)
+        rows = result.get("list")
+        if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+            raise BybitDemoExecutionError("Invalid execution-history response")
+        return rows
+
     def set_leverage(self, symbol: str, leverage: int, instrument_max_leverage: Decimal) -> None:
         maximum = min(Decimal("100"), instrument_max_leverage)
         if not symbol.endswith("USDT") or not 1 <= leverage <= 100:
