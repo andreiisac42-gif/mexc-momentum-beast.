@@ -756,6 +756,23 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
                 f"target_distance_pct={(row.atr_pct * D('2.7')):.4f} "
                 f"chart={row.chart_alignment}/3"
             )
+            if (plan is not None and plan.entry_price is not None
+                    and plan.entry_price > ZERO
+                    and plan.gross_reward_per_unit is not None
+                    and plan.net_reward_per_unit is not None
+                    and plan.all_in_stop_risk_per_unit is not None
+                    and plan.target_cost_per_unit is not None
+                    and plan.reward_risk is not None):
+                scale = D("100") / plan.entry_price
+                print(
+                    f"REWARD-RISK {row.symbol}: "
+                    f"gross_reward={plan.gross_reward_per_unit * scale:.4f}% "
+                    f"target_costs={plan.target_cost_per_unit * scale:.4f}% "
+                    f"net_reward={plan.net_reward_per_unit * scale:.4f}% "
+                    f"all_in_stop_risk={plan.all_in_stop_risk_per_unit * scale:.4f}% "
+                    f"net_RR={plan.reward_risk:.3f} "
+                    f"minimum_RR={plan.minimum_reward_risk:.3f}"
+                )
             continue
         tf = ",".join(
             f"{item.interval}:{item.percent_return:+.3f}%"
