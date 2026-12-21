@@ -54,7 +54,7 @@ class CloseReconciliationTests(unittest.TestCase):
         with patch("mexc_beast.bybit_demo_runner.estimate_net_profit", return_value=SimpleNamespace(
             estimated_net_pnl=-1, gross_unrealised_pnl=-0.5,
             estimated_entry_fee=0.1, estimated_exit_fee=0.1,
-            slippage_reserve=0.1,
+            slippage_reserve=0.1, close_threshold=0.20,
         )), patch("mexc_beast.bybit_demo_runner.evaluate_profit_lock", side_effect=exit_decision):
             return manage_fee_aware_profit_exits(
                 private, [self.snapshot], owned, set(),
