@@ -59,6 +59,42 @@ class BybitDemoExecutionClientTests(unittest.TestCase):
         self.assertEqual(result, expected)
         self.assertEqual(request.call_args.args[2]["orderId"], "demo-order")
 
+    def test_wallet_balance_separates_account_usd_from_usdt_coin_values(self):
+        response = {"list": [{
+            "totalEquity": "146698.30",
+            "totalWalletBalance": "146500.00",
+            "totalAvailableBalance": "50221.71",
+            "coin": [{
+                "coin": "USDT", "equity": "50019.43",
+                "walletBalance": "50010.00", "unrealisedPnl": "9.43",
+            }],
+        }]}
+        with patch.object(self.client, "_request", return_value=response):
+            result = self.client.get_wallet_balance()
+        self.assertEqual(result["equity"], D("146698.30"))
+        self.assertEqual(result["available_balance"], D("50221.71"))
+        self.assertEqual(result["usdt_equity"], D("50019.43"))
+        self.assertEqual(result["usdt_wallet_balance"], D("50010.00"))
+        self.assertEqual(result["account_equity_usd"], D("146698.30"))
+
+    def test_wallet_balance_rejects_missing_account_wide_fields(self):
+        response = {"list": [{
+            "coin": [{"coin": "USDT", "equity": "50000", "walletBalance": "50000"}],
+        }]}
+        with patch.object(self.client, "_request", return_value=response):
+            with self.assertRaises(RuntimeError):
+                self.client.get_wallet_balance()
+
+    def test_wallet_balance_rejects_inconsistent_available_usd(self):
+        response = {"list": [{
+            "totalEquity": "100", "totalWalletBalance": "100",
+            "totalAvailableBalance": "200",
+            "coin": [{"coin": "USDT", "equity": "100", "walletBalance": "100"}],
+        }]}
+        with patch.object(self.client, "_request", return_value=response):
+            with self.assertRaises(RuntimeError):
+                self.client.get_wallet_balance()
+
     def test_close_is_reduce_only_and_uses_opposite_side(self):
         position = {"symbol": "BTCUSDT", "side": "Buy", "size": "0.01", "positionIdx": 0}
         with patch.object(self.client, "_request", return_value={}) as request:
