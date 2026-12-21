@@ -13,6 +13,11 @@ class BybitDemoExecutionClientTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             BybitDemoExecutionClient("key", "secret", base_url="https://api.bybit.com")
 
+    def test_demo_fee_rate_uses_documented_conservative_fallback_without_unsupported_api(self):
+        with patch.object(self.client, "_request",
+                          side_effect=AssertionError("Demo fee endpoint must not be called")):
+            self.assertEqual(self.client.get_taker_fee_rate("NEARUSDT"), D("0.0006"))
+
     def test_set_leverage_obeys_contract_maximum(self):
         with patch.object(self.client, "_request", return_value={}) as request:
             self.client.set_leverage("BTCUSDT", 20, D("50"))
