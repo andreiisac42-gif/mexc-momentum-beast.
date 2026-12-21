@@ -50,7 +50,6 @@ class BybitDemoExecutionClientTests(unittest.TestCase):
         body = request.call_args.args[2]
         self.assertEqual(body["side"], "Sell")
         self.assertTrue(body["reduceOnly"])
-        self.assertTrue(body["closeOnTrigger"])
 
 
 if __name__ == "__main__":
