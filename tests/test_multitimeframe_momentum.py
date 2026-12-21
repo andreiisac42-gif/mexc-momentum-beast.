@@ -149,7 +149,10 @@ class MultiTimeframeMomentumTests(unittest.TestCase):
         rows["Min60"] = make_rows("Min60", "down")
         result = evaluate_momentum(SYMBOL, rows, now_seconds=NOW)
         self.assertIsNone(result.signal)
-        self.assertEqual(result.rejection_reasons, ("TIMEFRAME_DIVERGENCE",))
+        self.assertEqual(len(result.rejection_reasons), 1)
+        self.assertTrue(result.rejection_reasons[0].startswith("TIMEFRAME_DIVERGENCE:"))
+        self.assertIn("Min60=SHORT:", result.rejection_reasons[0])
+        self.assertIn("Min1=LONG:", result.rejection_reasons[0])
 
     def test_incomplete_current_candle_is_not_used(self):
         rows = dataset(volume_spike=False)
