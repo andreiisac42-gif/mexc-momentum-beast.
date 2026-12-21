@@ -27,6 +27,7 @@ class DemoRiskConfig:
     max_daily_loss_pct: Decimal = Decimal("3")
     enforce_daily_loss_stop: bool = True
     max_drawdown_pct: Decimal = Decimal("5")
+    recovery_multiplier: Decimal = Decimal("1")
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,6 +100,8 @@ def build_demo_order_plan(
         return _rejected(symbol, direction, "LEVERAGE_CAP_MUST_BE_1_TO_100")
     if (
         config.risk_per_trade > Decimal("0.0025")
+        or config.recovery_multiplier < ONE
+        or config.recovery_multiplier > Decimal("2")
         or config.max_notional_equity_fraction > Decimal("0.50")
         or config.max_margin_equity_fraction > Decimal("0.20")
         or config.minimum_reward_risk < Decimal("1.5")
@@ -144,7 +147,8 @@ def build_demo_order_plan(
     if leverage == 0:
         return _rejected(symbol, direction, "NO_TRADE:" + leverage_decision.reason)
 
-    risk_budget = equity * config.risk_per_trade
+    # Recovery mode scales base risk up to 2x; hard cap remains 0.50% equity.
+    risk_budget = equity * config.risk_per_trade * config.recovery_multiplier
     raw_quantity = risk_budget / stop_distance
     max_notional = equity * config.max_notional_equity_fraction
     margin_budget = min(
