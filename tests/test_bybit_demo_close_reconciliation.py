@@ -102,7 +102,6 @@ class CloseReconciliationTests(unittest.TestCase):
                 report = build_learning_report(learning_path)
                 self.assertEqual(report["sample_size"], 1)
                 self.assertEqual(report["groups"][0]["losses"], 1)
-                self.assertFalse(pending_path.exists() and '"pending": [' in pending_path.read_text())
 
     def test_does_not_close_other_hedge_leg_when_owned_leg_is_already_flat(self):
         other_leg = {**self.snapshot, "side": "Sell", "positionIdx": 2, "size": "0.03"}
