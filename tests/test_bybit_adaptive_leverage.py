@@ -3,6 +3,7 @@ from decimal import Decimal as D
 
 from mexc_beast.bybit_adaptive_leverage import select_adaptive_leverage
 from mexc_beast.bybit_demo_risk import DemoRiskConfig, build_demo_order_plan
+from mexc_beast.bybit_demo_runner import DEMO_RISK_CONFIG
 
 
 class AdaptiveLeverageTests(unittest.TestCase):
@@ -69,35 +70,9 @@ class AdaptiveLeverageTests(unittest.TestCase):
     def test_default_demo_cap_is_100x(self):
         self.assertEqual(DemoRiskConfig().max_leverage, 100)
 
-    def test_recovery_mode_doubles_risk_budget_without_changing_leverage(self):
-        args = dict(
-            symbol="BTCUSDT", direction="LONG", score=99,
-            entry_price=D("100"), stop_loss=D("99"), take_profit=D("102"),
-            equity=D("1000"), available_balance=D("1000"),
-            quantity_step=D("0.001"), minimum_quantity=D("0.001"),
-            minimum_notional=D("5"), spread_bps=D("0.5"), atr_pct=D("0.5"),
-            regime_confidence=D("0.99"), chart_alignment=3,
-        )
-        base = build_demo_order_plan(**args)
-        recovery = build_demo_order_plan(
-            **args, config=DemoRiskConfig(recovery_multiplier=D("2"))
-        )
-        self.assertTrue(base.accepted)
-        self.assertTrue(recovery.accepted)
-        self.assertEqual(recovery.risk_usdt, base.risk_usdt * D("2"))
-        self.assertEqual(recovery.leverage, base.leverage)
-
-    def test_recovery_multiplier_above_two_is_rejected(self):
-        plan = build_demo_order_plan(
-            symbol="BTCUSDT", direction="LONG", score=99,
-            entry_price=D("100"), stop_loss=D("99"), take_profit=D("102"),
-            equity=D("1000"), available_balance=D("1000"),
-            quantity_step=D("0.001"), minimum_quantity=D("0.001"),
-            minimum_notional=D("5"),
-            config=DemoRiskConfig(recovery_multiplier=D("2.1")),
-        )
-        self.assertFalse(plan.accepted)
-        self.assertEqual(plan.reason, "CONFIG_EXCEEDS_HARD_RISK_LIMITS")
+    def test_demo_runner_keeps_recovery_multiplier_disabled(self):
+        # The live Demo runner must never increase risk after a loss.
+        self.assertEqual(DEMO_RISK_CONFIG.recovery_multiplier, D("1"))
 
 
 if __name__ == "__main__":
