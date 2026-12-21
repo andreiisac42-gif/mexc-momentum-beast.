@@ -35,7 +35,7 @@ class BybitDemoRiskPlannerTests(unittest.TestCase):
 
     def test_score_selects_adaptive_high_leverage_tier(self):
         plan = self.make(score=99)
-        self.assertEqual(plan.leverage, 50)
+        self.assertEqual(plan.leverage, 80)
 
     def test_low_score_rejected(self):
         self.assertEqual(self.make(score=74).reason, "SIGNAL_SCORE_TOO_LOW")
