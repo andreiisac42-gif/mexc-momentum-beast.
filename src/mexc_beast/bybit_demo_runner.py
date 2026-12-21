@@ -595,6 +595,7 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
                 persist_pending_entry_state(pending_entry_state_path, pending_entries)
                 blocked_symbols.add(row.symbol)
                 print(f"SYMBOL BLOCKED {row.symbol}: {exc}; no retry this session.")
+                continue
             else:
                 print(f"ENTRY NOT CONFIRMED {row.symbol}: {exc}; saved intent retained for reconciliation.")
                 break
