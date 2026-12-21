@@ -15,6 +15,7 @@
 - Paper portfolio ledger: позиции LONG/SHORT, маржа, комиссии, funding, realized/unrealized PnL.
 - Ограничения количества позиций, плеча, размера и общей экспозиции; дневной loss limit, drawdown circuit breaker.
 - Атомарное сохранение и fail-closed восстановление состояния портфеля.
+- Необязательный bounded JSONL-журнал синхронизированных snapshots стакана из WebSocket и REST-fallback с ротацией по размеру и количеству файлов; записи самодостаточны для последовательного replay.
 - Координатор paper-входа: одновременно требует согласованности четырёх таймфреймов, объёмного порога, свежего стакана и подтверждения order flow.
 - Размер позиции рассчитывается от equity и risk budget; высокий signal score не увеличивает размер позиции.
 - Исторические public funding settlements автоматически применяются один раз на settlement; повторное начисление защищено сохранённым timestamp. Для settlement, пропущенных во время простоя, используется последний сохранённый mark notional — это оценка, а не восстановление исторической fair price.
@@ -41,7 +42,7 @@ python -m mexc_beast market-scan
 python -m mexc_beast momentum-scan --limit 10
 python -m mexc_beast ws-soak --symbols BTC_USDT --duration-seconds 120
 python -m mexc_beast paper-scan --limit 5
-python -m mexc_beast paper-loop --duration-seconds 600 --interval-seconds 15 --limit 5
+python -m mexc_beast paper-loop --duration-seconds 600 --interval-seconds 15 --limit 5 --journal-path reports/market-data.jsonl
 python -m mexc_beast paper-status
 python -m mexc_beast paper-close --position-id P00000001
 python -m mexc_beast paper-close-all
@@ -53,7 +54,7 @@ Python 3.11+. Runtime использует Python standard library и websocket-
 ## Paper runtime commands
 
 - `paper-scan` performs one bounded public REST scan, manages existing exits first, then opens eligible paper positions.
-- `paper-loop` repeats the same cycle at a configurable interval and saves the portfolio after each cycle. It uses public REST polling, not a continuous WebSocket strategy feed.
+- `paper-loop` repeats the same cycle at a configurable interval and saves the portfolio after each cycle. New-entry scanning still uses public REST; the independent position monitor uses WebSocket depth with paced REST fallback. Pass `--journal-path reports/market-data.jsonl` to record synchronized book snapshots. `--journal-max-bytes` and `--journal-max-files` bound disk usage; journal failures are diagnostic and do not bypass freshness or risk gates.
 - `paper-status` reports equity, margin, exposure, PnL, open positions and circuit-breaker state.
 - `paper-close` closes one paper position against a fresh MEXC depth snapshot.
 - `paper-close-all` attempts to close all open paper positions, including when the entry circuit breaker is latched.
