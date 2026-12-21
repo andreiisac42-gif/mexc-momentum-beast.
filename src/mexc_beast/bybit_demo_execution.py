@@ -315,7 +315,7 @@ class BybitDemoExecutionClient:
         if not isinstance(rows, list) or not rows or not isinstance(rows[0], dict):
             raise BybitDemoExecutionError("Bybit fee-rate response is empty or invalid")
         try:
-            rate = Decimal(str(rows[0][" takerFeeRate".strip()]))
+            rate = Decimal(str(rows[0]["takerFeeRate"]))
         except (KeyError, ValueError, TypeError) as exc:
             raise BybitDemoExecutionError("Bybit taker fee rate is missing or invalid") from exc
         if not rate.is_finite() or rate < 0 or rate > Decimal("0.01"):
