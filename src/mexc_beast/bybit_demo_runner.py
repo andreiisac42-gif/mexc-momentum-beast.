@@ -752,6 +752,7 @@ def reconcile_pending_learning_outcomes(private: BybitDemoExecutionClient) -> in
             quantity=str(fields[0]), entry_price=str(fields[1]),
             exit_price=str(fields[2]), updated_time=str(fields[3]),
             closed_pnl=str(fields[4]), exit_reason=item["exit_reason"],
+            close_order_id=item["order_id"],
         )
         remove_pending_close(DEFAULT_PENDING_CLOSES, item["order_id"])
         print(
