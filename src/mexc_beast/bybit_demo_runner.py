@@ -31,6 +31,7 @@ class DemoRiskLedger:
         self.path = path
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.data = self._load()
+        self.session_start_equity: Decimal | None = None
 
     def _load(self):
         today = datetime.now(timezone.utc).date().isoformat()
@@ -69,13 +70,16 @@ class DemoRiskLedger:
         finally:
             if os.path.exists(temp_name):
                 os.unlink(temp_name)
+        if self.session_start_equity is None:
+            self.session_start_equity = equity
         daily_loss = max(D("0"), (start - equity) / start * D("100"))
         drawdown = max(D("0"), (peak - equity) / peak * D("100"))
         return daily_loss, drawdown
 
 
 def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
-              ledger: DemoRiskLedger, *, enable_orders: bool) -> int:
+              ledger: DemoRiskLedger, *, enable_orders: bool,
+              blocked_symbols: set[str] | None = None) -> int:
     instruments = {item.symbol: item for item in public.get_instruments()}
     rows = scan_bybit(public, limit=20)
     wallet = private.get_wallet_balance()
@@ -83,8 +87,12 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
     open_orders = private.get_open_orders()
     daily_loss, drawdown = ledger.update(wallet["equity"])
     config = DemoRiskConfig(max_leverage=100)
+    session_start = ledger.session_start_equity or wallet["equity"]
+    session_pnl = wallet["equity"] - session_start
+    session_pct = session_pnl / session_start * D("100")
     print(f"Equity={wallet['equity']} USDT available={wallet['available_balance']} "
-          f"positions={len(positions)} daily_loss={daily_loss:.3f}% drawdown={drawdown:.3f}%")
+          f"positions={len(positions)} daily_loss={daily_loss:.3f}% "
+          f"drawdown={drawdown:.3f}% session_pnl={session_pnl:+.4f} USDT ({session_pct:+.3f}%)")
 
     if daily_loss >= config.max_daily_loss_pct or drawdown >= config.max_drawdown_pct:
         print("RISK STOP: new entries disabled. Existing positions are left untouched;")
@@ -101,14 +109,19 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
 
     # Do not create another entry while a prior order for the same contract is
     # still pending. This also makes restarts conservative after an accepted POST.
-    active_symbols = {str(p.get("symbol", "")) for p in positions}
-    active_symbols.update(str(order.get("symbol", "")) for order in open_orders)
+    blocked_symbols = blocked_symbols if blocked_symbols is not None else set()
+    position_symbols = {str(p.get("symbol", "")) for p in positions}
+    pending_symbols = {str(order.get("symbol", "")) for order in open_orders}
+    active_symbols = position_symbols | pending_symbols | blocked_symbols
+    pending_slots = len(pending_symbols - position_symbols)
+    reserved_slots = len(positions) + pending_slots
     if open_orders:
-        print(f"Pending/open orders={len(open_orders)}; their symbols are blocked.")
-        print("Pending orders exist; skipping new entries to preserve the position limit.")
-        return 0
-    if len(positions) >= config.max_open_positions:
-        print("Position limit reached; no new entries this cycle.")
+        print(f"Pending entry orders={len(open_orders)} across {len(pending_symbols)} symbols; "
+              "protective TP/SL orders are excluded.")
+    if blocked_symbols:
+        print(f"Session-blocked symbols={len(blocked_symbols)} after exchange rejections.")
+    if reserved_slots >= config.max_open_positions:
+        print("Position limit reserved by live positions/pending entries; no new entries this cycle.")
         return 0
 
     opened = 0
@@ -121,7 +134,7 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
         decision = build_bybit_decision(
             row, instrument, equity=wallet["equity"],
             available_balance=wallet["available_balance"],
-            open_positions=len(positions) + opened,
+            open_positions=reserved_slots + opened,
             daily_loss_pct=daily_loss, drawdown_pct=drawdown,
             config=config,
         )
@@ -135,19 +148,38 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
               f"SL={plan.stop_loss} TP={plan.take_profit}")
         if not enable_orders:
             continue
-        if len(positions) + opened >= config.max_open_positions:
+        if reserved_slots + opened >= config.max_open_positions:
             break
         # The instrument's published leverageFilter is enforced again by the client.
-        private.set_leverage(row.symbol, int(plan.leverage), instrument.max_leverage)
-        response = private.place_market_entry(
-            symbol=row.symbol, side=plan.order_side, quantity=plan.quantity,
-            stop_loss=plan.stop_loss, take_profit=plan.take_profit,
-            order_link_id="beast-" + hashlib.sha256(
-                f"{row.symbol}:{plan.direction}:{int(time.time()) // 300}".encode("utf-8")
-            ).hexdigest()[:24],
-        )
+        try:
+            private.set_leverage(row.symbol, int(plan.leverage), instrument.max_leverage)
+            response = private.place_market_entry(
+                symbol=row.symbol, side=plan.order_side, quantity=plan.quantity,
+                stop_loss=plan.stop_loss, take_profit=plan.take_profit,
+                order_link_id="beast-" + hashlib.sha256(
+                    f"{row.symbol}:{plan.direction}:{int(time.time()) // 300}".encode("utf-8")
+                ).hexdigest()[:24],
+            )
+        except BybitDemoExecutionError as exc:
+            # Contract-specific exchange rejections are not retried every 30 seconds.
+            if "Bybit retCode=" in str(exc):
+                blocked_symbols.add(row.symbol)
+                print(f"SYMBOL BLOCKED {row.symbol}: {exc}; no retry this session.")
+            else:
+                print(f"ENTRY NOT CONFIRMED {row.symbol}: {exc}; no blind retry.")
+            continue
         opened += 1
-        print(f"DEMO ORDER ACCEPTED {row.symbol}: orderId={response.get('orderId', 'accepted')}")
+        active_symbols.add(row.symbol)
+        order_id = str(response.get("orderId", ""))
+        print(f"DEMO ORDER ACCEPTED {row.symbol}: orderId={order_id or 'accepted'}")
+        if order_id:
+            try:
+                status = private.get_order_status(row.symbol, order_id)
+                print(f"ORDER STATUS {row.symbol}: {status.get('orderStatus', 'unknown')} "
+                      f"filled_qty={status.get('cumExecQty', '0')} "
+                      f"avg_price={status.get('avgPrice', '0')}")
+            except (OSError, ValueError, RuntimeError) as exc:
+                print(f"ORDER STATUS PENDING {row.symbol}: accepted, status not yet confirmed ({exc}).")
     if not enable_orders:
         print("PLAN-ONLY cycle; no order was submitted.")
     return opened
@@ -177,9 +209,11 @@ def main() -> int:
     ledger = DemoRiskLedger(args.state_file)
     deadline = time.monotonic() + args.duration_seconds
     cycles = 0
+    blocked_symbols: set[str] = set()
     while time.monotonic() < deadline:
         try:
-            run_cycle(public, private, ledger, enable_orders=enabled)
+            run_cycle(public, private, ledger, enable_orders=enabled,
+                      blocked_symbols=blocked_symbols)
         except (OSError, ValueError, RuntimeError) as exc:
             # Fail closed for this cycle; never retry an ambiguous order POST.
             print(f"CYCLE ERROR (no blind order retry): {type(exc).__name__}: {exc}")
