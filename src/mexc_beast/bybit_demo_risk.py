@@ -1,0 +1,158 @@
+"""Fail-closed risk planner for a future Bybit Demo execution adapter.
+
+This module calculates an order proposal only. It has no network client and
+cannot place, amend, or cancel exchange orders.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from decimal import Decimal, ROUND_DOWN
+from typing import Optional
+
+ZERO = Decimal("0")
+ONE = Decimal("1")
+
+
+@dataclass(frozen=True, slots=True)
+class DemoRiskConfig:
+    risk_per_trade: Decimal = Decimal("0.0025")
+    max_leverage: int = 3
+    max_notional_equity_fraction: Decimal = Decimal("0.50")
+    max_margin_equity_fraction: Decimal = Decimal("0.20")
+    minimum_reward_risk: Decimal = Decimal("1.5")
+    minimum_score: int = 75
+    max_open_positions: int = 2
+    max_daily_loss_pct: Decimal = Decimal("3")
+    max_drawdown_pct: Decimal = Decimal("5")
+
+
+@dataclass(frozen=True, slots=True)
+class DemoOrderPlan:
+    accepted: bool
+    reason: str
+    symbol: str
+    direction: str
+    order_side: str
+    quantity: Optional[Decimal] = None
+    entry_price: Optional[Decimal] = None
+    stop_loss: Optional[Decimal] = None
+    take_profit: Optional[Decimal] = None
+    leverage: Optional[int] = None
+    notional: Optional[Decimal] = None
+    margin_required: Optional[Decimal] = None
+    risk_usdt: Optional[Decimal] = None
+    reward_risk: Optional[Decimal] = None
+
+
+def _rejected(symbol: str, direction: str, reason: str) -> DemoOrderPlan:
+    return DemoOrderPlan(False, reason, symbol, direction, "Buy" if direction == "LONG" else "Sell")
+
+
+def build_demo_order_plan(
+    *,
+    symbol: str,
+    direction: str,
+    score: int,
+    entry_price: Decimal,
+    stop_loss: Decimal,
+    take_profit: Decimal,
+    equity: Decimal,
+    available_balance: Decimal,
+    quantity_step: Decimal,
+    minimum_quantity: Decimal,
+    minimum_notional: Decimal,
+    open_positions: int = 0,
+    daily_loss_pct: Decimal = ZERO,
+    drawdown_pct: Decimal = ZERO,
+    config: DemoRiskConfig = DemoRiskConfig(),
+) -> DemoOrderPlan:
+    """Build a bounded proposal; never sends an order to an exchange."""
+    direction = direction.upper()
+    if not symbol or direction not in {"LONG", "SHORT"}:
+        return _rejected(symbol, direction, "INVALID_SYMBOL_OR_DIRECTION")
+
+    values = (
+        entry_price, stop_loss, take_profit, equity, available_balance,
+        quantity_step, minimum_quantity, minimum_notional,
+        config.risk_per_trade, config.max_notional_equity_fraction,
+        config.max_margin_equity_fraction, config.minimum_reward_risk,
+        config.max_daily_loss_pct, config.max_drawdown_pct,
+        daily_loss_pct, drawdown_pct,
+    )
+    if any(not value.is_finite() for value in values):
+        return _rejected(symbol, direction, "NON_FINITE_INPUT")
+    if any(value <= ZERO for value in (
+        entry_price, equity, available_balance, quantity_step,
+        minimum_quantity, minimum_notional, config.risk_per_trade,
+        config.max_notional_equity_fraction, config.max_margin_equity_fraction,
+        config.minimum_reward_risk,
+    )):
+        return _rejected(symbol, direction, "NON_POSITIVE_INPUT")
+    if not 1 <= config.max_leverage <= 3:
+        return _rejected(symbol, direction, "LEVERAGE_CAP_MUST_BE_1_TO_3")
+    if not 1 <= config.minimum_score <= 100 or not 1 <= score <= 100:
+        return _rejected(symbol, direction, "INVALID_SIGNAL_SCORE")
+    if score < config.minimum_score:
+        return _rejected(symbol, direction, "SIGNAL_SCORE_TOO_LOW")
+    if open_positions < 0 or config.max_open_positions < 1:
+        return _rejected(symbol, direction, "INVALID_POSITION_COUNT")
+    if open_positions >= config.max_open_positions:
+        return _rejected(symbol, direction, "MAX_OPEN_POSITIONS_REACHED")
+    if daily_loss_pct < ZERO or drawdown_pct < ZERO:
+        return _rejected(symbol, direction, "INVALID_LOSS_METRICS")
+    if daily_loss_pct >= config.max_daily_loss_pct:
+        return _rejected(symbol, direction, "DAILY_LOSS_LIMIT_REACHED")
+    if drawdown_pct >= config.max_drawdown_pct:
+        return _rejected(symbol, direction, "DRAWDOWN_LIMIT_REACHED")
+
+    if direction == "LONG":
+        if not stop_loss < entry_price < take_profit:
+            return _rejected(symbol, direction, "INVALID_LONG_STOP_OR_TARGET")
+    else:
+        if not take_profit < entry_price < stop_loss:
+            return _rejected(symbol, direction, "INVALID_SHORT_STOP_OR_TARGET")
+
+    stop_distance = abs(entry_price - stop_loss)
+    reward_distance = abs(take_profit - entry_price)
+    reward_risk = reward_distance / stop_distance
+    if reward_risk < config.minimum_reward_risk:
+        return _rejected(symbol, direction, "REWARD_RISK_BELOW_MINIMUM")
+
+    # Leverage is tiered conservatively; it never increases the risk budget.
+    leverage = 1
+    if score >= 92:
+        leverage = min(3, config.max_leverage)
+    elif score >= 85:
+        leverage = min(2, config.max_leverage)
+
+    risk_budget = equity * config.risk_per_trade
+    raw_quantity = risk_budget / stop_distance
+    max_notional = equity * config.max_notional_equity_fraction
+    margin_budget = min(
+        available_balance,
+        equity * config.max_margin_equity_fraction,
+    )
+    margin_limited_notional = margin_budget * Decimal(leverage)
+    notional_cap = min(max_notional, margin_limited_notional)
+    raw_quantity = min(raw_quantity, notional_cap / entry_price)
+    quantity = (raw_quantity / quantity_step).to_integral_value(rounding=ROUND_DOWN) * quantity_step
+
+    if quantity < minimum_quantity:
+        return _rejected(symbol, direction, "QUANTITY_BELOW_EXCHANGE_MINIMUM")
+    notional = quantity * entry_price
+    if notional < minimum_notional:
+        return _rejected(symbol, direction, "NOTIONAL_BELOW_EXCHANGE_MINIMUM")
+
+    actual_risk = quantity * stop_distance
+    if actual_risk > risk_budget:
+        return _rejected(symbol, direction, "RISK_BUDGET_EXCEEDED")
+    margin_required = notional / Decimal(leverage)
+    if margin_required > margin_budget:
+        return _rejected(symbol, direction, "MARGIN_BUDGET_EXCEEDED")
+
+    return DemoOrderPlan(
+        True, "PLAN_ONLY_NOT_SUBMITTED", symbol, direction,
+        "Buy" if direction == "LONG" else "Sell",
+        quantity, entry_price, stop_loss, take_profit, leverage,
+        notional, margin_required, actual_risk, reward_risk,
+    )
