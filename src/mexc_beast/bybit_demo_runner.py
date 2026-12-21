@@ -7,6 +7,7 @@ to every market entry. Local risk state is persisted atomically.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import tempfile
@@ -14,7 +15,6 @@ import time
 from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
-from uuid import uuid4
 
 from mexc_beast.bybit_decision_engine import build_bybit_decision
 from mexc_beast.bybit_demo_execution import BybitDemoExecutionClient
@@ -92,6 +92,37 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
             print(f"CLOSE {position['symbol']} reduce-only market order submitted")
         return 0
 
+    # Existing hedge-mode positions are not guessed around: require one-way mode.
+    if any(int(p.get("positionIdx", 0)) != 0 for p in positions):
+        print("HEDGE MODE DETECTED: refusing new entries until position mode is set to one-way.")
+        return 0
+
+    # Activate a server-side trailing stop after price has moved at least 1R.
+    if enable_orders:
+        rows_by_symbol = {row.symbol: row for row in rows}
+        for position in positions:
+            row = rows_by_symbol.get(str(position.get("symbol", "")))
+            if row is None or row.atr_pct is None or D(str(position.get("trailingStop", "0"))) > 0:
+                continue
+            try:
+                entry = D(str(position["avgPrice"]))
+                mark = D(str(position["markPrice"]))
+                initial_stop = D(str(position["stopLoss"]))
+                direction = str(position["side"])
+                risk_distance = abs(entry - initial_stop)
+                favorable = mark - entry if direction == "Buy" else entry - mark
+                if risk_distance > 0 and favorable >= risk_distance:
+                    trail = entry * row.atr_pct / D("100")
+                    private.set_trailing_stop(
+                        symbol=str(position["symbol"]),
+                        position_idx=int(position.get("positionIdx", 0)),
+                        trailing_distance=trail,
+                        active_price=mark,
+                    )
+                    print(f"TRAILING STOP ACTIVATED {position['symbol']} distance={trail}")
+            except (KeyError, ValueError, ArithmeticError):
+                print(f"TRAILING STOP SKIPPED {position.get('symbol')}: missing valid position context")
+
     active_symbols = {str(p.get("symbol", "")) for p in positions}
     if len(positions) >= config.max_open_positions:
         print("Position limit reached; no new entries this cycle.")
@@ -128,7 +159,9 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
         response = private.place_market_entry(
             symbol=row.symbol, side=plan.order_side, quantity=plan.quantity,
             stop_loss=plan.stop_loss, take_profit=plan.take_profit,
-            order_link_id="beast-" + uuid4().hex[:24],
+            order_link_id="beast-" + hashlib.sha256(
+                f"{row.symbol}:{plan.direction}:{int(time.time()) // 300}".encode("utf-8")
+            ).hexdigest()[:24],
         )
         opened += 1
         print(f"DEMO ORDER ACCEPTED {row.symbol}: orderId={response.get('orderId', 'accepted')}")
