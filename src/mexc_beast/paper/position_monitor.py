@@ -62,6 +62,7 @@ class MexcPositionMonitor:
         self._last_hold_report: dict[str, float] = {}
         self._last_chart_check: dict[str, float] = {}
         self._chart_opposite: dict[str, bool] = {}
+        self._chart_opposite_count: dict[str, int] = {}
         self._chart_position_ids: dict[str, str] = {}
         self._last_chart_refresh = 0.0
         self._specs: dict[str, MexcContractSpec] = {}
@@ -83,6 +84,7 @@ class MexcPositionMonitor:
             if self._chart_position_ids.get(symbol) != position.position_id:
                 self._chart_position_ids[symbol] = position.position_id
                 self._chart_opposite[symbol] = False
+                self._chart_opposite_count[symbol] = 0
             spec = self._specs.get(symbol)
             if spec is None:
                 self.on_message(f"MONITOR {symbol}: contract specification unavailable")
@@ -139,8 +141,12 @@ class MexcPositionMonitor:
             )
         if position is None:
             self._chart_opposite[symbol] = False
+            self._chart_opposite_count[symbol] = 0
             self._chart_position_ids.pop(symbol, None)
             return
+        if self._chart_position_ids.get(symbol) != position.position_id:
+            self._chart_opposite_count[symbol] = 0
+            self._chart_opposite[symbol] = False
         self._chart_position_ids[symbol] = position.position_id
         try:
             payload = self.client.get_klines(symbol, "Min1")
@@ -149,13 +155,23 @@ class MexcPositionMonitor:
                 symbol, candles, now_seconds=int(time.time()),
                 position_direction=position.direction,
             )
-            self._chart_opposite[symbol] = opposite
             if opposite:
+                self._chart_opposite_count[symbol] = self._chart_opposite_count.get(symbol, 0) + 1
+            else:
+                self._chart_opposite_count[symbol] = 0
+            self._chart_opposite[symbol] = self._chart_opposite_count[symbol] >= 2
+            if self._chart_opposite[symbol]:
                 self.on_message(
                     f"CHART REVERSAL CONFIRMED {position.position_id} {symbol}: "
-                    f"Min1 EMA/MACD/VWAP oppose {position.direction}"
+                    f"two consecutive fresh Min1 EMA/MACD/VWAP checks oppose {position.direction}"
+                )
+            elif opposite:
+                self.on_message(
+                    f"CHART REVERSAL WATCH {position.position_id} {symbol}: "
+                    "awaiting second consecutive confirmation"
                 )
         except (MexcPublicAPIError, ValueError, TypeError) as exc:
+            self._chart_opposite_count[symbol] = 0
             self._chart_opposite[symbol] = False
             self.on_message(f"CHART CHECK UNAVAILABLE {symbol}: {exc}")
 
