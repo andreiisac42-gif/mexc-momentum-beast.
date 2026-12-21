@@ -358,7 +358,11 @@ class MexcDepthBookFeed:
         with self._lock:
             self._books[book.symbol] = snapshot
         if self.on_book_update is not None:
-            self.on_book_update(snapshot)
+            try:
+                self.on_book_update(snapshot)
+            except Exception as exc:  # callback boundary; never invalidate a valid book
+                with self._lock:
+                    self._last_error = f"book callback failed: {type(exc).__name__}: {exc}"
 
     def get_book(self, symbol: str, *, now_ms: int | None = None) -> OrderBook | None:
         timestamp = int(time.time() * 1000) if now_ms is None else int(now_ms)
