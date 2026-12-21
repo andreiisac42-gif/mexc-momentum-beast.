@@ -59,17 +59,12 @@ class BybitDemoRiskPlannerTests(unittest.TestCase):
             "PORTFOLIO_NOTIONAL_LIMIT_REACHED",
         )
 
-    def test_daily_loss_stop_is_disabled_by_default(self):
+    def test_daily_loss_never_gates_demo_entries(self):
         plan = self.make(daily_loss_pct=D("25"))
         self.assertTrue(plan.accepted)
-        self.assertFalse(DemoRiskConfig().enforce_daily_loss_stop)
-
-    def test_daily_loss_gate_remains_available_only_when_explicitly_enabled(self):
-        config = DemoRiskConfig(enforce_daily_loss_stop=True)
-        self.assertEqual(
-            self.make(daily_loss_pct=D("3"), config=config).reason,
-            "DAILY_LOSS_LIMIT_REACHED",
-        )
+        config = DemoRiskConfig()
+        self.assertFalse(hasattr(config, "enforce_daily_loss_stop"))
+        self.assertFalse(hasattr(config, "max_daily_loss_pct"))
 
     def test_drawdown_gate(self):
         self.assertEqual(self.make(drawdown_pct=D("5")).reason, "DRAWDOWN_LIMIT_REACHED")
@@ -111,8 +106,7 @@ class BybitDemoRiskPlannerTests(unittest.TestCase):
         self.assertEqual(config.minimum_score, 75)
         self.assertEqual(config.max_open_positions, 10)
         self.assertEqual(config.max_total_notional_equity_fraction, D("2.0"))
-        self.assertEqual(config.max_daily_loss_pct, D("3"))
-        self.assertFalse(config.enforce_daily_loss_stop)
+        self.assertFalse(hasattr(config, "enforce_daily_loss_stop"))
         self.assertEqual(config.max_drawdown_pct, D("5"))
 
 
