@@ -100,6 +100,79 @@ def audit_position_protection(positions: list[dict], protective_orders: list[dic
     return faults
 
 
+def manage_owned_demo_positions(
+    private: BybitDemoExecutionClient,
+    positions: list[dict],
+    rows: tuple,
+    instruments: dict,
+    owned_directions: dict[str, str],
+    trailing_armed: set[str],
+) -> list[str]:
+    """Arm exchange-native trailing protection only for positions opened by this run.
+
+    Existing/manual positions are never modified. The original exchange-side
+    StopLoss and TakeProfit remain attached; trailing protection activates only
+    after a favorable move of 1.5 ATR and trails by 1 ATR.
+    """
+    faults: list[str] = []
+    row_by_symbol = {row.symbol: row for row in rows}
+    live_by_symbol = {str(row.get("symbol", "")): row for row in positions}
+    for symbol, direction in list(owned_directions.items()):
+        position = live_by_symbol.get(symbol)
+        if position is None:
+            owned_directions.pop(symbol, None)
+            trailing_armed.discard(symbol)
+            continue
+        if direction not in {"LONG", "SHORT"}:
+            faults.append(f"{symbol}: invalid owned direction; management skipped")
+            continue
+        expected_side = "Buy" if direction == "LONG" else "Sell"
+        if str(position.get("side", "")) != expected_side:
+            faults.append(f"{symbol}: live side differs from owned entry; management skipped")
+            continue
+        if symbol in trailing_armed:
+            continue
+        row = row_by_symbol.get(symbol)
+        instrument = instruments.get(symbol)
+        if row is None or instrument is None or row.atr_pct is None:
+            # No fresh ATR/price context: retain the original exchange SL/TP.
+            continue
+        try:
+            entry = D(str(position.get("avgPrice", position.get("entryPrice", "0"))))
+            current = D(str(row.last_price))
+            atr_pct = D(str(row.atr_pct))
+            position_idx = int(position.get("positionIdx", 0))
+        except (ValueError, TypeError):
+            faults.append(f"{symbol}: invalid position/market fields for trailing protection")
+            continue
+        if (not entry.is_finite() or entry <= 0 or not current.is_finite()
+                or current <= 0 or not atr_pct.is_finite() or atr_pct <= 0
+                or position_idx != 0):
+            faults.append(f"{symbol}: unsafe trailing-stop inputs")
+            continue
+        atr_distance = max(entry * atr_pct / D("100"), instrument.tick_size)
+        activation = entry + atr_distance * D("1.5") if direction == "LONG" else entry - atr_distance * D("1.5")
+        activated = current >= activation if direction == "LONG" else current <= activation
+        if not activated:
+            continue
+        private.set_trailing_stop(
+            symbol=symbol, position_idx=position_idx,
+            trailing_distance=atr_distance, active_price=activation,
+        )
+        active_orders = private.get_active_protective_orders(symbol=symbol)
+        protection_faults = audit_position_protection([position], active_orders)
+        if protection_faults:
+            faults.extend(protection_faults)
+            faults.append(f"{symbol}: trailing stop request made; verify original SL/TP immediately")
+            continue
+        trailing_armed.add(symbol)
+        print(
+            f"TRAILING PROTECTION ARMED {symbol} {direction}: "
+            f"activation={activation} distance={atr_distance} (1.0 ATR); "
+            "original MarkPrice SL/TP audit PASS"
+        )
+    return faults
+
 
 class DemoRiskLedger:
     def __init__(self, path: Path):
@@ -154,9 +227,13 @@ class DemoRiskLedger:
 
 def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
               ledger: DemoRiskLedger, *, enable_orders: bool,
-              blocked_symbols: set[str] | None = None) -> int:
+              blocked_symbols: set[str] | None = None,
+              owned_directions: dict[str, str] | None = None,
+              trailing_armed: set[str] | None = None) -> int:
     instruments = {item.symbol: item for item in public.get_instruments()}
-    rows = scan_bybit(public, limit=20)
+    owned_directions = owned_directions if owned_directions is not None else {}
+    trailing_armed = trailing_armed if trailing_armed is not None else set()
+    rows = scan_bybit(public, limit=20, watch_symbols=set(owned_directions))
     wallet = private.get_wallet_balance()
     positions = private.get_positions()
     open_orders = private.get_open_orders()
@@ -166,6 +243,14 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
         print("PROTECTION FAULT: new entries blocked; existing positions were NOT modified.")
         for fault in protection_faults:
             print(f"UNPROTECTED POSITION: {fault}")
+        return 0
+    management_faults = manage_owned_demo_positions(
+        private, positions, rows, instruments, owned_directions, trailing_armed,
+    )
+    if management_faults:
+        print("POSITION MANAGEMENT FAULT: new entries blocked.")
+        for fault in management_faults:
+            print(f"POSITION MANAGEMENT: {fault}")
         return 0
     # USDT linear contracts must be sized from USDT equity, not the
     # account-wide USD-equivalent total (which may include other coins).
@@ -299,6 +384,7 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
                     break
                 print(f"POST-ENTRY PROTECTION AUDIT PASS {row.symbol}: "
                       "live position has active MarkPrice SL and TP.")
+                owned_directions[row.symbol] = plan.direction
         except (OSError, ValueError, RuntimeError) as exc:
             print(f"ORDER/PROTECTION AUDIT UNCERTAIN {row.symbol}: {exc}; "
                   "no further entries this cycle.")
@@ -433,10 +519,14 @@ def main() -> int:
     deadline = time.monotonic() + args.duration_seconds
     cycles = 0
     blocked_symbols: set[str] = set()
+    owned_directions: dict[str, str] = {}
+    trailing_armed: set[str] = set()
     while time.monotonic() < deadline:
         try:
             run_cycle(public, private, ledger, enable_orders=enabled,
-                      blocked_symbols=blocked_symbols)
+                      blocked_symbols=blocked_symbols,
+                      owned_directions=owned_directions,
+                      trailing_armed=trailing_armed)
         except (OSError, ValueError, RuntimeError) as exc:
             # Fail closed for this cycle; never retry an ambiguous order POST.
             print(f"CYCLE ERROR (no blind order retry): {type(exc).__name__}: {exc}")
