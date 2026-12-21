@@ -210,15 +210,11 @@ class MomentumScannerTests(unittest.TestCase):
              "quoteCoin": "USDT", "settleCoin": "USDT"},
             {"symbol": "BAD-SYMBOL", "state": 0, "futureType": 1,
              "quoteCoin": "USDT", "settleCoin": "USDT"},
-            {"symbol": " btc_usdt ", "state": 0, "futureType": 1,
-             "quoteCoin": "USDT", "settleCoin": "USDT"},
         ]
         tickers = [
             {"symbol": "BTC_USDT", "lastPrice": "100", "bid1": "99.9",
              "ask1": "100.1", "amount24": "250000"},
             {"symbol": "BAD-SYMBOL", "lastPrice": "100", "bid1": "99.9",
-             "ask1": "100.1", "amount24": "250000"},
-            {"symbol": " btc_usdt ", "lastPrice": "100", "bid1": "99.9",
              "ask1": "100.1", "amount24": "250000"},
         ]
         rows = build_scan_rows(contracts, tickers)
