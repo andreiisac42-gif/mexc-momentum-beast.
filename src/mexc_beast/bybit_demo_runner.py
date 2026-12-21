@@ -406,7 +406,12 @@ class DemoRiskLedger:
             # because the peak was later identified as account-wide USD.
             # The previous migration wrote schema v2 without proving this
             # baseline; recognize that migration note and keep it blocked.
-            baseline_verified = bool(data.get("daily_baseline_verified", False))
+            baseline_verified = bool(
+                data.get(
+                    "daily_baseline_verified",
+                    version >= 2 and not data.get("migration_note"),
+                )
+            )
             if start is None and not same_utc_day:
                 # A new UTC day has no inherited daily baseline. It will be
                 # initialized from the first verified USDT equity observation.
