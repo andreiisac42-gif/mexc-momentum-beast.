@@ -72,6 +72,26 @@ class BybitDemoRiskPlannerTests(unittest.TestCase):
         self.assertFalse(plan.accepted)
         self.assertEqual(plan.reason, "REWARD_RISK_BELOW_MINIMUM_AFTER_COSTS")
 
+    def test_rejected_reward_risk_plan_exposes_full_cost_diagnostics(self):
+        plan = self.make(take_profit=D("101"))
+        self.assertFalse(plan.accepted)
+        self.assertEqual(plan.reason, "REWARD_RISK_BELOW_MINIMUM_AFTER_COSTS")
+        self.assertEqual(plan.gross_reward_per_unit, D("1"))
+        self.assertEqual(plan.target_cost_per_unit, D("0.16080"))
+        self.assertEqual(plan.net_reward_per_unit, D("0.83920"))
+        self.assertEqual(plan.all_in_stop_risk_per_unit, D("1.15920"))
+        self.assertEqual(plan.minimum_reward_risk, D("1.5"))
+        self.assertEqual(plan.reward_risk, D("0.83920") / D("1.15920"))
+
+    def test_accepted_plan_also_exposes_reward_risk_inputs(self):
+        plan = self.make()
+        self.assertTrue(plan.accepted)
+        self.assertEqual(plan.gross_reward_per_unit, D("2"))
+        self.assertGreater(plan.net_reward_per_unit, D("0"))
+        self.assertGreater(plan.all_in_stop_risk_per_unit, D("1"))
+        self.assertGreater(plan.target_cost_per_unit, D("0"))
+        self.assertEqual(plan.minimum_reward_risk, D("1.5"))
+
     def test_unsafe_fee_or_slippage_rate_fails_closed(self):
         config = DemoRiskConfig(taker_fee_rate=D("0.02"))
         self.assertEqual(self.make(config=config).reason, "CONFIG_EXCEEDS_HARD_RISK_LIMITS")
