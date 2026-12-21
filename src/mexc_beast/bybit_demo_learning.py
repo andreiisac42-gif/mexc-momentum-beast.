@@ -104,6 +104,73 @@ def record_verified_outcome(
     }
 
 
+
+def build_learning_report(path: Path) -> dict[str, Any]:
+    """Build read-only performance summaries from verified journal rows."""
+    if not path.exists():
+        return {"sample_size": 0, "groups": [], "exit_reasons": []}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict) or data.get("schema_version") != 1:
+            raise ValueError("Unsupported learning-state schema")
+        trades = data.get("trades")
+        if not isinstance(trades, list):
+            raise ValueError("Malformed learning trade list")
+        clean = []
+        for item in trades:
+            if not isinstance(item, dict):
+                raise ValueError("Malformed learning trade row")
+            symbol, direction, reason = (
+                item.get("symbol"), item.get("direction"), item.get("exit_reason")
+            )
+            if (not isinstance(symbol, str) or not symbol.endswith("USDT")
+                    or not symbol[:-4].isalnum()
+                    or direction not in {"LONG", "SHORT"}
+                    or not isinstance(reason, str) or not reason.strip()):
+                raise ValueError("Invalid learning trade identity or exit reason")
+            timestamp = int(item.get("updated_time"))
+            pnl = Decimal(str(item.get("closed_pnl")))
+            if timestamp <= 0 or not pnl.is_finite():
+                raise ValueError("Invalid learning timestamp or PnL")
+            clean.append({
+                "symbol": symbol, "direction": direction,
+                "exit_reason": reason.strip(), "updated_time": timestamp,
+                "closed_pnl": pnl,
+            })
+    except (OSError, ValueError, TypeError, KeyError, InvalidOperation) as exc:
+        raise ValueError("Learning journal invalid; refusing misleading statistics") from exc
+
+    def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
+        pnls = [row["closed_pnl"] for row in rows]
+        wins = [value for value in pnls if value > 0]
+        losses = [value for value in pnls if value < 0]
+        flats = sum(value == 0 for value in pnls)
+        total = sum(pnls, Decimal("0"))
+        average_win = sum(wins, Decimal("0")) / len(wins) if wins else Decimal("0")
+        average_loss = sum(losses, Decimal("0")) / len(losses) if losses else Decimal("0")
+        win_rate = Decimal(len(wins)) / len(pnls) * Decimal("100") if pnls else Decimal("0")
+        return {
+            "sample_size": len(rows), "wins": len(wins), "losses": len(losses),
+            "breakeven": flats, "win_rate_pct": str(win_rate.quantize(Decimal("0.01"))),
+            "net_closed_pnl": str(total), "average_win": str(average_win),
+            "average_loss": str(average_loss),
+        }
+
+    grouped: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    by_reason: dict[str, list[dict[str, Any]]] = {}
+    for row in clean:
+        grouped.setdefault((row["symbol"], row["direction"]), []).append(row)
+        by_reason.setdefault(row["exit_reason"], []).append(row)
+    groups = [
+        {"symbol": symbol, "direction": direction, **summarize(rows)}
+        for (symbol, direction), rows in sorted(grouped.items())
+    ]
+    reasons = [
+        {"exit_reason": reason, **summarize(rows)}
+        for reason, rows in sorted(by_reason.items())
+    ]
+    return {"sample_size": len(clean), "groups": groups, "exit_reasons": reasons}
+
 def adaptive_risk_profile(
     path: Path,
     *,
