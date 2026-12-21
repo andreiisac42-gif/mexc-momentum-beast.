@@ -42,6 +42,7 @@ def record_verified_outcome(
     closed_pnl: str,
     updated_time: str,
     exit_reason: str,
+    close_order_id: str | None = None,
 ) -> dict[str, Any]:
     """Persist one exchange-verified close once; duplicate observations are ignored."""
     if not symbol.endswith("USDT") or direction not in {"LONG", "SHORT"}:
@@ -56,8 +57,12 @@ def record_verified_outcome(
     if (not all(x.is_finite() for x in (pnl, qty, entry, exit_))
             or qty <= 0 or entry <= 0 or exit_ <= 0):
         raise ValueError("Invalid learning outcome numeric field")
+    if close_order_id is not None and (
+        not isinstance(close_order_id, str) or not close_order_id.strip()
+    ):
+        raise ValueError("Invalid close order ID")
     identity = "|".join((symbol, direction, str(qty), str(entry), str(exit_),
-                         str(pnl), str(updated_time)))
+                         str(pnl), str(updated_time), close_order_id or ""))
     trade_id = hashlib.sha256(identity.encode("utf-8")).hexdigest()
     if path.exists():
         try:
@@ -78,6 +83,7 @@ def record_verified_outcome(
             "quantity": str(qty), "entry_price": str(entry), "exit_price": str(exit_),
             "closed_pnl": str(pnl), "updated_time": str(updated_time),
             "exit_reason": str(exit_reason),
+            **({"close_order_id": close_order_id} if close_order_id else {}),
         })
     trades = trades[-1000:]
     matching = [item for item in trades
@@ -199,10 +205,13 @@ def build_learning_report(path: Path) -> dict[str, Any]:
             symbol, direction, reason = (
                 item.get("symbol"), item.get("direction"), item.get("exit_reason")
             )
+            close_order_id = item.get("close_order_id")
             if (not isinstance(symbol, str) or not symbol.endswith("USDT")
                     or not symbol[:-4].isalnum()
                     or direction not in {"LONG", "SHORT"}
-                    or not isinstance(reason, str) or not reason.strip()):
+                    or not isinstance(reason, str) or not reason.strip()
+                    or (close_order_id is not None and
+                        (not isinstance(close_order_id, str) or not close_order_id.strip()))):
                 raise ValueError("Invalid learning trade identity or exit reason")
             timestamp = int(item.get("updated_time"))
             pnl = Decimal(str(item.get("closed_pnl")))
