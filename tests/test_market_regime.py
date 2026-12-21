@@ -1,4 +1,5 @@
 import unittest
+from dataclasses import replace
 from decimal import Decimal
 
 from mexc_beast.market.candles import Candle
@@ -48,7 +49,7 @@ class MarketRegimeTests(unittest.TestCase):
         rows, now = self.candles()
         with self.assertRaises(ValueError):
             assess_market_regime(rows, now_seconds=now - 1)
-        rows[-1] = Candle(**{**rows[-1].__dict__, "symbol": "ETH_USDT"})
+        rows[-1] = replace(rows[-1], symbol="ETH_USDT")
         with self.assertRaises(ValueError):
             assess_market_regime(rows, now_seconds=now)
 
