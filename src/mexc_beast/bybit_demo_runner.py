@@ -382,7 +382,7 @@ class DemoRiskLedger:
         if not self.path.exists():
             return {"schema_version": 2, "equity_currency": "USDT",
                     "utc_date": today, "day_start_equity": None,
-                    "peak_equity": None}
+                    "peak_equity": None, "daily_baseline_verified": True}
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
             peak = D(str(data["peak_equity"]))
@@ -391,7 +391,8 @@ class DemoRiskLedger:
             version = int(data.get("schema_version", 1))
             if version >= 2 and data.get("equity_currency") != "USDT":
                 raise ValueError("Demo risk state equity currency is not USDT")
-            if data.get("utc_date") == today:
+            same_utc_day = data.get("utc_date") == today
+            if same_utc_day and data.get("day_start_equity") is not None:
                 start = D(str(data["day_start_equity"]))
                 if not start.is_finite() or start <= 0:
                     raise ValueError("Invalid daily equity baseline in Demo risk state")
@@ -399,16 +400,30 @@ class DemoRiskLedger:
                     raise ValueError("Invalid daily equity baseline in Demo risk state")
             else:
                 start = None
+
+            # Older state files did not record the currency of the daily
+            # baseline. A same-day value cannot be trusted as USDT merely
+            # because the peak was later identified as account-wide USD.
+            # The previous migration wrote schema v2 without proving this
+            # baseline; recognize that migration note and keep it blocked.
+            baseline_verified = bool(data.get("daily_baseline_verified", False))
+            if start is None and not same_utc_day:
+                # A new UTC day has no inherited daily baseline. It will be
+                # initialized from the first verified USDT equity observation.
+                baseline_verified = True
             return {
                 "schema_version": version,
                 "equity_currency": data.get("equity_currency"),
                 "utc_date": today,
                 "day_start_equity": str(start) if start is not None else None,
                 "peak_equity": str(peak),
+                "daily_baseline_verified": baseline_verified,
                 **({"legacy_peak_equity_usd": data["legacy_peak_equity_usd"]}
                    if "legacy_peak_equity_usd" in data else {}),
                 **({"migration_note": data["migration_note"]}
                    if "migration_note" in data else {}),
+                **({"legacy_day_start_equity_unverified": str(start)}
+                   if start is not None and not baseline_verified else {}),
             }
         except (OSError, ValueError, TypeError, KeyError) as exc:
             raise ValueError("Demo risk state is corrupt; refusing trading") from exc
@@ -431,6 +446,15 @@ class DemoRiskLedger:
     ) -> tuple[Decimal, Decimal]:
         if not equity.is_finite() or equity <= 0:
             raise ValueError("Invalid Demo USDT equity; refusing execution")
+
+        # Never calculate a daily loss from a legacy baseline whose currency
+        # was not recorded. This includes the earlier v2 migration that retained
+        # a v1 day_start_equity while relabeling it as USDT.
+        if not self.data.get("daily_baseline_verified", False):
+            raise ValueError(
+                "Daily USDT risk baseline is unverified; new entries are blocked. "
+                "Reconcile the UTC-day opening USDT equity before enabling Demo trading."
+            )
 
         # Version-1 files did not record the denomination of peak_equity.
         # Migrate only when the old peak unambiguously matches current USDT
@@ -458,6 +482,7 @@ class DemoRiskLedger:
             self.data.update(
                 schema_version=2,
                 equity_currency="USDT",
+                daily_baseline_verified=True,
                 peak_equity=str(migrated_peak),
                 legacy_peak_equity_usd=legacy_peak,
                 migration_note=(
@@ -472,6 +497,7 @@ class DemoRiskLedger:
         peak = max(D(self.data["peak_equity"]), equity) if self.data["peak_equity"] else equity
         self.data.update(
             schema_version=2, equity_currency="USDT",
+            daily_baseline_verified=True,
             day_start_equity=str(start), peak_equity=str(peak),
         )
         self._persist()
