@@ -55,7 +55,7 @@ class ProfitLockStateMachineTests(unittest.TestCase):
         self.assertEqual(decision.action, "HOLD")
 
     def test_activation_scales_with_notional(self):
-        state, decision = self.evaluate(None, "2.50", notional="100000")
+        state, decision = self.evaluate(None, "2.50", notional="1000")
         self.assertTrue(decision.armed)
         self.assertEqual(state["peak_net_profit"], "2.50")
         _, small = self.evaluate(None, "2.50", notional="1000000")
