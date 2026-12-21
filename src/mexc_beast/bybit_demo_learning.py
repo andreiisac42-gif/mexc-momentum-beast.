@@ -1,0 +1,99 @@
+"""Persistent, bounded feedback journal for Bybit Demo trade outcomes.
+
+This records verified exchange outcomes and summarizes recurring losses.
+It does not change leverage, position sizing, or strategy parameters automatically.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import tempfile
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+from typing import Any
+
+DEFAULT_LEARNING_STATE = Path("reports/bybit_demo_learning.json")
+
+
+def _atomic_write(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temp_name = tempfile.mkstemp(prefix=path.name + ".", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            json.dump(payload, stream, sort_keys=True)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp_name, path)
+    finally:
+        if os.path.exists(temp_name):
+            os.unlink(temp_name)
+
+
+def record_verified_outcome(
+    path: Path,
+    *,
+    symbol: str,
+    direction: str,
+    quantity: str,
+    entry_price: str,
+    exit_price: str,
+    closed_pnl: str,
+    updated_time: str,
+    exit_reason: str,
+) -> dict[str, Any]:
+    """Persist one exchange-verified close once; duplicate observations are ignored."""
+    if not symbol.endswith("USDT") or direction not in {"LONG", "SHORT"}:
+        raise ValueError("Invalid learning outcome identity")
+    try:
+        pnl = Decimal(str(closed_pnl))
+        qty = Decimal(str(quantity))
+        entry = Decimal(str(entry_price))
+        exit_ = Decimal(str(exit_price))
+    except (InvalidOperation, TypeError, ValueError) as exc:
+        raise ValueError("Invalid learning outcome numeric field") from exc
+    if (not all(x.is_finite() for x in (pnl, qty, entry, exit_))
+            or qty <= 0 or entry <= 0 or exit_ <= 0):
+        raise ValueError("Invalid learning outcome numeric field")
+    identity = "|".join((symbol, direction, str(qty), str(entry), str(exit_),
+                         str(pnl), str(updated_time)))
+    trade_id = hashlib.sha256(identity.encode("utf-8")).hexdigest()
+    if path.exists():
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(data, dict) or data.get("schema_version") != 1:
+                raise ValueError("Unsupported learning-state schema")
+            trades = data.get("trades")
+            if not isinstance(trades, list):
+                raise ValueError("Malformed learning trade list")
+        except (OSError, ValueError, TypeError) as exc:
+            raise ValueError("Learning state is corrupt; refusing to overwrite") from exc
+    else:
+        trades = []
+    if not any(item.get("trade_id") == trade_id for item in trades):
+        trades.append({
+            "trade_id": trade_id, "symbol": symbol, "direction": direction,
+            "quantity": str(qty), "entry_price": str(entry), "exit_price": str(exit_),
+            "closed_pnl": str(pnl), "updated_time": str(updated_time),
+            "exit_reason": str(exit_reason),
+        })
+    trades = trades[-1000:]
+    matching = [item for item in trades
+                if item["symbol"] == symbol and item["direction"] == direction]
+    wins = sum(Decimal(item["closed_pnl"]) > 0 for item in matching)
+    losses = sum(Decimal(item["closed_pnl"]) < 0 for item in matching)
+    total = sum((Decimal(item["closed_pnl"]) for item in matching), Decimal("0"))
+    streak = 0
+    for item in reversed(matching):
+        if Decimal(item["closed_pnl"]) < 0:
+            streak += 1
+        else:
+            break
+    payload = {"schema_version": 1, "trades": trades}
+    _atomic_write(path, payload)
+    return {
+        "recorded": True, "duplicate": any(item.get("trade_id") == trade_id for item in trades[:-1]),
+        "symbol": symbol, "direction": direction, "sample_size": len(matching),
+        "wins": wins, "losses": losses, "net_closed_pnl": str(total),
+        "consecutive_losses": streak,
+    }
