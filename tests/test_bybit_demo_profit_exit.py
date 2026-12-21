@@ -1,7 +1,10 @@
 from decimal import Decimal as D
+from pathlib import Path
+import tempfile
 import unittest
 
 from mexc_beast.bybit_demo_profit_exit import estimate_net_profit, should_take_profit
+from mexc_beast.bybit_demo_runner import manage_fee_aware_profit_exits
 
 
 class FeeAwareProfitExitTests(unittest.TestCase):
@@ -81,6 +84,27 @@ class FeeAwareProfitExitTests(unittest.TestCase):
         estimate = estimate_net_profit(position, taker_fee_rate=D("0.0006"))
         self.assertIsNotNone(estimate)
         self.assertEqual(estimate.gross_unrealised_pnl, D("1.00"))
+
+    def test_plan_only_profit_exit_calculates_but_never_submits_close(self):
+        class ReadOnlyPrivate:
+            close_calls = 0
+
+            def get_taker_fee_rate(self, symbol):
+                return D("0.0006")
+
+            def close_position_market(self, position):
+                self.close_calls += 1
+                raise AssertionError("plan-only must never submit a close")
+
+        private = ReadOnlyPrivate()
+        position = self.position(gross="1.00", mark="101")
+        with tempfile.TemporaryDirectory() as directory:
+            faults = manage_fee_aware_profit_exits(
+                private, [position], {"BTCUSDT": "LONG"}, set(),
+                Path(directory) / "position-state.json", dry_run=True,
+            )
+            self.assertEqual(faults, [])
+            self.assertEqual(private.close_calls, 0)
 
 
 if __name__ == "__main__":
