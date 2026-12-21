@@ -216,7 +216,7 @@ class PaperLiveCycleTests(unittest.TestCase):
                 client, engine, now_ms=NOW, aggressive_mode=True,
                 max_symbols=20, minimum_volume_ratio=Decimal("1.2"),
             )
-        self.assertLessEqual(portfolio.config.max_leverage, Decimal("100"))
+        self.assertEqual(portfolio.config.max_leverage, Decimal("100"))
         self.assertLessEqual(portfolio.config.max_drawdown_pct, Decimal("5"))
         self.assertGreaterEqual(portfolio.config.max_positions, 10)
         self.assertEqual(scan.call_args.kwargs["max_symbols"], 20)
