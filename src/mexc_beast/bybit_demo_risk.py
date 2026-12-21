@@ -151,11 +151,13 @@ def build_demo_order_plan(
     stop_cost_per_unit = (
         entry_price * config.taker_fee_rate
         + stop_loss * config.taker_fee_rate
+        + entry_price * config.slippage_rate
         + stop_loss * config.slippage_rate
     )
     all_in_stop_risk_per_unit = stop_distance + stop_cost_per_unit
     target_cost_per_unit = (
         entry_price * config.taker_fee_rate
+        + entry_price * config.slippage_rate
         + take_profit * config.taker_fee_rate
         + take_profit * config.slippage_rate
     )
