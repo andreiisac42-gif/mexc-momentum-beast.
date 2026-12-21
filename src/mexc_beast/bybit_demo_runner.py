@@ -24,6 +24,68 @@ from mexc_beast.exchange.bybit_public import BybitPublicClient
 
 D = Decimal
 DEFAULT_STATE = Path("reports/bybit_demo_risk_state.json")
+def audit_position_protection(positions: list[dict], protective_orders: list[dict]) -> list[str]:
+    """Return fail-closed diagnostics for live positions lacking full MarkPrice TP/SL."""
+    faults: list[str] = []
+    active_statuses = {"UNTRIGGERED", "NEW"}
+    for position in positions:
+        symbol = str(position.get("symbol", ""))
+        side = str(position.get("side", ""))
+        try:
+            size = D(str(position.get("size", "0")))
+            entry = D(str(position.get("avgPrice", position.get("entryPrice", "0"))))
+            position_idx = int(position.get("positionIdx", 0))
+        except (ValueError, TypeError):
+            faults.append(f"{symbol or 'UNKNOWN'}: invalid position fields")
+            continue
+        if (not symbol.endswith("USDT") or side not in {"Buy", "Sell"}
+                or not size.is_finite() or size <= 0
+                or not entry.is_finite() or entry <= 0):
+            faults.append(f"{symbol or 'UNKNOWN'}: invalid live position")
+            continue
+        matching = []
+        for order in protective_orders:
+            if str(order.get("symbol", "")) != symbol:
+                continue
+            if str(order.get("side", "")) != ("Sell" if side == "Buy" else "Buy"):
+                continue
+            try:
+                idx = int(order.get("positionIdx", -1))
+            except (ValueError, TypeError):
+                continue
+            if idx == position_idx:
+                matching.append(order)
+
+        def valid_order(kind: str) -> bool:
+            for order in matching:
+                order_type = str(order.get("stopOrderType", order.get("orderType", ""))).lower()
+                status = str(order.get("orderStatus", "")).upper()
+                reduce_only = order.get("reduceOnly") is True or str(order.get("reduceOnly", "")).lower() == "true"
+                close_on_trigger = order.get("closeOnTrigger") is True or str(order.get("closeOnTrigger", "")).lower() == "true"
+                if kind.lower() not in order_type or status not in active_statuses:
+                    continue
+                if not reduce_only or not close_on_trigger or str(order.get("triggerBy", "")) != "MarkPrice":
+                    continue
+                try:
+                    qty = D(str(order.get("qty", "0")))
+                    trigger = D(str(order.get("triggerPrice", "0")))
+                except (ValueError, TypeError):
+                    continue
+                if not qty.is_finite() or qty < size or not trigger.is_finite() or trigger <= 0:
+                    continue
+                if side == "Buy":
+                    correct_level = trigger < entry if kind == "StopLoss" else trigger > entry
+                else:
+                    correct_level = trigger > entry if kind == "StopLoss" else trigger < entry
+                if correct_level:
+                    return True
+            return False
+
+        missing = [kind for kind in ("StopLoss", "TakeProfit") if not valid_order(kind)]
+        if missing:
+            faults.append(f"{symbol} {side} size={size}: missing/invalid " + " and ".join(missing))
+    return faults
+
 
 
 class DemoRiskLedger:
@@ -85,6 +147,13 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
     wallet = private.get_wallet_balance()
     positions = private.get_positions()
     open_orders = private.get_open_orders()
+    active_protective = private.get_active_protective_orders()
+    protection_faults = audit_position_protection(positions, active_protective)
+    if protection_faults:
+        print("PROTECTION FAULT: new entries blocked; existing positions were NOT modified.")
+        for fault in protection_faults:
+            print(f"UNPROTECTED POSITION: {fault}")
+        return 0
     daily_loss, drawdown = ledger.update(wallet["equity"])
     config = DemoRiskConfig(max_leverage=100)
     session_start = ledger.session_start_equity or wallet["equity"]
@@ -224,6 +293,8 @@ def main() -> int:
                 symbol=args.history_symbol, limit=args.history_limit)
             active_protective = private.get_active_protective_orders(
                 symbol=args.history_symbol, limit=args.history_limit)
+            positions = private.get_positions(symbol=args.history_symbol)
+            protection_faults = audit_position_protection(positions, active_protective)
         except (OSError, ValueError, RuntimeError) as exc:
             print(f"DEMO HISTORY ERROR: {type(exc).__name__}: {exc}")
             return 1
@@ -274,6 +345,11 @@ def main() -> int:
                 f"orderId={row.get('orderId', '?')} "
                 f"createdTime={row.get('createdTime', '?')}"
             )
+        print(f"OPEN POSITIONS: {len(positions)}")
+        for row in positions:
+            print(f"POSITION {row.get('symbol', '?')} {row.get('side', '?')} "
+                  f"size={row.get('size', '?')} entry={row.get('avgPrice', row.get('entryPrice', '?'))} "
+                  f"positionIdx={row.get('positionIdx', '?')}")
         print(f"ACTIVE PROTECTIVE TP/SL ORDERS: {len(active_protective)}")
         for row in active_protective:
             print(
@@ -285,6 +361,12 @@ def main() -> int:
                 f"qty={row.get('qty', '?')} "
                 f"orderId={row.get('orderId', '?')}"
             )
+        if protection_faults:
+            print("PROTECTION AUDIT: FAIL")
+            for fault in protection_faults:
+                print(f"UNPROTECTED POSITION: {fault}")
+        else:
+            print("PROTECTION AUDIT: PASS" if positions else "PROTECTION AUDIT: NO OPEN POSITIONS")
         return 0
     if args.history_symbol and not args.history:
         parser.error("--history-symbol requires --history")
