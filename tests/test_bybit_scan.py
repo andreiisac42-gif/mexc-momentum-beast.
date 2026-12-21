@@ -36,6 +36,21 @@ class BybitScanTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             scan_bybit(FakeClient(), limit=0)
 
+    def test_watched_open_position_is_scanned_even_if_outside_entry_liquidity_filter(self):
+        client = FakeClient()
+        client.get_tickers = lambda: [{
+            "symbol": "BTCUSDT", "lastPrice": "50000",
+            "bid1Price": "49990", "ask1Price": "50010",
+            "turnover24h": "1000",
+        }]
+        with patch("mexc_beast.bybit_scan.evaluate_momentum",
+                   return_value=MomentumEvaluation(None, ("NO_SIGNAL",))):
+            rows = scan_bybit(
+                client, now_seconds=1_800_000_000,
+                fetch_klines=lambda *args: [], watch_symbols={"BTCUSDT"},
+            )
+        self.assertEqual([row.symbol for row in rows], ["BTCUSDT"])
+
     def test_market_data_errors_are_reported_without_crashing_scan(self):
         def fail(*args, **kwargs):
             raise TimeoutError("network timeout")
