@@ -1311,20 +1311,37 @@ def main() -> int:
     # After the entry window closes, keep managing bot-owned positions until the
     # exchange confirms they are flat. Exchange-side MarkPrice SL/TP remains the
     # independent protection if the process is interrupted.
-    if enabled and owned_directions:
-        print("ENTRY WINDOW ENDED: no new entries; draining bot-owned positions until exchange reports flat.")
-        while owned_directions:
+    if enabled and (owned_directions or pending_entries):
+        print("ENTRY WINDOW ENDED: no new entries; reconciling pending orders and draining bot-owned positions.")
+        while owned_directions or pending_entries:
             try:
-                run_position_management_cycle(
-                    public, private, owned_directions, trailing_armed,
-                    args.position_state_file, profit_lock_state,
-                    args.profit_lock_state_file, enable_orders=True,
-                )
+                if pending_entries:
+                    # Reconcile durable orderLinkId intents after ambiguous POSTs.
+                    # A zero entry budget prevents any fresh order submission.
+                    run_cycle(
+                        public, private, ledger, enable_orders=True,
+                        max_new_orders=0,
+                        max_demo_notional_usdt=args.max_demo_notional_usdt,
+                        blocked_symbols=blocked_symbols,
+                        owned_directions=owned_directions,
+                        trailing_armed=trailing_armed,
+                        position_state_path=args.position_state_file,
+                        pending_entries=pending_entries,
+                        pending_entry_state_path=args.pending_entry_state_file,
+                        profit_lock_state=profit_lock_state,
+                        profit_lock_state_path=args.profit_lock_state_file,
+                    )
+                else:
+                    run_position_management_cycle(
+                        public, private, owned_directions, trailing_armed,
+                        args.position_state_file, profit_lock_state,
+                        args.profit_lock_state_file, enable_orders=True,
+                    )
             except (OSError, ValueError, RuntimeError) as exc:
-                print(f"SHUTDOWN POSITION CHECK ERROR: {type(exc).__name__}: {exc}; retrying read/manage cycle.")
-            if owned_directions:
+                print(f"SHUTDOWN RECONCILIATION ERROR: {type(exc).__name__}: {exc}; retrying safely.")
+            if owned_directions or pending_entries:
                 time.sleep(args.position_check_interval_seconds)
-        print("SHUTDOWN DRAIN COMPLETE: all bot-owned positions confirmed flat.")
+        print("SHUTDOWN DRAIN COMPLETE: no pending entries and all bot-owned positions confirmed flat.")
     print(f"Stopped cleanly after {cycles} entry cycles.")
     return 0
 
