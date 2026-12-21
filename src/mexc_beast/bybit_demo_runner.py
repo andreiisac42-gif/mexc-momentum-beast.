@@ -564,25 +564,28 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
             print(f"ENTRY RECOVERY UNCERTAIN {pending_symbol}: {exc}; no new entries this cycle.")
             return 0
 
-    management_faults = manage_owned_demo_positions(
-        private, positions, rows, instruments, owned_directions, trailing_armed,
-    )
-    persist_position_state(position_state_path, owned_directions, trailing_armed)
-    if management_faults:
-        print("POSITION MANAGEMENT FAULT: new entries blocked.")
-        for fault in management_faults:
-            print(f"POSITION MANAGEMENT: {fault}")
-        return 0
-    profit_exit_faults = manage_fee_aware_profit_exits(
-        private, positions, owned_directions, trailing_armed, position_state_path,
-    )
-    if profit_exit_faults:
-        print("PROFIT EXIT FAULT: new entries blocked until close state is reconciled.")
-        for fault in profit_exit_faults:
-            print(f"PROFIT EXIT: {fault}")
-        return 0
-    # Refresh after any closes so freed slots can be reused in this same cycle.
-    positions = private.get_positions()
+    if enable_orders:
+        management_faults = manage_owned_demo_positions(
+            private, positions, rows, instruments, owned_directions, trailing_armed,
+        )
+        persist_position_state(position_state_path, owned_directions, trailing_armed)
+        if management_faults:
+            print("POSITION MANAGEMENT FAULT: new entries blocked.")
+            for fault in management_faults:
+                print(f"POSITION MANAGEMENT: {fault}")
+            return 0
+        profit_exit_faults = manage_fee_aware_profit_exits(
+            private, positions, owned_directions, trailing_armed, position_state_path,
+        )
+        if profit_exit_faults:
+            print("PROFIT EXIT FAULT: new entries blocked until close state is reconciled.")
+            for fault in profit_exit_faults:
+                print(f"PROFIT EXIT: {fault}")
+            return 0
+        # Refresh after any closes so freed slots can be reused in this same cycle.
+        positions = private.get_positions()
+    else:
+        print("PLAN-ONLY: position management and profit-close orders are disabled.")
     # USDT linear contracts must be sized from USDT equity, not the
     # account-wide USD-equivalent total (which may include other coins).
     usdt_equity = wallet["usdt_equity"]
