@@ -7,6 +7,7 @@ to every market entry. Local risk state is persisted atomically.
 from __future__ import annotations
 
 import argparse
+from dataclasses import replace
 import hashlib
 import json
 import os
@@ -490,7 +491,16 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
     daily_loss, drawdown = ledger.update(
         usdt_equity, account_equity_usd=wallet["account_equity_usd"]
     )
-    config = DEMO_RISK_CONFIG
+    # Recovery sizing follows actual equity drawdown from the persisted peak.
+    # Base risk is scaled from 0.25% to at most 0.50%; the 5% drawdown stop remains active.
+    recovery_multiplier = (D("2.0") if drawdown >= D("1.0") else
+                          D("1.5") if drawdown >= D("0.5") else D("1.0"))
+    config = replace(DEMO_RISK_CONFIG, recovery_multiplier=recovery_multiplier)
+    recovery_label = ("AGGRESSIVE_2X" if recovery_multiplier == D("2.0") else
+                      "RECOVERY_1.5X" if recovery_multiplier == D("1.5") else "BASE")
+    print(f"RECOVERY MODE={recovery_label} risk_per_trade="
+          f"{(config.risk_per_trade * config.recovery_multiplier * D("100")):.3f}% "
+          f"(base={config.risk_per_trade * D("100")}%; hard cap=0.50%)")
     session_start = ledger.session_start_equity or usdt_equity
     session_pnl = usdt_equity - session_start
     session_pct = session_pnl / session_start * D("100")
@@ -768,7 +778,7 @@ def main() -> int:
     print("Endpoint pinned to https://api-demo.bybit.com")
     print("Orders: ENABLED (Demo only)" if enabled else "Orders: DISABLED (plan-only)")
     print("Adaptive leverage: 0x / 10x / 15x / 20x / 30x / 50x / 80x / 100x, capped per contract")
-    print("Risk: 0.25% per trade; max 2 positions; daily stop OFF; drawdown stop 5%")
+    print("Adaptive recovery risk: 0.25% to 0.50% per trade; max 2 positions; daily stop OFF; drawdown stop 5%")
     print("Every entry includes exchange-side MarkPrice SL/TP.")
     public = BybitPublicClient()
     private = BybitDemoExecutionClient.from_env_file()
