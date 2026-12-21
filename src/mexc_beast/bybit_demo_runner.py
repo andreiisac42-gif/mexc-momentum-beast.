@@ -499,8 +499,8 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
     recovery_label = ("AGGRESSIVE_2X" if recovery_multiplier == D("2.0") else
                       "RECOVERY_1.5X" if recovery_multiplier == D("1.5") else "BASE")
     print(f"RECOVERY MODE={recovery_label} risk_per_trade="
-          f"{(config.risk_per_trade * config.recovery_multiplier * D("100")):.3f}% "
-          f"(base={config.risk_per_trade * D("100")}%; hard cap=0.50%)")
+          f"{(config.risk_per_trade * config.recovery_multiplier * D('100')):.3f}% '
+          f"(base={config.risk_per_trade * D('100')}%; hard cap=0.50%)')
     session_start = ledger.session_start_equity or usdt_equity
     session_pnl = usdt_equity - session_start
     session_pct = session_pnl / session_start * D("100")
