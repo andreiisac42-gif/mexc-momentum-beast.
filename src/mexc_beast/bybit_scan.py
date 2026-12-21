@@ -22,6 +22,39 @@ class BybitSignalRow:
     spread_bps: Decimal
     signal: MomentumSignal | None
     rejection: tuple[str, ...]
+    atr_pct: Decimal | None = None
+    regime_confidence: Decimal = Decimal("0")
+    chart_alignment: int = 0
+
+
+def _signal_context(signal: MomentumSignal | None, candles: list[Candle]) -> tuple[Decimal | None, Decimal, int]:
+    """Extract measured volatility and strategy context; unknown data stays conservative."""
+    if signal is None or len(candles) < 15:
+        return None, Decimal("0"), 0
+    ranges = []
+    for index in range(max(1, len(candles) - 14), len(candles)):
+        row, previous = candles[index], candles[index - 1]
+        ranges.append(max(row.high - row.low, abs(row.high - previous.close),
+                          abs(row.low - previous.close)))
+    last = candles[-1].close
+    atr_pct = (sum(ranges, Decimal("0")) / Decimal(len(ranges))) / last * Decimal("100")
+    diagnostics = signal.chart_diagnostics
+    alignment = 0
+    confidence = Decimal("0")
+    for item in diagnostics:
+        if item.startswith("CHART_ALIGNMENT_") and "_OF_" in item:
+            try:
+                alignment = int(item.split("_")[2])
+            except (ValueError, IndexError):
+                alignment = 0
+        elif item.startswith("REGIME_CONFIDENCE="):
+            try:
+                confidence = Decimal(item.split("=", 1)[1])
+                if not confidence.is_finite() or not 0 <= confidence <= 1:
+                    confidence = Decimal("0")
+            except Exception:
+                confidence = Decimal("0")
+    return atr_pct, confidence, alignment
 
 
 def _decimal(value: object) -> Decimal:
@@ -97,10 +130,17 @@ def scan_bybit(
                 )
                 signal = replace(evaluation.signal, symbol=symbol) if evaluation.signal else None
                 rejected = evaluation.rejection_reasons
+                atr_pct, regime_confidence, chart_alignment = _signal_context(
+                    signal, candle_map.get("Min1", [])
+                )
             except Exception as exc:
                 signal = None
+                atr_pct, regime_confidence, chart_alignment = None, Decimal("0"), 0
                 rejected = (f"MARKET_DATA_ERROR:{type(exc).__name__}",)
-            output.append(BybitSignalRow(symbol, last, turnover, spread, signal, rejected))
+            output.append(BybitSignalRow(
+                symbol, last, turnover, spread, signal, rejected,
+                atr_pct, regime_confidence, chart_alignment,
+            ))
     return tuple(sorted(output, key=lambda row: (
         row.signal.score if row.signal else -1, row.turnover_24h
     ), reverse=True))
@@ -126,7 +166,9 @@ def main() -> int:
         if row.signal:
             print(f"{row.symbol} {row.signal.direction} score={row.signal.score} "
                   f"price={row.last_price} turnover24h={row.turnover_24h:.0f} "
-                  f"spread={row.spread_bps:.2f}bps volume={row.signal.volume_ratio:.2f}x")
+                  f"spread={row.spread_bps:.2f}bps volume={row.signal.volume_ratio:.2f}x "
+                  f"ATR={row.atr_pct if row.atr_pct is not None else 'UNKNOWN'}% "
+                  f"regime_conf={row.regime_confidence:.2f} chart={row.chart_alignment}/3")
         else:
             print(f"{row.symbol} NO_SIGNAL ({','.join(row.rejection)})")
     count = sum(row.signal is not None for row in rows)
