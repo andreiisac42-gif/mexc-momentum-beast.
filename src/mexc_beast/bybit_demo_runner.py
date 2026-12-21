@@ -492,7 +492,11 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
             filled_qty = D(str(status.get("cumExecQty", "0")))
             print(f"ORDER STATUS {row.symbol}: {order_status} "
                   f"filled_qty={filled_qty} avg_price={status.get('avgPrice', '0')}")
-            if order_status == "Filled" and filled_qty > 0:
+            if filled_qty > 0:
+                # Persist ownership immediately after any confirmed execution,
+                # including partial fills, before any follow-up API call can fail.
+                owned_directions[row.symbol] = plan.direction
+                persist_position_state(position_state_path, owned_directions, trailing_armed)
                 live_positions = private.get_positions(row.symbol)
                 live_protective = private.get_active_protective_orders(symbol=row.symbol)
                 post_fill_faults = audit_position_protection(live_positions, live_protective)
@@ -503,13 +507,15 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
                         print(f"POST-ENTRY PROTECTION FAULT: {fault}")
                     return opened
                 if not live_positions:
-                    print(f"POST-ENTRY AUDIT PENDING {row.symbol}: fill reported but position not visible yet; "
-                          "no further entries this cycle.")
+                    print(f"POST-ENTRY AUDIT PENDING {row.symbol}: execution reported but position not visible yet; "
+                          "ownership persisted; no further entries this cycle.")
                     break
                 print(f"POST-ENTRY PROTECTION AUDIT PASS {row.symbol}: "
                       "live position has active MarkPrice SL and TP.")
-                owned_directions[row.symbol] = plan.direction
-                persist_position_state(position_state_path, owned_directions, trailing_armed)
+                if order_status != "Filled":
+                    print(f"PARTIAL EXECUTION {row.symbol}: status={order_status}; "
+                          "ownership and protection recorded; no further entries this cycle.")
+                    break
         except (OSError, ValueError, RuntimeError) as exc:
             print(f"ORDER/PROTECTION AUDIT UNCERTAIN {row.symbol}: {exc}; "
                   "no further entries this cycle.")
