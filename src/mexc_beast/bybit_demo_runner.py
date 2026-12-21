@@ -80,16 +80,15 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
     rows = scan_bybit(public, limit=20)
     wallet = private.get_wallet_balance()
     positions = private.get_positions()
+    open_orders = private.get_open_orders()
     daily_loss, drawdown = ledger.update(wallet["equity"])
     config = DemoRiskConfig(max_leverage=100)
     print(f"Equity={wallet['equity']} USDT available={wallet['available_balance']} "
           f"positions={len(positions)} daily_loss={daily_loss:.3f}% drawdown={drawdown:.3f}%")
 
     if daily_loss >= config.max_daily_loss_pct or drawdown >= config.max_drawdown_pct:
-        print("RISK STOP: entries disabled; closing remaining Demo positions.")
-        for position in positions:
-            private.close_position_market(position)
-            print(f"CLOSE {position['symbol']} reduce-only market order submitted")
+        print("RISK STOP: new entries disabled. Existing positions are left untouched;")
+        print("manage them using their exchange-side SL/TP or close them manually.")
         return 0
 
     # Existing hedge-mode positions are not guessed around: require one-way mode.
@@ -123,7 +122,12 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
             except (KeyError, ValueError, ArithmeticError):
                 print(f"TRAILING STOP SKIPPED {position.get('symbol')}: missing valid position context")
 
+    # Do not create another entry while a prior order for the same contract is
+    # still pending. This also makes restarts conservative after an accepted POST.
     active_symbols = {str(p.get("symbol", "")) for p in positions}
+    active_symbols.update(str(order.get("symbol", "")) for order in open_orders)
+    if open_orders:
+        print(f"Pending/open orders={len(open_orders)}; their symbols are blocked.")
     if len(positions) >= config.max_open_positions:
         print("Position limit reached; no new entries this cycle.")
         return 0
