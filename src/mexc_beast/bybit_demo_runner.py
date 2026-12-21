@@ -692,13 +692,13 @@ class DemoRiskLedger:
 
 
 
-def remaining_demo_order_budget(max_demo_orders: int, submitted_attempts: int) -> int:
-    """Return the remaining one-run Demo entry-attempt budget."""
-    if not 1 <= max_demo_orders <= 10:
-        raise ValueError("max_demo_orders must be between 1 and 10")
+def remaining_demo_order_budget(max_demo_orders: int, submitted_attempts: int) -> int | None:
+    """Return remaining entry budget; zero configured attempts means unlimited."""
+    if not 0 <= max_demo_orders <= 10:
+        raise ValueError("max_demo_orders must be between 0 and 10 (0 means unlimited)")
     if submitted_attempts < 0:
         raise ValueError("submitted_attempts cannot be negative")
-    return max(0, max_demo_orders - submitted_attempts)
+    return None if max_demo_orders == 0 else max(0, max_demo_orders - submitted_attempts)
 
 
 def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
@@ -1122,11 +1122,12 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Bybit Demo autonomous scanner and executor")
     parser.add_argument("--enable-demo-orders", action="store_true")
     parser.add_argument("--confirm-demo-only", action="store_true")
-    parser.add_argument("--max-demo-orders", type=int, default=10,
-                        help="Maximum Demo entry attempts for the entire run (default: 10; range: 1-10)")
+    parser.add_argument("--max-demo-orders", type=int, default=0,
+                        help="Maximum Demo entry attempts for the entire run (0 = unlimited; safety position/exposure limits remain)")
     parser.add_argument("--max-demo-notional-usdt", type=D, default=D("100"),
                         help="Hard cap per Demo entry notional in USDT (default: 100; maximum: 1000)")
-    parser.add_argument("--duration-seconds", type=int, default=3600)
+    parser.add_argument("--duration-seconds", type=int, default=0,
+                        help="Entry scanning duration in seconds; 0 = continuous until Ctrl+C (open positions are drained safely)")
     parser.add_argument("--interval-seconds", type=int, default=30)
     parser.add_argument("--position-check-interval-seconds", type=int, default=5)
     parser.add_argument("--history", action="store_true",
@@ -1138,12 +1139,12 @@ def main() -> int:
     parser.add_argument("--pending-entry-state-file", type=Path, default=DEFAULT_PENDING_ENTRY_STATE)
     parser.add_argument("--profit-lock-state-file", type=Path, default=DEFAULT_PROFIT_LOCK_STATE)
     args = parser.parse_args()
-    if (args.duration_seconds < 1 or args.interval_seconds < 5
+    if (args.duration_seconds < 0 or args.interval_seconds < 5
             or not 1 <= args.position_check_interval_seconds <= 30
-            or not 1 <= args.max_demo_orders <= 10
+            or not 0 <= args.max_demo_orders <= 10
             or not args.max_demo_notional_usdt.is_finite()
             or not D("0") < args.max_demo_notional_usdt <= D("1000")):
-        parser.error("duration must be positive, full-scan interval at least 5 seconds, and position-check interval 1-30 seconds")
+        parser.error("duration must be zero (continuous) or positive, full-scan interval at least 5 seconds, and position-check interval 1-30 seconds")
     if args.history:
         if args.enable_demo_orders or args.confirm_demo_only:
             parser.error("--history cannot be combined with order-execution flags")
@@ -1248,33 +1249,35 @@ def main() -> int:
     print("Orders: ENABLED (Demo only)" if enabled else "Orders: DISABLED (plan-only)")
     print("Adaptive leverage: 0x / 10x / 15x / 20x / 30x / 50x / 80x / 100x, capped per contract")
     print("Risk: fixed 0.25% per trade; max 10 positions; aggregate exposure <=2.0x equity; no martingale; daily loss stop DISABLED; drawdown stop 5%")
-    print(f"Maximum Demo entry attempts for this run: {args.max_demo_orders}")
+    print("Maximum Demo entry attempts: UNLIMITED" if args.max_demo_orders == 0 else f"Maximum Demo entry attempts for this run: {args.max_demo_orders}")
+    print("Runtime: CONTINUOUS until Ctrl+C" if args.duration_seconds == 0 else f"Entry window: {args.duration_seconds} seconds")
     print(f"Hard per-entry Demo notional cap: {args.max_demo_notional_usdt} USDT")
     print("Every entry includes exchange-side MarkPrice SL/TP.")
     print(f"Open-position MarkPrice/profit-lock checks: every {args.position_check_interval_seconds}s; full chart scan: every {args.interval_seconds}s.")
-    print("Profit lock: arm at max(2 USDT, 5 bps of position notional); close on 25% peak giveback (min 0.50 USDT) or confirmed 3-of-4 timeframe reversal.")
+    print("Profit lock: arm at max(0.05 USDT, 5 bps of notional); close on 20% peak giveback (min 0.03 USDT), preserving at least 0.05 USDT estimated net, or confirmed reversal.")
     public = BybitPublicClient()
     private = BybitDemoExecutionClient.from_env_file()
     ledger = DemoRiskLedger(args.state_file)
     owned_directions, trailing_armed = load_position_state(args.position_state_file)
     pending_entries = load_pending_entry_state(args.pending_entry_state_file)
     profit_lock_state = load_profit_lock_state(args.profit_lock_state_file)
-    deadline = time.monotonic() + args.duration_seconds
+    deadline = time.monotonic() + args.duration_seconds if args.duration_seconds > 0 else None
     cycles = 0
     demo_order_attempts = 0
     blocked_symbols: set[str] = set()
     next_full_scan = time.monotonic()
-    while time.monotonic() < deadline:
+    try:
+        while deadline is None or time.monotonic() < deadline:
         now = time.monotonic()
         if now >= next_full_scan:
-            if enabled and demo_order_attempts >= args.max_demo_orders:
+            if enabled and args.max_demo_orders > 0 and demo_order_attempts >= args.max_demo_orders:
                 print(f"DEMO ORDER LIMIT REACHED: {demo_order_attempts}/{args.max_demo_orders}; continuing position management only.")
                 next_full_scan = time.monotonic() + args.interval_seconds
             else:
                 try:
                     attempted = run_cycle(public, private, ledger, enable_orders=enabled,
                           max_new_orders=(remaining_demo_order_budget(args.max_demo_orders, demo_order_attempts)
-                                          if enabled else None),
+                                          if enabled and args.max_demo_orders > 0 else None),
                           max_demo_notional_usdt=args.max_demo_notional_usdt,
                           blocked_symbols=blocked_symbols,
                           owned_directions=owned_directions,
@@ -1290,7 +1293,7 @@ def main() -> int:
                     print(f"CYCLE ERROR (no blind order retry): {type(exc).__name__}: {exc}")
                     # Pending-entry intent is durable; conservatively consume the
                     # one-order budget after any uncertain cycle failure.
-                    if enabled:
+                    if enabled and args.max_demo_orders > 0:
                         demo_order_attempts = args.max_demo_orders
                 cycles += 1
                 next_full_scan = time.monotonic() + args.interval_seconds
@@ -1307,6 +1310,8 @@ def main() -> int:
         until_scan = max(0.0, next_full_scan - time.monotonic())
         if remaining > 0 and until_scan > 0:
             time.sleep(min(args.position_check_interval_seconds, until_scan, remaining))
+    except KeyboardInterrupt:
+        print("STOP REQUESTED: stopping new scans and entering safe position drain.")
     # The scan duration limits NEW entries, not the lifetime of open risk.
     # After the entry window closes, keep managing bot-owned positions until the
     # exchange confirms they are flat. Exchange-side MarkPrice SL/TP remains the
