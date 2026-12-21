@@ -724,6 +724,7 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
                 print(f"ENTRY NOT CONFIRMED {row.symbol}: {exc}; saved intent retained for reconciliation.")
                 break
         opened += 1
+        total_open_notional += plan.notional or D("0")
         active_symbols.add(row.symbol)
         order_id = str(response.get("orderId", ""))
         print(f"DEMO ORDER ACCEPTED {row.symbol}: orderId={order_id or 'accepted'}")
