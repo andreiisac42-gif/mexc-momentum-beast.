@@ -686,6 +686,7 @@ def remaining_demo_order_budget(max_demo_orders: int, submitted_attempts: int) -
 def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
               ledger: DemoRiskLedger, *, enable_orders: bool,
               max_new_orders: int | None = None,
+              max_demo_notional_usdt: Decimal = D("100"),
               blocked_symbols: set[str] | None = None,
               owned_directions: dict[str, str] | None = None,
               trailing_armed: set[str] | None = None,
@@ -694,6 +695,10 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
               pending_entry_state_path: Path = DEFAULT_PENDING_ENTRY_STATE,
               profit_lock_state: dict[str, dict[str, str]] | None = None,
               profit_lock_state_path: Path = DEFAULT_PROFIT_LOCK_STATE) -> int:
+    if (not max_demo_notional_usdt.is_finite()
+            or max_demo_notional_usdt <= ZERO
+            or max_demo_notional_usdt > D("1000")):
+        raise ValueError("max_demo_notional_usdt must be greater than 0 and at most 1000 USDT")
     instruments = {item.symbol: item for item in public.get_instruments()}
     owned_directions = owned_directions if owned_directions is not None else {}
     trailing_armed = trailing_armed if trailing_armed is not None else set()
@@ -946,6 +951,7 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
             daily_loss_pct=daily_loss, drawdown_pct=drawdown,
             risk_limit_tiers=risk_tiers,
             existing_symbol_notional=existing_symbol_notional,
+            max_notional_override=max_demo_notional_usdt,
             config=config,
         )
         plan = decision.plan
@@ -1100,6 +1106,8 @@ def main() -> int:
     parser.add_argument("--confirm-demo-only", action="store_true")
     parser.add_argument("--max-demo-orders", type=int, default=1,
                         help="Maximum Demo entry attempts for the entire run (default: 1; range: 1-10)")
+    parser.add_argument("--max-demo-notional-usdt", type=D, default=D("100"),
+                        help="Hard cap per Demo entry notional in USDT (default: 100; maximum: 1000)")
     parser.add_argument("--duration-seconds", type=int, default=3600)
     parser.add_argument("--interval-seconds", type=int, default=30)
     parser.add_argument("--position-check-interval-seconds", type=int, default=5)
@@ -1114,7 +1122,9 @@ def main() -> int:
     args = parser.parse_args()
     if (args.duration_seconds < 1 or args.interval_seconds < 5
             or not 1 <= args.position_check_interval_seconds <= 30
-            or not 1 <= args.max_demo_orders <= 10):
+            or not 1 <= args.max_demo_orders <= 10
+            or not args.max_demo_notional_usdt.is_finite()
+            or not D("0") < args.max_demo_notional_usdt <= D("1000")):
         parser.error("duration must be positive, full-scan interval at least 5 seconds, and position-check interval 1-30 seconds")
     if args.history:
         if args.enable_demo_orders or args.confirm_demo_only:
@@ -1221,6 +1231,7 @@ def main() -> int:
     print("Adaptive leverage: 0x / 10x / 15x / 20x / 30x / 50x / 80x / 100x, capped per contract")
     print("Risk: fixed 0.25% per trade; max 10 positions; aggregate exposure <=2.0x equity; no martingale; daily loss stop DISABLED; drawdown stop 5%")
     print(f"Maximum Demo entry attempts for this run: {args.max_demo_orders}")
+    print(f"Hard per-entry Demo notional cap: {args.max_demo_notional_usdt} USDT")
     print("Every entry includes exchange-side MarkPrice SL/TP.")
     print(f"Open-position MarkPrice/profit-lock checks: every {args.position_check_interval_seconds}s; full chart scan: every {args.interval_seconds}s.")
     print("Profit lock: arm at max(2 USDT, 5 bps of position notional); close on 25% peak giveback (min 0.50 USDT) or confirmed 3-of-4 timeframe reversal.")
@@ -1246,6 +1257,7 @@ def main() -> int:
                     attempted = run_cycle(public, private, ledger, enable_orders=enabled,
                           max_new_orders=(remaining_demo_order_budget(args.max_demo_orders, demo_order_attempts)
                                           if enabled else None),
+                          max_demo_notional_usdt=args.max_demo_notional_usdt,
                           blocked_symbols=blocked_symbols,
                           owned_directions=owned_directions,
                           trailing_armed=trailing_armed,
