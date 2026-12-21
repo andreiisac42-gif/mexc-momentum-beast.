@@ -499,6 +499,41 @@ def _confirmed_position_reversal(row, direction: str) -> bool:
     )
 
 
+def run_position_management_cycle(
+    private: BybitDemoExecutionClient,
+    owned_directions: dict[str, str],
+    trailing_armed: set[str],
+    position_state_path: Path,
+    profit_lock_state: dict[str, dict[str, str]],
+    profit_lock_state_path: Path,
+    *,
+    enable_orders: bool,
+) -> None:
+    """Refresh exchange MarkPrice and manage open positions between full scans."""
+    positions = private.get_positions()
+    active_protective = private.get_active_protective_orders()
+    protection_faults = audit_position_protection(positions, active_protective)
+    if protection_faults:
+        print("FAST POSITION CHECK: protection audit failed; no managed close submitted.")
+        for fault in protection_faults:
+            print(f"UNPROTECTED POSITION: {fault}")
+        return
+    if not owned_directions:
+        return
+    faults = manage_fee_aware_profit_exits(
+        private, positions, owned_directions, trailing_armed,
+        position_state_path, dry_run=not enable_orders,
+        profit_lock_state=profit_lock_state,
+        profit_lock_state_path=profit_lock_state_path,
+        rows=(),
+    )
+    if faults:
+        print("FAST POSITION CHECK FAULT: " + " | ".join(faults))
+    else:
+        print(f"FAST POSITION CHECK: refreshed {len(positions)} exchange positions; "
+              "net-profit peaks updated from current MarkPrice.")
+
+
 class DemoRiskLedger:
     def __init__(self, path: Path):
         self.path = path
@@ -1012,6 +1047,7 @@ def main() -> int:
     parser.add_argument("--confirm-demo-only", action="store_true")
     parser.add_argument("--duration-seconds", type=int, default=3600)
     parser.add_argument("--interval-seconds", type=int, default=30)
+    parser.add_argument("--position-check-interval-seconds", type=int, default=5)
     parser.add_argument("--history", action="store_true",
                         help="Read recent Demo order and execution history; never submits orders")
     parser.add_argument("--history-symbol", help="Optional USDT linear symbol, e.g. BTCUSDT")
@@ -1021,8 +1057,9 @@ def main() -> int:
     parser.add_argument("--pending-entry-state-file", type=Path, default=DEFAULT_PENDING_ENTRY_STATE)
     parser.add_argument("--profit-lock-state-file", type=Path, default=DEFAULT_PROFIT_LOCK_STATE)
     args = parser.parse_args()
-    if args.duration_seconds < 1 or args.interval_seconds < 5:
-        parser.error("duration must be positive and interval must be at least 5 seconds")
+    if (args.duration_seconds < 1 or args.interval_seconds < 5
+            or not 1 <= args.position_check_interval_seconds <= 30):
+        parser.error("duration must be positive, full-scan interval at least 5 seconds, and position-check interval 1-30 seconds")
     if args.history:
         if args.enable_demo_orders or args.confirm_demo_only:
             parser.error("--history cannot be combined with order-execution flags")
@@ -1128,6 +1165,7 @@ def main() -> int:
     print("Adaptive leverage: 0x / 10x / 15x / 20x / 30x / 50x / 80x / 100x, capped per contract")
     print("Risk: fixed 0.25% per trade; max 10 positions; aggregate exposure <=2.0x equity; no martingale; daily loss stop DISABLED; drawdown stop 5%")
     print("Every entry includes exchange-side MarkPrice SL/TP.")
+    print(f"Open-position MarkPrice/profit-lock checks: every {args.position_check_interval_seconds}s; full chart scan: every {args.interval_seconds}s.")
     print("Profit lock: arm at max(2 USDT, 5 bps of position notional); close on 25% peak giveback (min 0.50 USDT) or confirmed 3-of-4 timeframe reversal.")
     public = BybitPublicClient()
     private = BybitDemoExecutionClient.from_env_file()
@@ -1138,24 +1176,38 @@ def main() -> int:
     deadline = time.monotonic() + args.duration_seconds
     cycles = 0
     blocked_symbols: set[str] = set()
+    next_full_scan = time.monotonic()
     while time.monotonic() < deadline:
-        try:
-            run_cycle(public, private, ledger, enable_orders=enabled,
-                      blocked_symbols=blocked_symbols,
-                      owned_directions=owned_directions,
-                      trailing_armed=trailing_armed,
-                      position_state_path=args.position_state_file,
-                      pending_entries=pending_entries,
-                      pending_entry_state_path=args.pending_entry_state_file,
-                      profit_lock_state=profit_lock_state,
-                      profit_lock_state_path=args.profit_lock_state_file)
-        except (OSError, ValueError, RuntimeError) as exc:
-            # Fail closed for this cycle; never retry an ambiguous order POST.
-            print(f"CYCLE ERROR (no blind order retry): {type(exc).__name__}: {exc}")
-        cycles += 1
+        now = time.monotonic()
+        if now >= next_full_scan:
+            try:
+                run_cycle(public, private, ledger, enable_orders=enabled,
+                          blocked_symbols=blocked_symbols,
+                          owned_directions=owned_directions,
+                          trailing_armed=trailing_armed,
+                          position_state_path=args.position_state_file,
+                          pending_entries=pending_entries,
+                          pending_entry_state_path=args.pending_entry_state_file,
+                          profit_lock_state=profit_lock_state,
+                          profit_lock_state_path=args.profit_lock_state_file)
+            except (OSError, ValueError, RuntimeError) as exc:
+                # Fail closed for this cycle; never retry an ambiguous order POST.
+                print(f"CYCLE ERROR (no blind order retry): {type(exc).__name__}: {exc}")
+            cycles += 1
+            next_full_scan = time.monotonic() + args.interval_seconds
+        else:
+            try:
+                run_position_management_cycle(
+                    private, owned_directions, trailing_armed,
+                    args.position_state_file, profit_lock_state,
+                    args.profit_lock_state_file, enable_orders=enabled,
+                )
+            except (OSError, ValueError, RuntimeError) as exc:
+                print(f"POSITION CHECK ERROR (no blind order retry): {type(exc).__name__}: {exc}")
         remaining = deadline - time.monotonic()
-        if remaining > 0:
-            time.sleep(min(args.interval_seconds, remaining))
+        until_scan = max(0.0, next_full_scan - time.monotonic())
+        if remaining > 0 and until_scan > 0:
+            time.sleep(min(args.position_check_interval_seconds, until_scan, remaining))
     print(f"Stopped cleanly after {cycles} cycles.")
     return 0
 
