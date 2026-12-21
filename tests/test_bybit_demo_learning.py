@@ -147,6 +147,29 @@ class BybitDemoLearningJournalTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 build_learning_report(path)
 
+
+    def test_pending_close_is_durable_and_idempotent(self):
+        from mexc_beast.bybit_demo_learning import queue_pending_close, remove_pending_close
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "pending.json"
+            args = dict(order_id="close-123", symbol="HYPEUSDT", direction="LONG",
+                        exit_reason="PROFIT_RETRACEMENT")
+            self.assertEqual(queue_pending_close(path, **args), 1)
+            self.assertEqual(queue_pending_close(path, **args), 1)
+            self.assertEqual(remove_pending_close(path, "close-123"), 0)
+            self.assertEqual(remove_pending_close(path, "close-123"), 0)
+
+    def test_pending_close_state_corruption_fails_closed(self):
+        from mexc_beast.bybit_demo_learning import queue_pending_close
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "pending.json"
+            path.write_text("broken", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                queue_pending_close(
+                    path, order_id="close-123", symbol="HYPEUSDT",
+                    direction="LONG", exit_reason="PROFIT_RETRACEMENT",
+                )
+
     def test_corrupt_learning_state_fails_closed(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "learning.json"
