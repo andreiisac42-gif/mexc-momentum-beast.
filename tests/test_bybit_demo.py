@@ -52,6 +52,7 @@ class BybitDemoReadOnlyTests(unittest.TestCase):
         self.assertEqual(request.full_url, DEMO_BASE_URL + "/v5/user/query-api")
         self.assertEqual(request.get_method(), "GET")
         self.assertTrue(request.get_header("X-bapi-sign"))
+        self.assertEqual(request.get_header("X-bapi-sign-type"), "2")
 
     def test_unknown_or_write_endpoint_is_rejected(self):
         client = BybitDemoReadOnlyClient("key", "secret")
@@ -60,12 +61,14 @@ class BybitDemoReadOnlyTests(unittest.TestCase):
 
     def test_exchange_error_is_reported_without_secret(self):
         client = BybitDemoReadOnlyClient("key", "very-secret")
-        payload = {"retCode": 10003, "retMsg": "invalid key"}
+        payload = {"retCode": 10004, "retMsg": "Error sign origin_string[123456demo-key5000]"}
         with patch("mexc_beast.bybit_demo.urlopen", return_value=_Response(payload)):
             with self.assertRaises(BybitDemoError) as caught:
                 client.query_api_key()
         self.assertNotIn("very-secret", str(caught.exception))
-        self.assertIn("10003", str(caught.exception))
+        self.assertNotIn("demo-key", str(caught.exception))
+        self.assertNotIn("origin_string", str(caught.exception))
+        self.assertIn("10004", str(caught.exception))
 
 
 if __name__ == "__main__":
