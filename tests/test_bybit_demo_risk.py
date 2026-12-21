@@ -68,6 +68,10 @@ class BybitDemoRiskPlannerTests(unittest.TestCase):
         self.assertTrue(plan.accepted)
         self.assertLessEqual(plan.margin_required, D("10"))
 
+    def test_unsafe_config_cannot_raise_hard_risk_limits(self):
+        config = DemoRiskConfig(risk_per_trade=D("0.01"))
+        self.assertEqual(self.make(config=config).reason, "CONFIG_EXCEEDS_HARD_RISK_LIMITS")
+
     def test_leverage_above_three_is_rejected(self):
         config = DemoRiskConfig(max_leverage=4)
         self.assertEqual(self.make(config=config).reason, "LEVERAGE_CAP_MUST_BE_1_TO_3")
