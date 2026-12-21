@@ -26,7 +26,8 @@ from mexc_beast.bybit_demo_profit_exit import (
 )
 from mexc_beast.bybit_demo_profit_lock import evaluate_profit_lock
 from mexc_beast.bybit_demo_learning import (
-    DEFAULT_LEARNING_STATE, DEFAULT_PENDING_CLOSES, adaptive_risk_profile, build_learning_report,\n    queue_pending_close, record_verified_outcome, remove_pending_close, load_pending_closes,
+    DEFAULT_LEARNING_STATE, DEFAULT_PENDING_CLOSES, adaptive_risk_profile, build_learning_report,
+    queue_pending_close, record_verified_outcome, remove_pending_close, load_pending_closes,
 )
 from mexc_beast.bybit_scan import scan_bybit
 from mexc_beast.exchange.bybit_public import BybitPublicClient
