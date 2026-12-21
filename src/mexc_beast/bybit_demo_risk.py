@@ -82,7 +82,8 @@ def build_demo_order_plan(
     values = (
         entry_price, stop_loss, take_profit, equity, available_balance,
         quantity_step, minimum_quantity, minimum_notional,
-        config.risk_per_trade, config.max_notional_equity_fraction,
+        config.risk_per_trade, config.recovery_multiplier,
+        config.max_notional_equity_fraction,
         config.max_margin_equity_fraction, config.minimum_reward_risk,
         config.max_daily_loss_pct, config.max_drawdown_pct,
         daily_loss_pct, drawdown_pct, spread_bps, atr_pct, regime_confidence,
