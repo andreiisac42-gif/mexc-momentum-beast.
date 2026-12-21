@@ -222,14 +222,31 @@ def build_learning_report(path: Path) -> dict[str, Any]:
         losses = [value for value in pnls if value < 0]
         flats = sum(value == 0 for value in pnls)
         total = sum(pnls, Decimal("0"))
-        average_win = sum(wins, Decimal("0")) / len(wins) if wins else Decimal("0")
+        gross_profit = sum(wins, Decimal("0"))
+        gross_loss = abs(sum(losses, Decimal("0")))
+        average_win = gross_profit / len(wins) if wins else Decimal("0")
         average_loss = sum(losses, Decimal("0")) / len(losses) if losses else Decimal("0")
-        win_rate = Decimal(len(wins)) / len(pnls) * Decimal("100") if pnls else Decimal("0")
+        expectancy = total / len(pnls) if pnls else Decimal("0")
+        profit_factor = gross_profit / gross_loss if gross_loss else None
+        win_rate = Decimal(len(wins)) / Decimal(len(pnls)) * Decimal("100") if pnls else Decimal("0")
+        streak = max_streak = 0
+        cumulative = peak = max_drawdown = Decimal("0")
+        for row in sorted(rows, key=lambda item: item["updated_time"]):
+            value = row["closed_pnl"]
+            streak = streak + 1 if value < 0 else 0
+            max_streak = max(max_streak, streak)
+            cumulative += value
+            peak = max(peak, cumulative)
+            max_drawdown = max(max_drawdown, peak - cumulative)
         return {
             "sample_size": len(rows), "wins": len(wins), "losses": len(losses),
             "breakeven": flats, "win_rate_pct": str(win_rate.quantize(Decimal("0.01"))),
             "net_closed_pnl": str(total), "average_win": str(average_win),
             "average_loss": str(average_loss),
+            "expectancy_per_trade": str(expectancy),
+            "profit_factor": str(profit_factor) if profit_factor is not None else None,
+            "max_consecutive_losses": max_streak,
+            "max_closed_pnl_drawdown": str(max_drawdown),
         }
 
     grouped: dict[tuple[str, str], list[dict[str, Any]]] = {}
