@@ -23,7 +23,8 @@ class DemoRiskConfig:
     max_margin_equity_fraction: Decimal = Decimal("0.20")
     minimum_reward_risk: Decimal = Decimal("1.5")
     minimum_score: int = 75
-    max_open_positions: int = 2
+    max_open_positions: int = 10
+    max_total_notional_equity_fraction: Decimal = Decimal("2.0")
     max_daily_loss_pct: Decimal = Decimal("3")
     enforce_daily_loss_stop: bool = True
     max_drawdown_pct: Decimal = Decimal("5")
@@ -66,6 +67,7 @@ def build_demo_order_plan(
     minimum_quantity: Decimal,
     minimum_notional: Decimal,
     open_positions: int = 0,
+    total_open_notional: Decimal = ZERO,
     daily_loss_pct: Decimal = ZERO,
     drawdown_pct: Decimal = ZERO,
     spread_bps: Decimal = ZERO,
@@ -87,6 +89,7 @@ def build_demo_order_plan(
         config.max_margin_equity_fraction, config.minimum_reward_risk,
         config.max_daily_loss_pct, config.max_drawdown_pct,
         daily_loss_pct, drawdown_pct, spread_bps, atr_pct, regime_confidence,
+        total_open_notional, config.max_total_notional_equity_fraction,
     )
     if any(not value.is_finite() for value in values):
         return _rejected(symbol, direction, "NON_FINITE_INPUT")
@@ -106,16 +109,18 @@ def build_demo_order_plan(
         or config.max_notional_equity_fraction > Decimal("0.50")
         or config.max_margin_equity_fraction > Decimal("0.20")
         or config.minimum_reward_risk < Decimal("1.5")
+        or config.max_total_notional_equity_fraction > Decimal("2.0")
         or config.max_daily_loss_pct > Decimal("3")
         or config.max_drawdown_pct > Decimal("5")
-        or config.max_open_positions > 2
+        or config.max_open_positions > 10
     ):
         return _rejected(symbol, direction, "CONFIG_EXCEEDS_HARD_RISK_LIMITS")
     if not 1 <= config.minimum_score <= 100 or not 1 <= score <= 100:
         return _rejected(symbol, direction, "INVALID_SIGNAL_SCORE")
     if score < config.minimum_score:
         return _rejected(symbol, direction, "SIGNAL_SCORE_TOO_LOW")
-    if open_positions < 0 or config.max_open_positions < 1:
+    if (open_positions < 0 or config.max_open_positions < 1
+            or total_open_notional < ZERO):
         return _rejected(symbol, direction, "INVALID_POSITION_COUNT")
     if open_positions >= config.max_open_positions:
         return _rejected(symbol, direction, "MAX_OPEN_POSITIONS_REACHED")
@@ -151,7 +156,15 @@ def build_demo_order_plan(
     # Recovery mode scales base risk up to 2x; hard cap remains 0.50% equity.
     risk_budget = equity * config.risk_per_trade * config.recovery_multiplier
     raw_quantity = risk_budget / stop_distance
-    max_notional = equity * config.max_notional_equity_fraction
+    portfolio_notional_remaining = max(
+        ZERO, equity * config.max_total_notional_equity_fraction - total_open_notional
+    )
+    max_notional = min(
+        equity * config.max_notional_equity_fraction,
+        portfolio_notional_remaining,
+    )
+    if max_notional <= ZERO:
+        return _rejected(symbol, direction, "PORTFOLIO_NOTIONAL_LIMIT_REACHED")
     margin_budget = min(
         available_balance,
         equity * config.max_margin_equity_fraction,
