@@ -304,8 +304,11 @@ def manage_fee_aware_profit_exits(
         if str(position.get("side", "")) != expected_side:
             faults.append(f"{symbol}: side differs from owned direction; profit exit skipped")
             continue
+        fee_lookup = getattr(private, "get_taker_fee_rate", None)
         try:
-            fee_rate = private.get_taker_fee_rate(symbol)
+            if not callable(fee_lookup):
+                raise RuntimeError("fee-rate endpoint is unavailable in this client")
+            fee_rate = fee_lookup(symbol)
             fee_source = "account"
         except (OSError, ValueError, RuntimeError) as exc:
             # A conservative documented fallback keeps Demo management available.
