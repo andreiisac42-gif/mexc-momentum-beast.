@@ -90,9 +90,17 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
     session_start = ledger.session_start_equity or wallet["equity"]
     session_pnl = wallet["equity"] - session_start
     session_pct = session_pnl / session_start * D("100")
-    print(f"Equity={wallet['equity']} USDT available={wallet['available_balance']} "
-          f"positions={len(positions)} daily_loss={daily_loss:.3f}% "
-          f"drawdown={drawdown:.3f}% session_pnl={session_pnl:+.4f} USDT ({session_pct:+.3f}%)")
+    print(
+        f"Account equity={wallet['account_equity_usd']} USD "
+        f"wallet={wallet['account_wallet_balance_usd']} USD "
+        f"available={wallet['account_available_balance_usd']} USD | "
+        f"USDT equity={wallet['usdt_equity']} USDT "
+        f"wallet={wallet['usdt_wallet_balance']} USDT "
+        f"unrealised_pnl={wallet['usdt_unrealised_pnl']} USDT | "
+        f"positions={len(positions)} daily_loss={daily_loss:.3f}% "
+        f"drawdown={drawdown:.3f}% "
+        f"session_pnl={session_pnl:+.4f} USD ({session_pct:+.3f}%)"
+    )
 
     if daily_loss >= config.max_daily_loss_pct or drawdown >= config.max_drawdown_pct:
         print("RISK STOP: new entries disabled. Existing positions are left untouched;")
