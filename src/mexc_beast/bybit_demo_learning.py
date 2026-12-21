@@ -105,6 +105,7 @@ def adaptive_risk_profile(
     *,
     symbol: str,
     direction: str,
+    now_epoch_ms: int | None = None,
 ) -> dict[str, Any]:
     """Return a loss-only risk brake; learning can reduce, never increase, risk.
 
@@ -116,7 +117,7 @@ def adaptive_risk_profile(
     if not path.exists():
         return {"sample_size": 0, "consecutive_losses": 0,
                 "risk_multiplier": "1", "max_leverage": 100,
-                "reason": "NO_HISTORY"}
+                "entry_blocked": False, "reason": "NO_HISTORY"}
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(data, dict) or data.get("schema_version") != 1:
@@ -141,6 +142,7 @@ def adaptive_risk_profile(
     except (OSError, ValueError, TypeError, KeyError, InvalidOperation) as exc:
         raise ValueError("Learning state invalid; refusing adaptive entry sizing") from exc
 
+    entry_blocked = False
     if streak == 0:
         multiplier, leverage, reason = Decimal("1"), 100, "NO_LOSS_STREAK"
     elif streak == 1:
@@ -149,8 +151,16 @@ def adaptive_risk_profile(
         multiplier, leverage, reason = Decimal("0.50"), 30, "TWO_CONSECUTIVE_LOSSES"
     else:
         multiplier, leverage, reason = Decimal("0.25"), 15, "THREE_OR_MORE_CONSECUTIVE_LOSSES"
+        try:
+            last_loss_ms = int(matching[-1]["updated_time"])
+            current_ms = int(now_epoch_ms) if now_epoch_ms is not None else 0
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError("Loss streak timestamp invalid; refusing new entry") from exc
+        if current_ms > 0 and last_loss_ms > 0 and current_ms - last_loss_ms < 30 * 60 * 1000:
+            entry_blocked = True
+            reason = "THREE_LOSSES_30_MINUTE_COOLDOWN"
     return {
         "sample_size": len(matching), "consecutive_losses": streak,
         "risk_multiplier": str(multiplier), "max_leverage": leverage,
-        "reason": reason,
+        "entry_blocked": entry_blocked, "reason": reason,
     }
