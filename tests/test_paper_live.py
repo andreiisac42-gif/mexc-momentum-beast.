@@ -206,7 +206,7 @@ class PaperLiveCycleTests(unittest.TestCase):
         self.assertEqual(result.exit_decisions, ())
 
 
-    def test_aggressive_profile_allows_500x_and_scans_twenty_symbols(self):
+    def test_bounded_profile_caps_leverage_and_drawdown_and_scans_twenty_symbols(self):
         client = FakeClient()
         portfolio = PaperPortfolio(Decimal("1000"))
         engine = PaperTradingEngine(portfolio)
@@ -216,7 +216,8 @@ class PaperLiveCycleTests(unittest.TestCase):
                 client, engine, now_ms=NOW, aggressive_mode=True,
                 max_symbols=20, minimum_volume_ratio=Decimal("1.2"),
             )
-        self.assertEqual(portfolio.config.max_leverage, Decimal("500"))
+        self.assertLessEqual(portfolio.config.max_leverage, Decimal("100"))
+        self.assertLessEqual(portfolio.config.max_drawdown_pct, Decimal("5"))
         self.assertGreaterEqual(portfolio.config.max_positions, 10)
         self.assertEqual(scan.call_args.kwargs["max_symbols"], 20)
         self.assertTrue(scan.call_args.kwargs["allow_three_timeframe_alignment"])
