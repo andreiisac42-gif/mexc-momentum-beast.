@@ -11,6 +11,8 @@ import json
 import os
 import stat
 import time
+from decimal import Decimal, InvalidOperation
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
@@ -53,6 +55,14 @@ def load_private_credentials(path: Path = DEFAULT_ENV_FILE) -> tuple[str, str]:
     return api_key, api_secret
 
 
+@dataclass(frozen=True, slots=True)
+class BybitDemoWalletBalance:
+    coin: str
+    equity: Decimal
+    wallet_balance: Decimal
+    available_balance: Decimal
+
+
 class BybitDemoReadOnlyClient:
     """Minimal HMAC client pinned to Bybit Demo host and GET-only endpoints."""
 
@@ -70,6 +80,7 @@ class BybitDemoReadOnlyClient:
             "/v5/user/query-api",
             "/v5/position/list",
             "/v5/order/realtime",
+            "/v5/account/wallet-balance",
         }
         if endpoint not in allowed:
             raise BybitDemoError("Endpoint is not in the read-only allowlist")
@@ -128,6 +139,36 @@ class BybitDemoReadOnlyClient:
             raise BybitDemoError("Invalid position list in Bybit response")
         return rows
 
+    def get_unified_usdt_balance(self) -> BybitDemoWalletBalance:
+        """Read Unified-account USDT balance; never changes account state."""
+        result = self._get("/v5/account/wallet-balance", {
+            "accountType": "UNIFIED", "coin": "USDT"
+        })
+        accounts = result.get("list", [])
+        if not isinstance(accounts, list) or len(accounts) != 1 or not isinstance(accounts[0], dict):
+            raise BybitDemoError("Invalid Unified wallet response")
+        account = accounts[0]
+        coins = account.get("coin", [])
+        if not isinstance(coins, list):
+            raise BybitDemoError("Invalid wallet coin list")
+        usdt = next((row for row in coins if isinstance(row, dict) and row.get("coin") == "USDT"), None)
+        if usdt is None:
+            raise BybitDemoError("USDT balance was not returned")
+        def amount(value: object, field: str) -> Decimal:
+            try:
+                parsed = Decimal(str(value))
+            except (InvalidOperation, TypeError, ValueError) as exc:
+                raise BybitDemoError(f"Invalid wallet {field}") from exc
+            if not parsed.is_finite() or parsed < 0:
+                raise BybitDemoError(f"Invalid wallet {field}")
+            return parsed
+        equity = amount(usdt.get("equity", usdt.get("walletBalance")), "equity")
+        wallet = amount(usdt.get("walletBalance"), "wallet balance")
+        # Unified account-level available balance is USD-denominated and
+        # is the conservative margin figure consumed by the risk planner.
+        available = amount(account.get("totalAvailableBalance"), "available balance")
+        return BybitDemoWalletBalance("USDT", equity, wallet, available)
+
     def get_open_linear_orders(self) -> list[dict[str, Any]]:
         result = self._get("/v5/order/realtime", {"category": "linear", "settleCoin": "USDT"})
         rows = result.get("list", [])
@@ -151,6 +192,8 @@ def _safe_check(label: str, operation) -> bool:
     elif label == "Positions":
         active = [row for row in value if str(row.get("size", "0")) not in {"0", "0.0", ""}]
         print(f"Positions: OK ({len(active)} non-zero, {len(value)} rows)")
+    elif label == "USDT balance":
+        print(f"USDT balance: OK (equity={value.equity}, wallet={value.wallet_balance}, available={value.available_balance})")
     elif label == "Open orders":
         print(f"Open orders: OK ({len(value)} rows)")
     return True
@@ -171,9 +214,12 @@ def main() -> int:
         return 2
     key_ok = _safe_check("API key", client.query_api_key)
     positions_ok = _safe_check("Positions", client.get_linear_positions) if key_ok else False
+    balance_ok = _safe_check("USDT balance", client.get_unified_usdt_balance) if key_ok else False
+    positions_ok = _safe_check("Positions", client.get_linear_positions) if key_ok else False
     orders_ok = _safe_check("Open orders", client.get_open_linear_orders) if key_ok else False
-    print("Result: " + ("READ-ONLY CONNECTION CHECK PASSED" if key_ok and positions_ok and orders_ok else "PARTIAL/FAILED — inspect diagnostics"))
-    return 0 if key_ok and positions_ok and orders_ok else 1
+    passed = key_ok and balance_ok and positions_ok and orders_ok
+    print("Result: " + ("READ-ONLY CONNECTION CHECK PASSED" if passed else "PARTIAL/FAILED — inspect diagnostics"))
+    return 0 if passed else 1
 
 
 if __name__ == "__main__":
