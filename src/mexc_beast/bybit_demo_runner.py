@@ -134,8 +134,6 @@ DEMO_RISK_CONFIG = DemoRiskConfig(
     minimum_score=75,
     max_open_positions=10,
     max_total_notional_equity_fraction=D("2.0"),
-    max_daily_loss_pct=D("3"),
-    enforce_daily_loss_stop=False,
     max_drawdown_pct=D("5"),
 )
 def audit_position_protection(positions: list[dict], protective_orders: list[dict]) -> list[str]:
