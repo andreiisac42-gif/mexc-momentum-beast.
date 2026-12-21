@@ -106,6 +106,76 @@ def record_verified_outcome(
 
 
 
+
+DEFAULT_PENDING_CLOSES = Path("reports/bybit_demo_learning_pending.json")
+
+
+def _load_pending_closes(path: Path) -> list[dict[str, str]]:
+    if not path.exists():
+        return []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict) or data.get("schema_version") != 1:
+            raise ValueError("Unsupported pending-close schema")
+        rows = data.get("pending")
+        if not isinstance(rows, list):
+            raise ValueError("Malformed pending-close list")
+        clean = []
+        seen = set()
+        for row in rows:
+            if not isinstance(row, dict):
+                raise ValueError("Malformed pending-close row")
+            order_id, symbol = row.get("order_id"), row.get("symbol")
+            direction, reason = row.get("direction"), row.get("exit_reason")
+            if (not isinstance(order_id, str) or not order_id
+                    or not isinstance(symbol, str) or not symbol.endswith("USDT")
+                    or not symbol[:-4].isalnum()
+                    or direction not in {"LONG", "SHORT"}
+                    or not isinstance(reason, str) or not reason.strip()
+                    or order_id in seen):
+                raise ValueError("Invalid or duplicate pending-close identity")
+            seen.add(order_id)
+            clean.append({
+                "order_id": order_id, "symbol": symbol,
+                "direction": direction, "exit_reason": reason.strip(),
+            })
+        return clean
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        raise ValueError("Pending learning-close state is corrupt") from exc
+
+
+def _save_pending_closes(path: Path, rows: list[dict[str, str]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _atomic_write(path, {"schema_version": 1, "pending": rows[-100:]})
+
+
+def queue_pending_close(
+    path: Path, *, order_id: str, symbol: str, direction: str, exit_reason: str,
+) -> int:
+    rows = _load_pending_closes(path)
+    if any(row["order_id"] == order_id for row in rows):
+        return len(rows)
+    if (not isinstance(order_id, str) or not order_id
+            or not symbol.endswith("USDT") or direction not in {"LONG", "SHORT"}
+            or not isinstance(exit_reason, str) or not exit_reason.strip()):
+        raise ValueError("Invalid pending learning-close identity")
+    if len(rows) >= 100:
+        raise ValueError("Pending learning-close journal is full; refusing to discard outcomes")
+    rows.append({
+        "order_id": order_id, "symbol": symbol,
+        "direction": direction, "exit_reason": exit_reason.strip(),
+    })
+    _save_pending_closes(path, rows)
+    return len(rows)
+
+
+def remove_pending_close(path: Path, order_id: str) -> int:
+    rows = _load_pending_closes(path)
+    remaining = [row for row in rows if row["order_id"] != order_id]
+    if len(remaining) != len(rows):
+        _save_pending_closes(path, remaining)
+    return len(remaining)
+
 def build_learning_report(path: Path) -> dict[str, Any]:
     """Build read-only performance summaries from verified journal rows."""
     if not path.exists():
