@@ -547,6 +547,24 @@ def run_position_management_cycle(
         for fault in protection_faults:
             print(f"UNPROTECTED POSITION: {fault}")
         return
+
+    # Reconcile bot ownership against the exchange on every position tick. This
+    # is essential during shutdown draining: exchange-side SL/TP may flatten a
+    # position between scans, and stale ownership must not keep the process alive.
+    live_symbols = {str(item.get("symbol", "")) for item in positions
+                    if D(str(item.get("size", "0"))).is_finite()
+                    and D(str(item.get("size", "0"))) > 0}
+    changed = False
+    for symbol in list(owned_directions):
+        if symbol not in live_symbols:
+            direction = owned_directions.pop(symbol)
+            trailing_armed.discard(symbol)
+            profit_lock_state.pop(f"{symbol}:{direction}", None)
+            changed = True
+            print(f"OWNED POSITION RECONCILED FLAT {symbol}: exchange reports no live size.")
+    if changed:
+        persist_position_state(position_state_path, owned_directions, trailing_armed)
+        persist_profit_lock_state(profit_lock_state_path, profit_lock_state)
     if not owned_directions:
         return
     # Fetch fresh candles only for bot-owned symbols plus one liquid reference symbol.
@@ -1104,8 +1122,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Bybit Demo autonomous scanner and executor")
     parser.add_argument("--enable-demo-orders", action="store_true")
     parser.add_argument("--confirm-demo-only", action="store_true")
-    parser.add_argument("--max-demo-orders", type=int, default=1,
-                        help="Maximum Demo entry attempts for the entire run (default: 1; range: 1-10)")
+    parser.add_argument("--max-demo-orders", type=int, default=10,
+                        help="Maximum Demo entry attempts for the entire run (default: 10; range: 1-10)")
     parser.add_argument("--max-demo-notional-usdt", type=D, default=D("100"),
                         help="Hard cap per Demo entry notional in USDT (default: 100; maximum: 1000)")
     parser.add_argument("--duration-seconds", type=int, default=3600)
@@ -1289,7 +1307,25 @@ def main() -> int:
         until_scan = max(0.0, next_full_scan - time.monotonic())
         if remaining > 0 and until_scan > 0:
             time.sleep(min(args.position_check_interval_seconds, until_scan, remaining))
-    print(f"Stopped cleanly after {cycles} cycles.")
+    # The scan duration limits NEW entries, not the lifetime of open risk.
+    # After the entry window closes, keep managing bot-owned positions until the
+    # exchange confirms they are flat. Exchange-side MarkPrice SL/TP remains the
+    # independent protection if the process is interrupted.
+    if enabled and owned_directions:
+        print("ENTRY WINDOW ENDED: no new entries; draining bot-owned positions until exchange reports flat.")
+        while owned_directions:
+            try:
+                run_position_management_cycle(
+                    public, private, owned_directions, trailing_armed,
+                    args.position_state_file, profit_lock_state,
+                    args.profit_lock_state_file, enable_orders=True,
+                )
+            except (OSError, ValueError, RuntimeError) as exc:
+                print(f"SHUTDOWN POSITION CHECK ERROR: {type(exc).__name__}: {exc}; retrying read/manage cycle.")
+            if owned_directions:
+                time.sleep(args.position_check_interval_seconds)
+        print("SHUTDOWN DRAIN COMPLETE: all bot-owned positions confirmed flat.")
+    print(f"Stopped cleanly after {cycles} entry cycles.")
     return 0
 
 
