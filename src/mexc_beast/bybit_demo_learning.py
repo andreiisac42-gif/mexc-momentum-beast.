@@ -144,6 +144,11 @@ def _load_pending_closes(path: Path) -> list[dict[str, str]]:
         raise ValueError("Pending learning-close state is corrupt") from exc
 
 
+
+def load_pending_closes(path: Path) -> list[dict[str, str]]:
+    """Return validated durable pending close outcomes."""
+    return _load_pending_closes(path)
+
 def _save_pending_closes(path: Path, rows: list[dict[str, str]]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     _atomic_write(path, {"schema_version": 1, "pending": rows[-100:]})
