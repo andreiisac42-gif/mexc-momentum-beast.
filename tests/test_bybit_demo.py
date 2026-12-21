@@ -70,6 +70,30 @@ class BybitDemoReadOnlyTests(unittest.TestCase):
         self.assertNotIn("origin_string", str(caught.exception))
         self.assertIn("10004", str(caught.exception))
 
+    def test_unified_usdt_balance_is_read_only_and_parsed(self):
+        client = BybitDemoReadOnlyClient("key", "secret")
+        payload = {"retCode": 0, "result": {"list": [{
+            "totalAvailableBalance": "75.25",
+            "coin": [{"coin": "USDT", "equity": "100.5", "walletBalance": "99.5"}]
+        }]}}
+        with patch("mexc_beast.bybit_demo.urlopen", return_value=_Response(payload)) as mocked:
+            balance = client.get_unified_usdt_balance()
+        self.assertEqual(balance.coin, "USDT")
+        self.assertEqual(str(balance.equity), "100.5")
+        self.assertEqual(str(balance.wallet_balance), "99.5")
+        self.assertEqual(str(balance.available_balance), "75.25")
+        request = mocked.call_args.args[0]
+        self.assertEqual(request.get_method(), "GET")
+        self.assertIn("/v5/account/wallet-balance?", request.full_url)
+        self.assertIn("accountType=UNIFIED", request.full_url)
+
+    def test_wallet_balance_rejects_missing_usdt(self):
+        client = BybitDemoReadOnlyClient("key", "secret")
+        payload = {"retCode": 0, "result": {"list": [{"totalAvailableBalance": "10", "coin": []}]}}
+        with patch("mexc_beast.bybit_demo.urlopen", return_value=_Response(payload)):
+            with self.assertRaisesRegex(BybitDemoError, "USDT balance"):
+                client.get_unified_usdt_balance()
+
 
 if __name__ == "__main__":
     unittest.main()
