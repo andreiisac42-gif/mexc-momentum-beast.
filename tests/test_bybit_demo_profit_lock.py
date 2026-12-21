@@ -55,9 +55,15 @@ class ProfitLockStateMachineTests(unittest.TestCase):
         self.assertEqual(decision.action, "EXIT")
         self.assertEqual(decision.reason, "REVERSAL_EXIT")
 
-    def test_no_reversal_exit_when_net_is_below_locked_floor(self):
+    def test_confirmed_reversal_exits_even_when_net_is_negative(self):
         state, _ = self.evaluate(None, "1")
         _, decision = self.evaluate(state, "-0.10", reversal=True)
+        self.assertEqual(decision.action, "EXIT")
+        self.assertEqual(decision.reason, "REVERSAL_EXIT")
+
+    def test_unconfirmed_reversal_does_not_force_negative_pnl_exit(self):
+        state, _ = self.evaluate(None, "1")
+        _, decision = self.evaluate(state, "-0.10", reversal=False)
         self.assertEqual(decision.action, "HOLD")
 
     def test_activation_scales_with_notional(self):
