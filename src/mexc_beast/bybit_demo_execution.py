@@ -337,7 +337,9 @@ class BybitDemoExecutionClient:
         if not re.fullmatch(r"[A-Z0-9]{2,30}USDT", symbol):
             raise ValueError("A valid USDT linear symbol is required")
         cached = self._fee_rate_cache.get(symbol)
-        if cached and time.monotonic() - cached[0] < 300:
+        if cached and time.monotonic() - cached[0] < (
+            30 if cached[2].startswith("standard taker fallback") else 300
+        ):
             return cached[1]
 
         rate: Decimal | None = None
@@ -369,6 +371,10 @@ class BybitDemoExecutionClient:
                 for execution in executions:
                     fee = Decimal(str(execution.get("execFee", "0")))
                     value = Decimal(str(execution.get("execValue", "0")))
+                    # Market exits are taker orders. When Bybit identifies the
+                    # liquidity role, exclude maker fills from this rate estimate.
+                    if execution.get("isMaker") is True:
+                        continue
                     if (fee.is_finite() and value.is_finite()
                             and fee >= 0 and value > 0):
                         total_fee += fee
@@ -384,6 +390,7 @@ class BybitDemoExecutionClient:
         if rate is None:
             rate = Decimal("0.0006")
             source = "standard taker fallback; exchange rate/history unavailable"
+        cache_seconds = 30 if source.startswith("standard taker fallback") else 300
         self._fee_rate_cache[symbol] = (time.monotonic(), rate, source)
         return rate
 
