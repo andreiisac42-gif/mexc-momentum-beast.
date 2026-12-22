@@ -171,3 +171,13 @@ aggregate out-of-sample PnL, consistency across folds, and worst-fold
 drawdown. A passing candidate is eligible for human review only, not automatic
 promotion. The AI features remain inactive until the provider secrets are
 configured and the workflows are enabled on the repository's default branch.
+
+
+The parameter optimizer is exposed as
+`python -m mexc_beast strategy-optimize --replay-data reports/historical_replay.json`.
+The input JSON contains chronological Min1 `candles` (symbol, interval,
+timestamp, OHLC, volume, optional amount) and closed-candle `signals`
+(timestamp, LONG/SHORT direction, score). It evaluates a bounded 45-configuration
+grid on 60% development data, then tests the selected configuration once on
+20% validation and once on an untouched final 20% holdout. The report is
+review-only; no parameter is applied to the Demo executor.
