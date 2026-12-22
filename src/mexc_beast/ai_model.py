@@ -19,7 +19,7 @@ def _configuration(environ=None):
     env = os.environ if environ is None else environ
     api_key = env.get("BEAST_AI_API_KEY", "").strip()
     model = env.get("BEAST_AI_MODEL", "").strip()
-    base_url = env.get("BEAST_AI_BASE_URL", "https://api.openai.com/v1").strip().rstrip("/")
+    base_url = (env.get("BEAST_AI_BASE_URL", "").strip() or "https://api.openai.com/v1").rstrip("/")
     if not api_key:
         raise AIModelError("BEAST_AI_API_KEY is not configured")
     if not model:
