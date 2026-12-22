@@ -73,7 +73,7 @@ def scan_bybit(
     limit: int = 10,
     minimum_turnover: Decimal = Decimal("1000000"),
     maximum_spread_bps: Decimal = Decimal("12"),
-    minimum_score: int = 75,
+    minimum_score: int = 70,
     minimum_volume_ratio: Decimal = Decimal("1.0"),
     now_seconds: int | None = None,
     fetch_klines: Callable | None = None,
@@ -151,7 +151,7 @@ def scan_bybit(
                     ]
                 evaluation = evaluate_momentum(
                     symbol.replace("USDT", "_USDT"), candle_map,
-                    now_seconds=now, minimum_score=min(minimum_score, 70),
+                    now_seconds=now, minimum_score=minimum_score,
                     minimum_volume_ratio=minimum_volume_ratio,
                     allow_three_timeframe_alignment=True,
                     allow_strong_min1_pullback=True,
@@ -182,7 +182,7 @@ def main() -> int:
     parser.add_argument("--limit", type=int, default=40)
     parser.add_argument("--min-turnover", type=Decimal, default=Decimal("1000000"))
     parser.add_argument("--max-spread-bps", type=Decimal, default=Decimal("12"))
-    parser.add_argument("--minimum-score", type=int, default=75)
+    parser.add_argument("--minimum-score", type=int, default=70)
     parser.add_argument("--minimum-volume-ratio", type=Decimal, default=Decimal("1.5"))
     args = parser.parse_args()
     client = BybitPublicClient()  # Official Bybit Demo public market-data host.
