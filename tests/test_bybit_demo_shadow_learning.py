@@ -52,7 +52,7 @@ class ShadowLearningTests(unittest.TestCase):
         result = resolve_shadow_candidates(
             self.path, symbol="BTCUSDT",
             candles=[self.candle(1_060_000, 105, 97, 101)],
-            now_ms=1_060_000,
+            now_ms=1_120_000,
         )
         self.assertEqual(result["resolved"], 1)
         row = self.rows()[0]
@@ -64,7 +64,7 @@ class ShadowLearningTests(unittest.TestCase):
         result = resolve_shadow_candidates(
             self.path, symbol="BTCUSDT",
             candles=[self.candle(1_060_000, 105, 99, 104)],
-            now_ms=1_060_000,
+            now_ms=1_120_000,
         )
         self.assertEqual(result["resolved"], 1)
         row = self.rows()[0]
@@ -86,7 +86,7 @@ class ShadowLearningTests(unittest.TestCase):
         result = resolve_shadow_candidates(
             self.path, symbol="BTCUSDT",
             candles=[self.candle(999_000, 105, 97, 101)],
-            now_ms=1_060_000,
+            now_ms=1_120_000,
         )
         self.assertEqual(result["resolved"], 0)
         self.assertEqual(self.rows()[0]["status"], "PENDING")
@@ -108,7 +108,7 @@ class ShadowLearningTests(unittest.TestCase):
         resolve_shadow_candidates(
             self.path, symbol="BTCUSDT",
             candles=[self.candle(1_060_000, 105, 97, 101)],
-            now_ms=1_060_000,
+            now_ms=1_120_000,
         )
         self.assertEqual(pending_shadow_symbols(self.path), set())
 
@@ -127,7 +127,7 @@ class ShadowLearningTests(unittest.TestCase):
         resolve_shadow_candidates(
             self.path, symbol="BTCUSDT",
             candles=[self.candle(1_060_000, 105, 99, 104)],
-            now_ms=1_060_000,
+            now_ms=1_120_000,
         )
         self.assertEqual(set(json.loads(self.path.read_text()).keys()),
                          {"schema_version", "candidates"})
