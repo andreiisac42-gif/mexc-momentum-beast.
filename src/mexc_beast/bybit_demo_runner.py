@@ -408,10 +408,14 @@ def manage_fee_aware_profit_exits(
         fee_lookup = getattr(private, "get_taker_fee_rate", None)
         try:
             fee_rate = fee_lookup(symbol) if callable(fee_lookup) else FALLBACK_TAKER_FEE_RATE
-            fee_source = "Bybit Demo standard taker estimate 0.0006"
-        except (OSError, ValueError, RuntimeError):
+            source_lookup = getattr(private, "get_taker_fee_rate_source", None)
+            fee_source = (
+                source_lookup(symbol) if callable(source_lookup)
+                else "standard taker fallback; exchange fee source unavailable"
+            )
+        except (OSError, ValueError, RuntimeError, ArithmeticError):
             fee_rate = FALLBACK_TAKER_FEE_RATE
-            fee_source = "Bybit Demo standard taker estimate 0.0006"
+            fee_source = "standard taker fallback; exchange fee lookup failed"
         estimate = estimate_net_profit(
             position, taker_fee_rate=fee_rate,
             slippage_rate=DEFAULT_SLIPPAGE_RATE,
