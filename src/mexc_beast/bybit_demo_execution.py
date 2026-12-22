@@ -368,17 +368,28 @@ class BybitDemoExecutionClient:
                 executions = self.get_execution_history(symbol=symbol, limit=50)
                 total_fee = Decimal("0")
                 total_value = Decimal("0")
+                valid_taker_rows = 0
                 for execution in executions:
-                    fee = Decimal(str(execution.get("execFee", "0")))
-                    value = Decimal(str(execution.get("execValue", "0")))
+                    # Missing fee/value fields must never silently become a
+                    # zero-fee estimate: that could authorize a false-positive exit.
+                    if "execFee" not in execution or "execValue" not in execution:
+                        continue
                     # Market exits are taker orders. When Bybit identifies the
                     # liquidity role, exclude maker fills from this rate estimate.
                     if execution.get("isMaker") is True:
+                        continue
+                    try:
+                        fee = Decimal(str(execution["execFee"]))
+                        value = Decimal(str(execution["execValue"]))
+                    except (ValueError, TypeError, ArithmeticError):
                         continue
                     if (fee.is_finite() and value.is_finite()
                             and fee >= 0 and value > 0):
                         total_fee += fee
                         total_value += value
+                        valid_taker_rows += 1
+                if not valid_taker_rows:
+                    total_value = Decimal("0")
                 if total_value > 0:
                     candidate = total_fee / total_value
                     if candidate.is_finite() and Decimal("0") <= candidate <= Decimal("0.01"):
