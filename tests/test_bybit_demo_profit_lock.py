@@ -155,21 +155,16 @@ class ProfitLockStateMachineTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.evaluate({"peak_net_profit": "-1", "armed": "false"}, "1")
 
-    def test_four_timeframe_reversal_requires_min1_min5_and_three_of_four(self):
+    def test_rejection_text_without_qualified_signal_does_not_confirm_reversal(self):
+        # Text diagnostics alone are deliberately insufficient: a loss exit
+        # requires a qualified opposite playbook plus structured timeframe data.
         rows = SimpleNamespace(
             signal=None,
             rejection=("TIMEFRAME_DIVERGENCE_DETAIL:Min1=SHORT:-0.2%(strong);"
                        "Min5=SHORT:-0.3%(strong);Min15=SHORT:-0.4%(strong);"
                        "Min60=LONG:+0.8%(strong)",),
         )
-        self.assertTrue(_confirmed_position_reversal(rows, "LONG"))
-        weak_confirmation = SimpleNamespace(
-            signal=None,
-            rejection=("TIMEFRAME_DIVERGENCE_DETAIL:Min1=SHORT:-0.2%(strong);"
-                       "Min5=SHORT:-0.3%(strong);Min15=LONG:+0.4%(strong);"
-                       "Min60=LONG:+0.8%(strong)",),
-        )
-        self.assertFalse(_confirmed_position_reversal(weak_confirmation, "LONG"))
+        self.assertFalse(_confirmed_position_reversal(rows, "LONG"))
 
     def test_reversal_does_not_trigger_without_min1_and_min5_alignment(self):
         rows = SimpleNamespace(
