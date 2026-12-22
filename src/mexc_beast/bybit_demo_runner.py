@@ -34,6 +34,9 @@ from mexc_beast.bybit_strategy_learning import (
     DEFAULT_STRATEGY_MODEL, build_strategy_learning_report,
     record_verified_strategy_outcome, verified_trade_id,
 )
+from mexc_beast.bybit_demo_shadow_learning import (
+    DEFAULT_SHADOW_STATE, record_shadow_candidate, resolve_shadow_candidates,
+)
 from mexc_beast.bybit_strategy_exit_engine import confirmed_strategy_reversal
 from mexc_beast.market.regime import leverage_cap_for_regime
 from mexc_beast.bybit_scan import scan_bybit
@@ -1341,6 +1344,18 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
         public, limit=40, watch_symbols=set(owned_directions) | set(pending_entries),
         diagnostics=scan_diagnostics,
     )
+    for market_row in rows:
+        try:
+            shadow_result = resolve_shadow_candidates(
+                DEFAULT_SHADOW_STATE, symbol=market_row.symbol,
+                candles=market_row.candles_1m, now_ms=int(time.time() * 1000),
+            )
+            if shadow_result["resolved"]:
+                print(f"SHADOW LEARNING {market_row.symbol}: "
+                      f"resolved={shadow_result['resolved']} pending={shadow_result['pending']}")
+        except (OSError, ValueError, TypeError, ArithmeticError) as exc:
+            print(f"SHADOW LEARNING ERROR {market_row.symbol}: {exc}; "
+                  "verified Demo journal remains separate.")
     signal_count = sum(row.signal is not None for row in rows)
     print(
         f"SCAN SUMMARY tickers={scan_diagnostics.get('tickers', 0)} "
@@ -1708,6 +1723,26 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
                     f"net_RR={plan.reward_risk:.3f} "
                     f"minimum_RR={plan.minimum_reward_risk:.3f}"
                 )
+            if (plan is not None and plan.entry_price is not None
+                    and plan.stop_loss is not None and plan.take_profit is not None
+                    and decision.strategy_name):
+                try:
+                    shadow = record_shadow_candidate(
+                        DEFAULT_SHADOW_STATE, symbol=row.symbol,
+                        direction=str(row.signal.direction).upper(),
+                        strategy_name=decision.strategy_name,
+                        entry_price=str(plan.entry_price),
+                        stop_loss=str(plan.stop_loss),
+                        take_profit=str(plan.take_profit),
+                        created_at_ms=int(time.time() * 1000),
+                        rejection_reason=decision.reason or "ENTRY_REJECTED",
+                        features=_strategy_features(row),
+                    )
+                    if shadow["recorded"]:
+                        print(f"SHADOW CANDIDATE {row.symbol} "
+                              f"{row.signal.direction}: reason={decision.reason}")
+                except (OSError, ValueError, TypeError, ArithmeticError) as exc:
+                    print(f"SHADOW CANDIDATE ERROR {row.symbol}: {exc}")
             continue
         tf = ",".join(
             f"{item.interval}:{item.percent_return:+.3f}%"
@@ -1726,6 +1761,22 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
               f"fee_slippage_reserve={plan.cost_reserve_usdt} "
               f"SL={plan.stop_loss} TP={plan.take_profit}")
         if not enable_orders:
+            try:
+                shadow = record_shadow_candidate(
+                    DEFAULT_SHADOW_STATE, symbol=row.symbol,
+                    direction=str(row.signal.direction).upper(),
+                    strategy_name=decision.strategy_name or "UNCLASSIFIED",
+                    entry_price=str(plan.entry_price),
+                    stop_loss=str(plan.stop_loss),
+                    take_profit=str(plan.take_profit),
+                    created_at_ms=int(time.time() * 1000),
+                    rejection_reason="PLAN_ONLY_NOT_EXECUTED",
+                    features=_strategy_features(row),
+                )
+                if shadow["recorded"]:
+                    print(f"SHADOW CANDIDATE {row.symbol}: plan-only signal tracked.")
+            except (OSError, ValueError, TypeError, ArithmeticError) as exc:
+                print(f"SHADOW CANDIDATE ERROR {row.symbol}: {exc}")
             continue
         if reserved_slots + opened >= config.max_open_positions:
             break
