@@ -114,6 +114,7 @@ class BybitDemoLearningJournalTests(unittest.TestCase):
             )
             self.assertTrue(recent["entry_blocked"])
             self.assertEqual(recent["reason"], "THREE_LOSSES_30_MINUTE_COOLDOWN")
+            self.assertEqual(recent["cooldown_minutes"], 30)
             expired = adaptive_risk_profile(
                 path, symbol="HYPEUSDT", direction="LONG",
                 now_epoch_ms=1200000 + 31 * 60 * 1000,
@@ -138,6 +139,7 @@ class BybitDemoLearningJournalTests(unittest.TestCase):
             self.assertEqual(recent["max_leverage"], 10)
             self.assertTrue(recent["entry_blocked"])
             self.assertEqual(recent["reason"], "DIRECTIONAL_EDGE_60_MINUTE_COOLDOWN")
+            self.assertEqual(recent["cooldown_minutes"], 60)
 
             after_cooldown = adaptive_risk_profile(
                 path, symbol="BTCUSDT", direction="LONG",

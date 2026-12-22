@@ -1508,7 +1508,8 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
         if learning_profile.get("entry_blocked"):
             print(
                 f"LEARNING COOLDOWN {row.symbol} {str(row.signal.direction).upper()}: "
-                "3 consecutive verified losses; entry blocked for 30 minutes."
+                f"{learning_profile['reason']}; entry blocked for "
+                f"{learning_profile.get('cooldown_minutes') or 'unknown'} minutes."
             )
             continue
         print(

@@ -363,6 +363,7 @@ def adaptive_risk_profile(
         raise ValueError("Learning state invalid; refusing adaptive entry sizing") from exc
 
     entry_blocked = False
+    cooldown_minutes = None
     if streak == 0:
         multiplier, leverage, reason = Decimal("1"), 100, "NO_LOSS_STREAK"
     elif streak == 1:
@@ -425,6 +426,7 @@ def adaptive_risk_profile(
             last_loss_ms = int(matching[-1]["updated_time"])
             if current_ms > 0 and last_loss_ms > 0 and current_ms - last_loss_ms < 30 * 60 * 1000:
                 entry_blocked = True
+                cooldown_minutes = 30
                 reason = "THREE_LOSSES_30_MINUTE_COOLDOWN"
         if weak_directional_edge and directional:
             last_directional_ms = int(directional[-1]["updated_time"])
@@ -432,6 +434,7 @@ def adaptive_risk_profile(
             if (last_directional_pnl < 0 and current_ms > 0 and last_directional_ms > 0
                     and current_ms - last_directional_ms < 60 * 60 * 1000):
                 entry_blocked = True
+                cooldown_minutes = 60
                 reason = "DIRECTIONAL_EDGE_60_MINUTE_COOLDOWN"
     except (KeyError, TypeError, ValueError, InvalidOperation) as exc:
         raise ValueError("Learning cooldown timestamp invalid; refusing new entry") from exc
@@ -440,6 +443,7 @@ def adaptive_risk_profile(
         "sample_size": len(matching), "consecutive_losses": streak,
         "risk_multiplier": str(multiplier), "max_leverage": leverage,
         "entry_blocked": entry_blocked, "reason": reason,
+        "cooldown_minutes": cooldown_minutes,
         "directional_sample_size": directional_sample,
         "directional_recent_net_pnl": str(directional_net),
         "directional_win_rate": str(directional_win_rate),
