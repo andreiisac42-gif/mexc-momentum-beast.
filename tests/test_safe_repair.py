@@ -1,6 +1,6 @@
 import unittest
 
-from mexc_beast.safe_repair import RepairError, _validate_patch_scope
+from mexc_beast.safe_repair import RepairError, validate_patch_scope
 
 
 class SafeRepairTests(unittest.TestCase):
@@ -12,7 +12,7 @@ class SafeRepairTests(unittest.TestCase):
 -a
 +b
 """
-        self.assertEqual(_validate_patch_scope(patch),
+        self.assertEqual(validate_patch_scope(patch),
                          ["src/mexc_beast/example.py"])
 
     def test_rejects_workflow_or_credentials_changes(self):
