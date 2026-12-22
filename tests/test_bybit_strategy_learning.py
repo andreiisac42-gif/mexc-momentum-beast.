@@ -1,0 +1,91 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from mexc_beast.bybit_strategy_learning import (
+    predict_strategy_probability,
+    record_verified_strategy_outcome,
+    verified_trade_id,
+)
+
+
+FEATURES = {
+    "signal_score": 88,
+    "regime_confidence": 0.75,
+    "volume_ratio": 2.1,
+    "spread_bps": 3.0,
+    "atr_pct": 0.8,
+    "chart_alignment": 3,
+}
+
+
+class OnlineStrategyLearningTests(unittest.TestCase):
+    def test_untrained_model_is_neutral(self):
+        with tempfile.TemporaryDirectory() as directory:
+            result = predict_strategy_probability(
+                Path(directory) / "model.json",
+                strategy_name="BREAKOUT", features=FEATURES,
+            )
+            self.assertEqual(result, {"probability": 0.5, "samples": 0, "adjustment": 0})
+
+    def test_verified_outcomes_update_strategy_model_and_bound_adjustment(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "model.json"
+            for index, pnl in enumerate(("0.8", "0.4", "0.3", "-0.1", "0.5")):
+                record_verified_strategy_outcome(
+                    path, trade_id=f"trade-{index}", strategy_name="BREAKOUT",
+                    features=FEATURES, closed_pnl=pnl, entry_notional="100",
+                )
+            result = predict_strategy_probability(
+                path, strategy_name="BREAKOUT", features=FEATURES,
+            )
+            self.assertEqual(result["samples"], 5)
+            self.assertGreaterEqual(result["adjustment"], -8)
+            self.assertLessEqual(result["adjustment"], 8)
+            self.assertGreater(result["probability"], 0.5)
+
+    def test_duplicate_verified_close_is_not_trained_twice(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "model.json"
+            args = dict(
+                trade_id="close-1", strategy_name="TREND_FOLLOWING",
+                features=FEATURES, closed_pnl="-1", entry_notional="100",
+            )
+            first = record_verified_strategy_outcome(path, **args)
+            second = record_verified_strategy_outcome(path, **args)
+            self.assertTrue(first["recorded"])
+            self.assertTrue(second["duplicate"])
+            self.assertEqual(second["samples"], 1)
+
+    def test_invalid_features_and_unknown_strategy_are_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "model.json"
+            with self.assertRaises(ValueError):
+                record_verified_strategy_outcome(
+                    path, trade_id="x", strategy_name="UNKNOWN",
+                    features=FEATURES, closed_pnl="1", entry_notional="100",
+                )
+            invalid = dict(FEATURES, spread_bps=float("nan"))
+            with self.assertRaises(ValueError):
+                predict_strategy_probability(
+                    path, strategy_name="BREAKOUT", features=invalid,
+                )
+
+    def test_corrupt_model_fails_closed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "model.json"
+            path.write_text("{broken", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "corrupt"):
+                predict_strategy_probability(
+                    path, strategy_name="BREAKOUT", features=FEATURES,
+                )
+
+    def test_close_id_is_stable_and_symbol_scoped(self):
+        self.assertEqual(verified_trade_id("order-1", "BTCUSDT"),
+                         verified_trade_id("order-1", "BTCUSDT"))
+        self.assertNotEqual(verified_trade_id("order-1", "BTCUSDT"),
+                            verified_trade_id("order-1", "ETHUSDT"))
+
+
+if __name__ == "__main__":
+    unittest.main()
