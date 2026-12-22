@@ -1154,6 +1154,10 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
             f"loss_streak={learning_profile['consecutive_losses']} "
             f"risk_multiplier={learning_profile['risk_multiplier']} "
             f"max_leverage={learning_profile['max_leverage']}x "
+            f"direction_sample={learning_profile.get('directional_sample_size', 0)} "
+            f"direction_net={learning_profile.get('directional_recent_net_pnl', '0')} "
+            f"direction_win_rate={learning_profile.get('directional_win_rate', '0')} "
+            f"direction_profit_factor={learning_profile.get('directional_profit_factor', 'n/a')} "
             f"reason={learning_profile['reason']}"
         )
         decision = build_bybit_decision(

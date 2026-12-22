@@ -331,16 +331,80 @@ def adaptive_risk_profile(
         multiplier, leverage, reason = Decimal("0.50"), 30, "TWO_CONSECUTIVE_LOSSES"
     else:
         multiplier, leverage, reason = Decimal("0.25"), 15, "THREE_OR_MORE_CONSECUTIVE_LOSSES"
-        try:
+
+    # A symbol-only streak misses a strategy-wide failure when losses rotate
+    # across many symbols. Evaluate the latest outcomes for this direction
+    # across the whole account as a second, independent quality brake.
+    directional = [
+        item for item in trades
+        if isinstance(item, dict) and item.get("direction") == direction
+    ]
+    directional.sort(key=lambda item: int(item["updated_time"]))
+    recent_directional = directional[-12:]
+    directional_sample = len(recent_directional)
+    directional_net = sum(
+        (Decimal(str(item["closed_pnl"])) for item in recent_directional),
+        Decimal("0"),
+    )
+    directional_wins = [
+        Decimal(str(item["closed_pnl"])) for item in recent_directional
+        if Decimal(str(item["closed_pnl"])) > 0
+    ]
+    directional_losses = [
+        Decimal(str(item["closed_pnl"])) for item in recent_directional
+        if Decimal(str(item["closed_pnl"])) < 0
+    ]
+    directional_gross_profit = sum(directional_wins, Decimal("0"))
+    directional_gross_loss = abs(sum(directional_losses, Decimal("0")))
+    directional_win_rate = (
+        Decimal(len(directional_wins)) / Decimal(directional_sample)
+        if directional_sample else Decimal("0")
+    )
+    directional_profit_factor = (
+        directional_gross_profit / directional_gross_loss
+        if directional_gross_loss > 0 else
+        (Decimal("Infinity") if directional_gross_profit > 0 else Decimal("0"))
+    )
+    weak_directional_edge = (
+        directional_sample >= 8
+        and directional_net <= 0
+        and directional_win_rate < Decimal("0.45")
+        and directional_profit_factor < Decimal("0.80")
+    )
+    if weak_directional_edge:
+        multiplier = min(multiplier, Decimal("0.25"))
+        leverage = min(leverage, 10)
+        reason = "DIRECTIONAL_EDGE_DEGRADED"
+
+    # Cooldown is tied to the latest verified loss in the affected scope.
+    # A poor rolling direction profile pauses that direction for one hour;
+    # a symbol-specific streak keeps the existing 30-minute protection.
+    try:
+        current_ms = int(now_epoch_ms) if now_epoch_ms is not None else 0
+        if streak >= 3:
             last_loss_ms = int(matching[-1]["updated_time"])
-            current_ms = int(now_epoch_ms) if now_epoch_ms is not None else 0
-        except (KeyError, TypeError, ValueError) as exc:
-            raise ValueError("Loss streak timestamp invalid; refusing new entry") from exc
-        if current_ms > 0 and last_loss_ms > 0 and current_ms - last_loss_ms < 30 * 60 * 1000:
-            entry_blocked = True
-            reason = "THREE_LOSSES_30_MINUTE_COOLDOWN"
+            if current_ms > 0 and last_loss_ms > 0 and current_ms - last_loss_ms < 30 * 60 * 1000:
+                entry_blocked = True
+                reason = "THREE_LOSSES_30_MINUTE_COOLDOWN"
+        if weak_directional_edge and directional:
+            last_directional_ms = int(directional[-1]["updated_time"])
+            last_directional_pnl = Decimal(str(directional[-1]["closed_pnl"]))
+            if (last_directional_pnl < 0 and current_ms > 0 and last_directional_ms > 0
+                    and current_ms - last_directional_ms < 60 * 60 * 1000):
+                entry_blocked = True
+                reason = "DIRECTIONAL_EDGE_60_MINUTE_COOLDOWN"
+    except (KeyError, TypeError, ValueError, InvalidOperation) as exc:
+        raise ValueError("Learning cooldown timestamp invalid; refusing new entry") from exc
+
     return {
         "sample_size": len(matching), "consecutive_losses": streak,
         "risk_multiplier": str(multiplier), "max_leverage": leverage,
         "entry_blocked": entry_blocked, "reason": reason,
+        "directional_sample_size": directional_sample,
+        "directional_recent_net_pnl": str(directional_net),
+        "directional_win_rate": str(directional_win_rate),
+        "directional_profit_factor": (
+            str(directional_profit_factor)
+            if directional_profit_factor.is_finite() else None
+        ),
     }

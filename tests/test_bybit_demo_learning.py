@@ -121,6 +121,54 @@ class BybitDemoLearningJournalTests(unittest.TestCase):
             self.assertFalse(expired["entry_blocked"])
             self.assertEqual(expired["risk_multiplier"], "0.25")
 
+    def test_rolling_directional_losses_brake_other_symbols_and_cool_down(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "learning.json"
+            for index in range(8):
+                self.outcome(
+                    path, pnl="-0.10", updated=str(1_000_000 + index * 10_000),
+                    symbol=f"COIN{index}USDT", direction="LONG",
+                )
+            recent = adaptive_risk_profile(
+                path, symbol="BTCUSDT", direction="LONG",
+                now_epoch_ms=1_100_000,
+            )
+            self.assertEqual(recent["directional_sample_size"], 8)
+            self.assertEqual(recent["risk_multiplier"], "0.25")
+            self.assertEqual(recent["max_leverage"], 10)
+            self.assertTrue(recent["entry_blocked"])
+            self.assertEqual(recent["reason"], "DIRECTIONAL_EDGE_60_MINUTE_COOLDOWN")
+
+            after_cooldown = adaptive_risk_profile(
+                path, symbol="BTCUSDT", direction="LONG",
+                now_epoch_ms=1_000_000 + 8 * 60 * 60 * 1000,
+            )
+            self.assertFalse(after_cooldown["entry_blocked"])
+            self.assertEqual(after_cooldown["risk_multiplier"], "0.25")
+            self.assertEqual(after_cooldown["max_leverage"], 10)
+
+    def test_directional_brake_recovers_after_rolling_results_improve(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "learning.json"
+            for index in range(8):
+                self.outcome(
+                    path, pnl="-0.10", updated=str(1_000_000 + index * 10_000),
+                    symbol=f"LOSS{index}USDT", direction="SHORT",
+                )
+            for index in range(12):
+                self.outcome(
+                    path, pnl="0.20", updated=str(2_000_000 + index * 10_000),
+                    symbol=f"WIN{index}USDT", direction="SHORT",
+                )
+            profile = adaptive_risk_profile(
+                path, symbol="BTCUSDT", direction="SHORT",
+                now_epoch_ms=3_000_000,
+            )
+            self.assertEqual(profile["directional_sample_size"], 12)
+            self.assertGreater(Decimal(profile["directional_recent_net_pnl"]), 0)
+            self.assertEqual(profile["risk_multiplier"], "1")
+            self.assertFalse(profile["entry_blocked"])
+
     def test_adaptive_profile_isolated_by_symbol_and_direction(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "learning.json"
