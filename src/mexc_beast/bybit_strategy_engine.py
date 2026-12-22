@@ -14,6 +14,7 @@ from mexc_beast.bybit_strategy_learning import (
     DEFAULT_SHADOW_STRATEGY_MODEL, DEFAULT_STRATEGY_MODEL,
     predict_strategy_probability,
 )
+from mexc_beast.bybit_autonomous_optimizer import strategy_profile_adjustment
 
 D = Decimal
 ZERO = D("0")
@@ -234,7 +235,10 @@ def choose_strategy(row) -> StrategyChoice | None:
             except (OSError, ValueError, TypeError, ArithmeticError):
                 shadow = {"samples": 0, "probability": 0.5}
                 shadow_adjustment = 0
-            combined_adjustment = int(learned["adjustment"]) + shadow_adjustment
+            autonomous_adjustment = strategy_profile_adjustment(candidate.name)
+            combined_adjustment = (
+                int(learned["adjustment"]) + shadow_adjustment + autonomous_adjustment
+            )
             score = max(0, min(100, candidate.score + combined_adjustment))
             rationale = candidate.rationale + (
                 # Keep the established diagnostic keys for existing reports.
@@ -244,6 +248,7 @@ def choose_strategy(row) -> StrategyChoice | None:
                 f"VERIFIED_MODEL_N={int(learned['samples'])}",
                 f"SHADOW_MODEL_N={int(shadow['samples'])}",
                 f"SHADOW_ADJUSTMENT={shadow_adjustment}",
+                f"AUTONOMOUS_OOS_ADJUSTMENT={autonomous_adjustment}",
             )
             adjusted.append(StrategyChoice(
                 candidate.name, candidate.direction, score,
