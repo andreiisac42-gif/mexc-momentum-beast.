@@ -1,10 +1,10 @@
 import unittest
 from types import SimpleNamespace
 from decimal import Decimal
+from unittest.mock import patch
 
 from mexc_beast.ai_research import research_market, validate_research_result, build_bybit_research_context
-from mexc_beast.strategy_validation import evaluate_walk_forward, compare_candidate_to_baseline
-
+from mexc_beast.strategy_validation import (evaluate_walk_forward, compare_candidate_to_baseline,\n    default_replay_candidate_grid, nested_walk_forward_search)\nfrom mexc_beast.research.backtest import ReplayConfig\n
 
 class AIResearchTests(unittest.TestCase):
     def test_research_calls_model_and_returns_non_executable_proposal(self):
@@ -74,6 +74,37 @@ class StrategyValidationTests(unittest.TestCase):
         self.assertFalse(weak["eligible_for_review"])
         strong = evaluate_walk_forward(self.report([1, 1, 1, -0.1], trades=6), minimum_trades=20)
         self.assertTrue(strong["eligible_for_review"])
+
+    def test_default_parameter_grid_is_bounded_and_deterministic(self):
+        grid = default_replay_candidate_grid()
+        self.assertEqual(len(grid), 45)
+        self.assertEqual(len({(item.minimum_score, item.max_holding_bars,
+                               item.trailing_activation_pct) for item in grid}), 45)
+
+    def test_nested_search_selects_on_training_and_checks_unseen_holdout(self):
+        candles = tuple(SimpleNamespace(timestamp=i * 60, close_timestamp=(i + 1) * 60)
+                        for i in range(40))
+        candidates = (
+            ReplayConfig(minimum_score=70),
+            ReplayConfig(minimum_score=80),
+        )
+
+        def fake_walk_forward(partition, signals, *, folds, config):
+            training = partition[0].timestamp == 0
+            pnl = Decimal("5") if training and config.minimum_score == 70 else Decimal("3")
+            fold = SimpleNamespace(net_pnl=pnl, max_drawdown_pct=Decimal("2"),
+                                   trades=tuple(range(2)))
+            return SimpleNamespace(folds=(fold, fold), aggregate_net_pnl=pnl * 2)
+
+        with patch("mexc_beast.strategy_validation.walk_forward_replay",
+                   side_effect=fake_walk_forward):
+            result = nested_walk_forward_search(
+                candles, (), candidates, folds=2, minimum_trades=2,
+            )
+        self.assertEqual(result["status"], "ELIGIBLE_FOR_REVIEW")
+        self.assertEqual(result["selected_config"]["minimum_score"], 70)
+        self.assertFalse(result["automatic_promotion"])
+        self.assertTrue(result["holdout"]["eligible_for_review"])
 
     def test_candidate_must_beat_baseline_without_worse_drawdown(self):
         baseline = self.report([1, 1, -1, -1], trades=6, dd="4")
