@@ -141,3 +141,32 @@ incomplete.
 The manual Bybit Demo soak workflow is separate from normal CI and can place
 Demo orders. It must be started intentionally with the dedicated Demo API
 secrets configured. Never provide Mainnet credentials to this workflow.
+
+
+## AI research, strategy validation, and repair
+
+The optional AI analyst uses an OpenAI-compatible chat-completions provider.
+Configure repository Actions secrets `BEAST_AI_API_KEY` and `BEAST_AI_MODEL`;
+`BEAST_AI_BASE_URL` is optional and defaults to `https://api.openai.com/v1`.
+The AI market research workflow scans fresh public Bybit Demo market data
+every four hours and creates a report artifact. It can propose experiments
+only within the existing strategy library; it cannot submit orders or change
+leverage, position size, or execution permissions.
+
+For a local configured runtime, use
+`python -m mexc_beast ai-research --live-bybit --limit 10`. A saved JSON
+snapshot can be supplied with `--research-context` instead. Model credentials
+are read from environment variables and are never saved in the report.
+
+The manual AI repair workflow is split into two isolated jobs. The first job
+uses the provider secret only to generate a bounded patch and does not execute
+generated code. The second job has no provider key or write token; it applies
+the patch in a temporary Git worktree, runs compileall and the complete unit
+suite, then uploads a review-only artifact. It never changes the active branch,
+commits, merges, or deploys a patch.
+
+Chronological walk-forward promotion gates check minimum trade count, positive
+aggregate out-of-sample PnL, consistency across folds, and worst-fold
+drawdown. A passing candidate is eligible for human review only, not automatic
+promotion. The AI features remain inactive until the provider secrets are
+configured and the workflows are enabled on the repository's default branch.
