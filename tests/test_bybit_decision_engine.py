@@ -147,6 +147,23 @@ class BybitDecisionRiskTierTests(unittest.TestCase):
         self.assertLess(decision.plan.take_profit, decision.plan.entry_price)
         self.assertGreaterEqual(decision.plan.reward_risk, D("1.5"))
 
+    def test_strategy_router_selects_breakout_and_uses_strategy_specific_distances(self):
+        self.row.signal.chart_diagnostics = (
+            "REGIME_NAME=TRANSITION", "REGIME_BIAS=NEUTRAL",
+            "REGIME_CONFIDENCE=0.40", "BREAKOUT_UP",
+            "EMA9_ABOVE_EMA21", "MACD_BULLISH",
+        )
+        self.row.signal.volume_ratio = D("2.5")
+        decision = self.decide()
+        self.assertEqual(decision.status, "PLAN_READY")
+        self.assertEqual(decision.strategy_name, "BREAKOUT")
+        self.assertGreaterEqual(decision.strategy_score, 75)
+        stop_distance_pct = (
+            abs(decision.plan.entry_price - decision.plan.stop_loss)
+            / decision.plan.entry_price * D("100")
+        )
+        self.assertEqual(stop_distance_pct, D("1.8"))
+
     def test_missing_risk_tier_data_fails_closed(self):
         decision = self.decide(risk_limit_tiers=[])
         self.assertEqual(decision.status, "NO_TRADE")
