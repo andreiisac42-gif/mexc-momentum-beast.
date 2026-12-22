@@ -11,6 +11,8 @@ from mexc_beast.ai_model import request_chat
 
 _ALLOWED_PREFIXES = ("src/mexc_beast/", "tests/", "docs/")
 _DIFF_PATH = re.compile(r"^(?:\+\+\+|---) [ab]/([^\s]+)")
+_DIFF_HEADER = re.compile(r"^diff --git a/([^\s]+) b/([^\s]+)")
+_RENAME_PATH = re.compile(r"^(?:rename|copy) (?:from|to) (.+)$")
 
 
 class RepairError(RuntimeError):
@@ -23,21 +25,33 @@ def _run(command, cwd, timeout=900, env=None):
 
 
 def validate_patch_scope(patch):
-    paths = []
+    paths = set()
+
+    def add_path(path):
+        if path == "/dev/null":
+            return
+        if path.startswith("/") or "\\" in path or ".." in Path(path).parts:
+            raise RepairError("Patch contains an unsafe path")
+        if not path.startswith(_ALLOWED_PREFIXES):
+            raise RepairError("Patch touches a protected path")
+        paths.add(path)
+
     for line in patch.splitlines():
+        header = _DIFF_HEADER.match(line)
+        if header:
+            add_path(header.group(1))
+            add_path(header.group(2))
+            continue
         match = _DIFF_PATH.match(line)
         if match:
-            path = match.group(1)
-            if path == "/dev/null":
-                continue
-            if path.startswith("/") or ".." in Path(path).parts:
-                raise RepairError("Patch contains an unsafe path")
-            if not path.startswith(_ALLOWED_PREFIXES):
-                raise RepairError("Patch touches a protected path")
-            paths.append(path)
+            add_path(match.group(1))
+            continue
+        renamed = _RENAME_PATH.match(line)
+        if renamed:
+            add_path(renamed.group(1))
     if not paths:
         raise RepairError("Model did not return a unified diff")
-    return sorted(set(paths))
+    return sorted(paths)
 
 
 def generate_repair_patch(failure_log: str, *, model_request=request_chat) -> str:
