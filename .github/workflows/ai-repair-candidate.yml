@@ -121,4 +121,3 @@ jobs:
             It is restricted to src/mexc_beast/, tests/, and docs/.
             A maintainer must review and merge it; this workflow never deploys or
             changes the active branch automatically.
-          labels: ai-generated,needs-review
