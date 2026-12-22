@@ -464,7 +464,10 @@ def manage_fee_aware_profit_exits(
                 f"gross={estimate.gross_unrealised_pnl:+.5f} "
                 f"entry_fee={estimate.estimated_entry_fee:.5f} "
                 f"exit_fee={estimate.estimated_exit_fee:.5f} "
-                f"slippage_reserve={estimate.slippage_reserve:.5f}. "
+                f"slippage_reserve={estimate.slippage_reserve:.5f}; "
+                f"profit_lock_reason={decision.reason}. "
+                "A gross-price retracement never overrides the positive-net requirement; "
+                "waiting for net-positive recovery or a confirmed reversal. "
                 "No ordinary close submitted."
             )
             continue

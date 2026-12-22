@@ -5,7 +5,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from mexc_beast.bybit_demo_runner import (
-    _confirmed_position_reversal, load_profit_lock_state, persist_profit_lock_state,
+    _confirmed_position_reversal, _fresh_profit_exit_reason,
+    load_profit_lock_state, persist_profit_lock_state,
 )
 from mexc_beast.bybit_demo_profit_lock import evaluate_profit_lock
 
@@ -44,6 +45,36 @@ class ProfitLockStateMachineTests(unittest.TestCase):
         state, _ = self.evaluate(None, "-0.02", gross="0.20", notional="100")
         _, decision = self.evaluate(state, "-0.01", gross="0.10", notional="100")
         self.assertEqual(decision.action, "HOLD")
+
+    def test_doge_like_gross_retracement_waits_for_net_positive_recovery(self):
+        # DOGE reached a gross peak, then fell below the gross lock floor while
+        # fees and exit slippage still left the estimated net result negative.
+        state, armed = self.evaluate(
+            None, "-0.03558", gross="0.10445", notional="100"
+        )
+        self.assertTrue(armed.armed)
+
+        state, pullback = self.evaluate(
+            state, "-0.05645", gross="0.08356", notional="100"
+        )
+        self.assertEqual(pullback.action, "HOLD")
+        self.assertEqual(
+            pullback.reason, "PROFIT_FLOOR_BREACHED_WAIT_FOR_RECOVERY"
+        )
+
+        # Once a fresh position estimate becomes net-positive, the runner's
+        # ordinary exit path must allow a close without a fixed USDT floor.
+        recovered = {
+            "symbol": "DOGEUSDT", "side": "Buy", "size": "2089",
+            "avgPrice": "0.04785", "markPrice": "0.04793",
+            "unrealisedPnl": "0.16712",
+        }
+        reason, _, blocked = _fresh_profit_exit_reason(
+            recovered, fee_rate=D("0.0006"),
+            lock_record=state, reversal=False,
+        )
+        self.assertEqual(reason, "POSITIVE_NET_PROFIT_EXIT")
+        self.assertIsNone(blocked)
 
     def test_peak_is_persisted_and_updated(self):
         state, _ = self.evaluate(None, "10")
