@@ -80,6 +80,49 @@ class OnlineStrategyLearningTests(unittest.TestCase):
                     path, strategy_name="BREAKOUT", features=FEATURES,
                 )
 
+    def test_invalid_performance_counters_fail_closed_during_prediction(self):
+        malformed_models = (
+            {"samples": 3, "wins": -1, "net_reward": 0.0},
+            {"samples": 2, "wins": 3, "net_reward": 0.0},
+            {"samples": True, "wins": 1, "net_reward": 0.0},
+            {"samples": 3, "wins": 1, "net_reward": float("nan")},
+            {"samples": 3, "wins": 1, "net_reward": "0.5"},
+        )
+        for counters in malformed_models:
+            with self.subTest(counters=counters), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "model.json"
+                model = {
+                    "weights": [0.0] * 7,
+                    **counters,
+                }
+                path.write_text(
+                    __import__("json").dumps({
+                        "schema_version": 1,
+                        "models": {"BREAKOUT": model},
+                        "seen_trade_ids": [],
+                    }),
+                    encoding="utf-8",
+                )
+                with self.assertRaisesRegex(ValueError, "corrupt"):
+                    predict_strategy_probability(
+                        path, strategy_name="BREAKOUT", features=FEATURES,
+                    )
+
+    def test_duplicate_or_oversized_seen_trade_ids_fail_closed(self):
+        for seen in (["same", "same"], ["x" * 201]):
+            with self.subTest(seen=seen), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "model.json"
+                path.write_text(
+                    __import__("json").dumps({
+                        "schema_version": 1, "models": {}, "seen_trade_ids": seen,
+                    }),
+                    encoding="utf-8",
+                )
+                with self.assertRaisesRegex(ValueError, "corrupt"):
+                    predict_strategy_probability(
+                        path, strategy_name="BREAKOUT", features=FEATURES,
+                    )
+
     def test_close_id_is_stable_and_symbol_scoped(self):
         self.assertEqual(verified_trade_id("order-1", "BTCUSDT"),
                          verified_trade_id("order-1", "BTCUSDT"))

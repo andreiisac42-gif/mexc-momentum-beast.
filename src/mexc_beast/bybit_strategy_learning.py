@@ -80,18 +80,27 @@ def _load(path: Path) -> dict[str, Any]:
         seen = data.get("seen_trade_ids")
         if not isinstance(models, dict) or not isinstance(seen, list):
             raise ValueError("Malformed strategy-model state")
-        if len(seen) > MAX_ROWS or any(not isinstance(x, str) or not x for x in seen):
+        if (len(seen) > MAX_ROWS
+                or any(not isinstance(x, str) or not x or len(x) > 200 for x in seen)
+                or len(set(seen)) != len(seen)):
             raise ValueError("Invalid strategy-model idempotency journal")
         for name, model in models.items():
             if name not in STRATEGIES or not isinstance(model, dict):
                 raise ValueError("Invalid strategy-model key")
             weights = model.get("weights")
             if (not isinstance(weights, list) or len(weights) != len(FEATURE_KEYS) + 1
-                    or any(not isinstance(x, (int, float)) or not math.isfinite(x) for x in weights)):
+                    or any(isinstance(x, bool) or not isinstance(x, (int, float))
+                           or not math.isfinite(x) or abs(x) > 8.0 for x in weights)):
                 raise ValueError("Invalid strategy-model weights")
             samples = model.get("samples")
-            if not isinstance(samples, int) or samples < 0:
-                raise ValueError("Invalid strategy-model sample count")
+            wins = model.get("wins")
+            reward = model.get("net_reward")
+            if (not isinstance(samples, int) or isinstance(samples, bool) or samples < 0
+                    or not isinstance(wins, int) or isinstance(wins, bool)
+                    or wins < 0 or wins > samples
+                    or not isinstance(reward, (int, float)) or isinstance(reward, bool)
+                    or not math.isfinite(reward)):
+                raise ValueError("Invalid strategy-model performance counters")
         return data
     except (OSError, ValueError, TypeError) as exc:
         raise ValueError("Strategy model is corrupt; refusing to learn or rank strategies") from exc
