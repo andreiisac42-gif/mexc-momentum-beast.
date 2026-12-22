@@ -151,11 +151,12 @@ def scan_bybit(
                     ]
                 evaluation = evaluate_momentum(
                     symbol.replace("USDT", "_USDT"), candle_map,
-                    now_seconds=now, minimum_score=minimum_score,
+                    now_seconds=now, minimum_score=min(minimum_score, 70),
                     minimum_volume_ratio=minimum_volume_ratio,
                     allow_three_timeframe_alignment=True,
                     allow_strong_min1_pullback=True,
                     allow_majority_countertrend=True,
+                    allow_balanced_timeframe_exploration=True,
                 )
                 signal = replace(evaluation.signal, symbol=symbol) if evaluation.signal else None
                 rejected = evaluation.rejection_reasons
