@@ -1708,7 +1708,10 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
             available_balance=usdt_available,
             open_positions=reserved_slots + opened,
             total_open_notional=total_open_notional,
-            daily_loss_pct=daily_loss, drawdown_pct=drawdown,
+            daily_loss_pct=daily_loss,
+            # During an account-level entry stop, build a hypothetical setup
+            # only; the explicit stop branch below guarantees no order is sent.
+            drawdown_pct=(D("0") if account_entry_stop_reason else drawdown),
             risk_limit_tiers=risk_tiers,
             existing_symbol_notional=existing_symbol_notional,
             max_notional_override=max_demo_notional_usdt,
