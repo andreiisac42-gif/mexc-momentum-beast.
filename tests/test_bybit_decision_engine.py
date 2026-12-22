@@ -20,7 +20,8 @@ class BybitDecisionRiskTierTests(unittest.TestCase):
             regime_confidence=D("1"), chart_alignment=3,
             signal=SimpleNamespace(
                 symbol="BTCUSDT", direction="LONG", score=99,
-                timeframe_returns=(), reasons=(),
+                timeframe_returns=(), reasons=(), volume_ratio=D("2.0"),
+                chart_diagnostics=(),
             ),
             rejection=(),
         )
@@ -104,7 +105,8 @@ class BybitDecisionRiskTierTests(unittest.TestCase):
             "REGIME_NAME=TREND_DOWN",
             "REGIME_BIAS=SHORT",
             "REGIME_CONFIDENCE=0.60",
-            "BREAKOUT_UP",
+            "BREAKOUT_UP", "EMA9_ABOVE_EMA21", "MACD_BULLISH",
+            "PRICE_ABOVE_VWAP",
         )
         decision = self.decide()
         self.assertEqual(decision.status, "PLAN_READY")
