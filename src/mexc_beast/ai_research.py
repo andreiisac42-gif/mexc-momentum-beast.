@@ -34,7 +34,7 @@ def validate_research_result(value: Mapping[str, Any]) -> dict[str, Any]:
         strategy = proposal.get("strategy")
         reason = proposal.get("reason")
         params = proposal.get("parameters")
-        if strategy not in ALLOWED_STRATEGIES:
+        if strategy not in ALLOWED_STRATEGIES and strategy != "RESEARCH_IDEA":
             raise ValueError("AI proposed an unsupported strategy")
         if not isinstance(reason, str) or not reason.strip() or len(reason) > 1000:
             raise ValueError("AI proposal reason is invalid")
@@ -43,6 +43,14 @@ def validate_research_result(value: Mapping[str, Any]) -> dict[str, Any]:
         }:
             raise ValueError("AI proposed unsupported or execution-sensitive parameters")
         normalized = {}
+        if strategy == "RESEARCH_IDEA":
+            idea = proposal.get("idea")
+            if not isinstance(idea, str) or not idea.strip() or len(idea) > 1000 or params:
+                raise ValueError("RESEARCH_IDEA requires an idea and empty parameters")
+            clean.append({"strategy": "RESEARCH_IDEA", "idea": idea.strip(),
+                          "reason": reason.strip(), "parameters": {},
+                          "status": "RESEARCH_ONLY"})
+            continue
         if "minimum_score" in params:
             score = params["minimum_score"]
             if isinstance(score, bool) or not isinstance(score, int) or not 60 <= score <= 95:
@@ -78,7 +86,9 @@ def research_market(context: Mapping[str, Any], *, performance: Mapping[str, Any
             "You are a quantitative research analyst. Analyze only supplied evidence. "
             "Return JSON with summary, proposals (0-5), and risks (0-10). Each proposal "
             "has strategy, reason, parameters. Allowed strategies: " +
-            ", ".join(sorted(ALLOWED_STRATEGIES)) + ". Allowed parameters only: "
+            ", ".join(sorted(ALLOWED_STRATEGIES)) + ", or RESEARCH_IDEA with an additional "
+            "idea string and empty parameters. RESEARCH_IDEA is non-executable. "
+            "Allowed parameters only: "
             "minimum_score integer 60..95, minimum_reward_risk 1.2..4, "
             "max_holding_bars integer 5..1440. Do not output orders, symbols to buy/sell, "
             "leverage, position size, API calls, code, or claims of guaranteed returns. "
