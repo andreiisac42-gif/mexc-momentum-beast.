@@ -26,6 +26,7 @@ class BybitSignalRow:
     regime_confidence: Decimal = Decimal("0")
     chart_alignment: int = 0
     mark_price: Decimal | None = None
+    candles_1m: tuple[Candle, ...] = ()
 
 
 def _signal_context(signal: MomentumSignal | None, candles: list[Candle]) -> tuple[Decimal | None, Decimal, int]:
@@ -166,6 +167,7 @@ def scan_bybit(
             output.append(BybitSignalRow(
                 symbol, last, turnover, spread, signal, rejected,
                 atr_pct, regime_confidence, chart_alignment, mark if mark > 0 else None,
+                tuple(candle_map.get("Min1", ())),
             ))
     return tuple(sorted(output, key=lambda row: (
         row.signal.score if row.signal else -1, row.turnover_24h
