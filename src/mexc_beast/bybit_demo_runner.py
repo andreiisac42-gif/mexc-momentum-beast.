@@ -35,6 +35,7 @@ from mexc_beast.bybit_strategy_learning import (
     record_verified_strategy_outcome, verified_trade_id,
 )
 from mexc_beast.bybit_strategy_exit_engine import confirmed_strategy_reversal
+from mexc_beast.market.regime import leverage_cap_for_regime
 from mexc_beast.bybit_scan import scan_bybit
 from mexc_beast.exchange.bybit_public import BybitPublicClient
 
@@ -45,6 +46,46 @@ DEFAULT_POSITION_STATE = Path("reports/bybit_demo_position_state.json")
 DEFAULT_PENDING_ENTRY_STATE = Path("reports/bybit_demo_pending_entries.json")
 DEFAULT_PROFIT_LOCK_STATE = Path("reports/bybit_demo_profit_lock_state.json")
 DEFAULT_STRATEGY_CONTEXT = Path("reports/bybit_demo_strategy_context.json")
+
+
+def _regime_leverage_cap(row) -> int | None:
+    """Return an additional leverage ceiling from a recognized market regime.
+
+    This cap can only reduce the configured/learned ceiling. Unknown regime
+    metadata leaves the existing risk policy unchanged; malformed confidence
+    is treated conservatively as zero confidence.
+    """
+    signal = getattr(row, "signal", None)
+    diagnostics = {}
+    for item in (getattr(signal, "chart_diagnostics", ()) or ()):
+        raw = str(item)
+        if "=" in raw:
+            key, value = raw.split("=", 1)
+            diagnostics[key.strip().upper()] = value.strip().upper()
+    regime = diagnostics.get("REGIME_NAME", "")
+    bias = diagnostics.get("REGIME_BIAS", "NEUTRAL")
+    direction = str(getattr(signal, "direction", "")).upper()
+    known = {"TREND_UP", "TREND_DOWN", "HIGH_VOLATILITY", "RANGE", "TRANSITION"}
+    if regime not in known:
+        return None
+    if bias not in {"LONG", "SHORT", "NEUTRAL"}:
+        bias = "NEUTRAL"
+    raw_confidence = diagnostics.get("REGIME_CONFIDENCE")
+    if raw_confidence is None:
+        confidence = 0
+    else:
+        try:
+            parsed = D(raw_confidence)
+            if not parsed.is_finite():
+                confidence = 0
+            else:
+                if parsed <= D("1"):
+                    parsed *= D("100")
+                confidence = max(0, min(100, int(parsed)))
+        except (ArithmeticError, TypeError, ValueError):
+            confidence = 0
+    cap = leverage_cap_for_regime(regime, direction, bias, confidence)
+    return max(1, int(cap))
 
 
 def _strategy_features(row) -> dict[str, float]:
@@ -1542,10 +1583,15 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
                 direction=str(row.signal.direction).upper(),
                 now_epoch_ms=int(time.time() * 1000),
             )
+            regime_cap = _regime_leverage_cap(row)
             candidate_config = replace(
                 config,
                 risk_per_trade=config.risk_per_trade * D(learning_profile["risk_multiplier"]),
-                max_leverage=min(config.max_leverage, int(learning_profile["max_leverage"])),
+                max_leverage=min(
+                    config.max_leverage,
+                    int(learning_profile["max_leverage"]),
+                    regime_cap if regime_cap is not None else config.max_leverage,
+                ),
             )
         except (OSError, ValueError, TypeError, ArithmeticError) as exc:
             print(f"SKIP {row.symbol}: adaptive learning/risk state unavailable ({exc}); fail-closed.")
@@ -1562,7 +1608,8 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
             f"sample={learning_profile['sample_size']} "
             f"loss_streak={learning_profile['consecutive_losses']} "
             f"risk_multiplier={learning_profile['risk_multiplier']} "
-            f"max_leverage={learning_profile['max_leverage']}x "
+            f"max_leverage={candidate_config.max_leverage}x "
+            f"regime_leverage_cap={regime_cap if regime_cap is not None else 'n/a'} "
             f"direction_sample={learning_profile.get('directional_sample_size', 0)} "
             f"direction_net={learning_profile.get('directional_recent_net_pnl', '0')} "
             f"direction_win_rate={learning_profile.get('directional_win_rate', '0')} "
