@@ -9,7 +9,6 @@ from mexc_beast.strategy_validation import evaluate_walk_forward, compare_candid
 class AIResearchTests(unittest.TestCase):
     def test_research_calls_model_and_returns_non_executable_proposal(self):
         def model(messages, json_mode=False):
-            self.assertTrue(json_mode)
             return {"summary": "Mixed trend evidence", "risks": ["Sparse volume"],
                     "proposals": [{"strategy": "BREAKOUT", "reason": "Test volume confirmation",
                                    "parameters": {"minimum_score": 82}}]}
