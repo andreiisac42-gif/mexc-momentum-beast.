@@ -74,6 +74,24 @@ class BybitScanTests(unittest.TestCase):
             )
         self.assertEqual([row.symbol for row in rows], ["BTCUSDT"])
 
+    def test_scanner_exposes_closed_minute_candles_for_shadow_learning(self):
+        candle = type("CandleRow", (), {
+            "timestamp_ms": 1_700_000_000_000,
+            "open": D("50000"), "high": D("50100"),
+            "low": D("49900"), "close": D("50050"),
+            "volume": D("10"), "turnover": D("500000"),
+        })()
+        def fetch(symbol, interval, limit):
+            return [candle] if interval == "1" else []
+        with patch("mexc_beast.bybit_scan.evaluate_momentum",
+                   return_value=MomentumEvaluation(None, ("NO_SIGNAL",))):
+            rows = scan_bybit(
+                FakeClient(), now_seconds=1_800_000_000,
+                fetch_klines=fetch,
+            )
+        self.assertEqual(len(rows[0].candles_1m), 1)
+        self.assertEqual(rows[0].candles_1m[0].timestamp, 1_700_000_000)
+
     def test_market_data_errors_are_reported_without_crashing_scan(self):
         def fail(*args, **kwargs):
             raise TimeoutError("network timeout")

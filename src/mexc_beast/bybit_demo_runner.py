@@ -34,6 +34,10 @@ from mexc_beast.bybit_strategy_learning import (
     DEFAULT_STRATEGY_MODEL, build_strategy_learning_report,
     record_verified_strategy_outcome, verified_trade_id,
 )
+from mexc_beast.bybit_demo_shadow_learning import (
+    DEFAULT_SHADOW_STATE, pending_shadow_symbols, record_shadow_candidate,
+    resolve_shadow_candidates,
+)
 from mexc_beast.bybit_strategy_exit_engine import confirmed_strategy_reversal
 from mexc_beast.market.regime import leverage_cap_for_regime
 from mexc_beast.bybit_scan import scan_bybit
@@ -364,19 +368,7 @@ DEMO_RISK_CONFIG = DemoRiskConfig(
     minimum_score=75,
     max_open_positions=10,
     max_total_notional_equity_fraction=D("2.0"),
-    max_drawdown_pct=D("5"),
 )
-MAX_DAILY_LOSS_PCT = D("5.0")
-
-
-def daily_loss_stop_triggered(daily_loss_pct: Decimal,
-                              maximum_daily_loss_pct: Decimal = MAX_DAILY_LOSS_PCT) -> bool:
-    """Block new entries after a verified UTC-day equity loss threshold."""
-    if (not daily_loss_pct.is_finite() or not maximum_daily_loss_pct.is_finite()
-            or daily_loss_pct < D('0') or maximum_daily_loss_pct <= D('0')
-            or maximum_daily_loss_pct > D("5")):
-        raise ValueError("Invalid daily-loss stop input")
-    return daily_loss_pct >= maximum_daily_loss_pct
 def audit_position_protection(positions: list[dict], protective_orders: list[dict]) -> list[str]:
     """Return fail-closed diagnostics for live positions lacking full MarkPrice TP/SL."""
     faults: list[str] = []
@@ -1338,9 +1330,23 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
     strategy_context = strategy_context if strategy_context is not None else {}
     scan_diagnostics: dict[str, int] = {}
     rows = scan_bybit(
-        public, limit=40, watch_symbols=set(owned_directions) | set(pending_entries),
+        public, limit=40,
+        watch_symbols=(set(owned_directions) | set(pending_entries)
+                       | pending_shadow_symbols(DEFAULT_SHADOW_STATE)),
         diagnostics=scan_diagnostics,
     )
+    for market_row in rows:
+        try:
+            shadow_result = resolve_shadow_candidates(
+                DEFAULT_SHADOW_STATE, symbol=market_row.symbol,
+                candles=market_row.candles_1m, now_ms=int(time.time() * 1000),
+            )
+            if shadow_result["resolved"]:
+                print(f"SHADOW LEARNING {market_row.symbol}: "
+                      f"resolved={shadow_result['resolved']} pending={shadow_result['pending']}")
+        except (OSError, ValueError, TypeError, ArithmeticError) as exc:
+            print(f"SHADOW LEARNING ERROR {market_row.symbol}: {exc}; "
+                  "verified Demo journal remains separate.")
     signal_count = sum(row.signal is not None for row in rows)
     print(
         f"SCAN SUMMARY tickers={scan_diagnostics.get('tickers', 0)} "
@@ -1491,7 +1497,7 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
         f"configured max leverage {config.max_leverage}x (learning/instrument capped); "
         f"max {config.max_open_positions} positions; "
         f"aggregate gross exposure <= {config.max_total_notional_equity_fraction:.2f}x USDT equity; "
-        f"daily loss stop {MAX_DAILY_LOSS_PCT:.1f}%; drawdown stop {config.max_drawdown_pct:.1f}%; "
+        "daily loss and account drawdown are monitored but do not stop Demo entries; "
         "no martingale."
     )
     session_start = ledger.session_start_equity or usdt_equity
@@ -1504,20 +1510,10 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
         f"USDT equity={wallet['usdt_equity']} USDT "
         f"wallet={wallet['usdt_wallet_balance']} USDT "
         f"unrealised_pnl={wallet['usdt_unrealised_pnl']} USDT | "
-        f"positions={len(positions)} daily_loss={daily_loss:.3f}% (stop={MAX_DAILY_LOSS_PCT:.1f}%) "
+        f"positions={len(positions)} daily_loss={daily_loss:.3f}% (monitor-only) "
         f"drawdown={drawdown:.3f}% "
         f"session_pnl={session_pnl:+.4f} USDT ({session_pct:+.3f}%)"
     )
-
-    # Keep managing existing positions above; this stop only blocks NEW entries.
-    if daily_loss_stop_triggered(daily_loss):
-        print(f"DAILY LOSS STOP: {daily_loss:.3f}% >= {MAX_DAILY_LOSS_PCT}% UTC-day limit; "
-              "new entries disabled until the next UTC day.")
-        return 0
-    if drawdown >= config.max_drawdown_pct:
-        print("DRAWDOWN STOP: new entries disabled. Existing positions are left untouched;")
-        print("manage them using their exchange-side SL/TP or close them manually.")
-        return 0
 
     # Existing hedge-mode positions are not guessed around: require one-way mode.
     if any(int(p.get("positionIdx", 0)) != 0 for p in positions):
@@ -1638,6 +1634,38 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
                 f"{learning_profile['reason']}; entry blocked for "
                 f"{learning_profile.get('cooldown_minutes') or 'unknown'} minutes."
             )
+            # A cooldown rejects execution, not observation. Build the same
+            # bounded hypothetical setup and follow it in the shadow journal.
+            cooldown_decision = build_bybit_decision(
+                row, instrument, equity=usdt_equity,
+                available_balance=usdt_available,
+                open_positions=reserved_slots + opened,
+                total_open_notional=total_open_notional,
+                daily_loss_pct=daily_loss,
+                drawdown_pct=drawdown,
+                risk_limit_tiers=risk_tiers,
+                existing_symbol_notional=existing_symbol_notional,
+                max_notional_override=max_demo_notional_usdt,
+                config=candidate_config,
+            )
+            cooldown_plan = cooldown_decision.plan
+            if (cooldown_plan is not None and cooldown_plan.entry_price is not None
+                    and cooldown_plan.stop_loss is not None
+                    and cooldown_plan.take_profit is not None):
+                try:
+                    record_shadow_candidate(
+                        DEFAULT_SHADOW_STATE, symbol=row.symbol,
+                        direction=str(row.signal.direction).upper(),
+                        strategy_name=cooldown_decision.strategy_name or "UNCLASSIFIED",
+                        entry_price=str(cooldown_plan.entry_price),
+                        stop_loss=str(cooldown_plan.stop_loss),
+                        take_profit=str(cooldown_plan.take_profit),
+                        created_at_ms=int(time.time() * 1000),
+                        rejection_reason=learning_profile["reason"],
+                        features=_strategy_features(row),
+                    )
+                except (OSError, ValueError, TypeError, ArithmeticError) as exc:
+                    print(f"SHADOW CANDIDATE ERROR {row.symbol}: {exc}")
             continue
         print(
             f"LEARNING RISK {row.symbol} {str(row.signal.direction).upper()}: "
@@ -1657,7 +1685,8 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
             available_balance=usdt_available,
             open_positions=reserved_slots + opened,
             total_open_notional=total_open_notional,
-            daily_loss_pct=daily_loss, drawdown_pct=drawdown,
+            daily_loss_pct=daily_loss,
+            drawdown_pct=drawdown,
             risk_limit_tiers=risk_tiers,
             existing_symbol_notional=existing_symbol_notional,
             max_notional_override=max_demo_notional_usdt,
@@ -1708,6 +1737,26 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
                     f"net_RR={plan.reward_risk:.3f} "
                     f"minimum_RR={plan.minimum_reward_risk:.3f}"
                 )
+            if (plan is not None and plan.entry_price is not None
+                    and plan.stop_loss is not None and plan.take_profit is not None
+                    and decision.strategy_name):
+                try:
+                    shadow = record_shadow_candidate(
+                        DEFAULT_SHADOW_STATE, symbol=row.symbol,
+                        direction=str(row.signal.direction).upper(),
+                        strategy_name=decision.strategy_name,
+                        entry_price=str(plan.entry_price),
+                        stop_loss=str(plan.stop_loss),
+                        take_profit=str(plan.take_profit),
+                        created_at_ms=int(time.time() * 1000),
+                        rejection_reason=decision.reason or "ENTRY_REJECTED",
+                        features=_strategy_features(row),
+                    )
+                    if shadow["recorded"]:
+                        print(f"SHADOW CANDIDATE {row.symbol} "
+                              f"{row.signal.direction}: reason={decision.reason}")
+                except (OSError, ValueError, TypeError, ArithmeticError) as exc:
+                    print(f"SHADOW CANDIDATE ERROR {row.symbol}: {exc}")
             continue
         tf = ",".join(
             f"{item.interval}:{item.percent_return:+.3f}%"
@@ -1726,6 +1775,22 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
               f"fee_slippage_reserve={plan.cost_reserve_usdt} "
               f"SL={plan.stop_loss} TP={plan.take_profit}")
         if not enable_orders:
+            try:
+                shadow = record_shadow_candidate(
+                    DEFAULT_SHADOW_STATE, symbol=row.symbol,
+                    direction=str(row.signal.direction).upper(),
+                    strategy_name=decision.strategy_name or "UNCLASSIFIED",
+                    entry_price=str(plan.entry_price),
+                    stop_loss=str(plan.stop_loss),
+                    take_profit=str(plan.take_profit),
+                    created_at_ms=int(time.time() * 1000),
+                    rejection_reason="PLAN_ONLY_NOT_EXECUTED",
+                    features=_strategy_features(row),
+                )
+                if shadow["recorded"]:
+                    print(f"SHADOW CANDIDATE {row.symbol}: plan-only signal tracked.")
+            except (OSError, ValueError, TypeError, ArithmeticError) as exc:
+                print(f"SHADOW CANDIDATE ERROR {row.symbol}: {exc}")
             continue
         if reserved_slots + opened >= config.max_open_positions:
             break
@@ -2052,7 +2117,7 @@ def main() -> int:
     print("Orders: ENABLED (Demo only)" if enabled else "Orders: DISABLED (plan-only)")
     print("Adaptive leverage: 0x / 10x / 15x / 20x / 30x / 50x / 80x / 100x, capped per contract")
     print("AGGRESSIVE DEMO RISK: 0.25% per trade; adaptive leverage up to 100x/instrument cap; max 10 positions; gross exposure <=2.0x equity; "
-          "daily loss stop 5%; drawdown stop 5%; no martingale")
+          "no daily loss or account drawdown entry stop; no martingale")
     print("Maximum Demo entry attempts: UNLIMITED" if args.max_demo_orders == 0 else f"Maximum Demo entry attempts for this run: {args.max_demo_orders}")
     print("Runtime: CONTINUOUS until Ctrl+C" if args.duration_seconds == 0 else f"Entry window: {args.duration_seconds} seconds")
     print(f"Hard per-entry Demo notional cap: {args.max_demo_notional_usdt} USDT")

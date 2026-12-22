@@ -25,7 +25,6 @@ class DemoRiskConfig:
     minimum_score: int = 75
     max_open_positions: int = 10
     max_total_notional_equity_fraction: Decimal = Decimal("2.0")
-    max_drawdown_pct: Decimal = Decimal("5")
     recovery_multiplier: Decimal = Decimal("1")
     # Conservative per-side taker fee fallback and exit slippage reserve.
     taker_fee_rate: Decimal = Decimal("0.0006")
@@ -100,7 +99,6 @@ def build_demo_order_plan(
         config.risk_per_trade, config.recovery_multiplier,
         config.max_notional_equity_fraction,
         config.max_margin_equity_fraction, config.minimum_reward_risk,
-        config.max_drawdown_pct,
         drawdown_pct, spread_bps, atr_pct, regime_confidence,
         total_open_notional, config.max_total_notional_equity_fraction,
         config.taker_fee_rate, config.slippage_rate,
@@ -124,7 +122,6 @@ def build_demo_order_plan(
         or config.max_margin_equity_fraction > Decimal("0.20")
         or config.minimum_reward_risk < Decimal("1.5")
         or config.max_total_notional_equity_fraction > Decimal("2.0")
-        or config.max_drawdown_pct > Decimal("5")
         or config.max_open_positions > 10
         or config.taker_fee_rate < ZERO
         or config.taker_fee_rate > Decimal("0.01")
@@ -143,8 +140,6 @@ def build_demo_order_plan(
         return _rejected(symbol, direction, "MAX_OPEN_POSITIONS_REACHED")
     if drawdown_pct < ZERO:
         return _rejected(symbol, direction, "INVALID_DRAWDOWN_METRIC")
-    if drawdown_pct >= config.max_drawdown_pct:
-        return _rejected(symbol, direction, "DRAWDOWN_LIMIT_REACHED")
 
     if direction == "LONG":
         if not stop_loss < entry_price < take_profit:

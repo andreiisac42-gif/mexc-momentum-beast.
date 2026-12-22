@@ -4,6 +4,7 @@ from pathlib import Path
 
 from mexc_beast.bybit_strategy_learning import (
     predict_strategy_probability,
+    record_shadow_strategy_outcome,
     record_verified_strategy_outcome,
     verified_trade_id,
 )
@@ -43,6 +44,27 @@ class OnlineStrategyLearningTests(unittest.TestCase):
             self.assertGreaterEqual(result["adjustment"], -8)
             self.assertLessEqual(result["adjustment"], 8)
             self.assertGreater(result["probability"], 0.5)
+
+    def test_shadow_outcomes_train_an_independent_model(self):
+        with tempfile.TemporaryDirectory() as directory:
+            verified_path = Path(directory) / "verified.json"
+            shadow_path = Path(directory) / "shadow.json"
+            for index, result in enumerate((1.2, -0.8, 0.7, 1.0, 0.4, -0.2,
+                                            0.8, 0.6, 0.3, 0.5)):
+                record_shadow_strategy_outcome(
+                    shadow_path, candidate_id=f"{index:064x}",
+                    strategy_name="BREAKOUT", features=FEATURES,
+                    net_return_pct=result,
+                )
+            shadow = predict_strategy_probability(
+                shadow_path, strategy_name="BREAKOUT", features=FEATURES,
+            )
+            verified = predict_strategy_probability(
+                verified_path, strategy_name="BREAKOUT", features=FEATURES,
+            )
+            self.assertEqual(shadow["samples"], 10)
+            self.assertEqual(verified["samples"], 0)
+            self.assertEqual(verified["adjustment"], 0)
 
     def test_breakeven_is_counted_but_does_not_train_as_a_loss(self):
         with tempfile.TemporaryDirectory() as directory:
