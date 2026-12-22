@@ -41,7 +41,39 @@ class StrategyLearningReportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             report = build_strategy_learning_report(Path(directory) / "missing.json")
 
-        self.assertEqual(report, {"sample_size": 0, "strategies": []})
+        self.assertEqual(report, {
+            "sample_size": 0, "strategies": [],
+            "regime_sample_size": 0, "regimes": [],
+        })
+
+
+    def test_report_separates_strategy_performance_by_market_regime(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "model.json"
+            for index, (regime, pnl) in enumerate((
+                ("TREND_UP", "2"), ("TREND_UP", "1"),
+                ("TREND_UP", "-1"), ("RANGE", "-2"),
+            )):
+                features = {
+                    "signal_score": 90, "regime_confidence": 0.7,
+                    "volume_ratio": 2, "spread_bps": 3,
+                    "atr_pct": 1, "chart_alignment": 2,
+                    "regime_name": regime,
+                }
+                record_verified_strategy_outcome(
+                    path, trade_id=f"regime-{index}", strategy_name="BREAKOUT",
+                    features=features, closed_pnl=pnl, entry_notional="100",
+                )
+            report = build_strategy_learning_report(path)
+
+        self.assertEqual(report["regime_sample_size"], 4)
+        by_regime = {item["regime"]: item for item in report["regimes"]}
+        self.assertEqual(by_regime["TREND_UP"]["samples"], 3)
+        self.assertEqual(by_regime["TREND_UP"]["wins"], 2)
+        self.assertEqual(by_regime["TREND_UP"]["losses"], 1)
+        self.assertEqual(by_regime["TREND_UP"]["win_rate_pct"], 66.67)
+        self.assertEqual(by_regime["RANGE"]["samples"], 1)
+        self.assertEqual(by_regime["RANGE"]["losses"], 1)
 
 
 if __name__ == "__main__":

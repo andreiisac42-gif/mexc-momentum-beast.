@@ -242,8 +242,35 @@ def build_strategy_learning_report(path: Path = DEFAULT_STRATEGY_MODEL) -> dict[
             "win_rate_pct": round((wins / samples) * 100.0, 2) if samples else 0.0,
             "normalized_net_reward": reward,
         })
-    return {"sample_size": sum(item["samples"] for item in strategies),
-            "strategies": strategies}
+    regimes = []
+    for name, model in sorted(data["models"].items()):
+        if "@" not in name:
+            continue
+        strategy_name, regime_name = name.split("@", 1)
+        samples = int(model["samples"])
+        wins = int(model.get("wins", 0))
+        breakeven = int(model.get("breakeven", 0))
+        if wins < 0 or breakeven < 0 or wins + breakeven > samples:
+            raise ValueError("Strategy model outcome counters are invalid")
+        reward = float(model.get("net_reward", 0.0))
+        if not math.isfinite(reward):
+            raise ValueError("Strategy model reward counter is invalid")
+        regimes.append({
+            "strategy": strategy_name,
+            "regime": regime_name,
+            "samples": samples,
+            "wins": wins,
+            "losses": samples - wins - breakeven,
+            "breakeven": breakeven,
+            "win_rate_pct": round((wins / samples) * 100.0, 2) if samples else 0.0,
+            "normalized_net_reward": reward,
+        })
+    return {
+        "sample_size": sum(item["samples"] for item in strategies),
+        "strategies": strategies,
+        "regime_sample_size": sum(item["samples"] for item in regimes),
+        "regimes": regimes,
+    }
 
 
 def verified_trade_id(close_order_id: str, symbol: str) -> str:
