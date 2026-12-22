@@ -48,6 +48,16 @@ class StrategyExitEngineTests(unittest.TestCase):
         self.assertFalse(confirmed)
         self.assertEqual(reason, "NO_QUALIFIED_OPPOSITE_STRATEGY")
 
+
+    def test_timeframe_rejection_without_opposite_signal_fails_closed(self):
+        row = SimpleNamespace(
+            symbol="BTCUSDT", signal=None,
+            rejection=("TIMEFRAME_DIVERGENCE_DETAIL:Min1=SHORT;Min5=SHORT;Min15=SHORT;Min60=LONG",),
+        )
+        confirmed, reason = confirmed_strategy_reversal(row, "LONG")
+        self.assertFalse(confirmed)
+        self.assertEqual(reason, "NO_QUALIFIED_OPPOSITE_STRATEGY")
+
     def test_invalid_direction_fails_closed(self):
         confirmed, reason = confirmed_strategy_reversal(reversal_row(), "SIDEWAYS")
         self.assertFalse(confirmed)
