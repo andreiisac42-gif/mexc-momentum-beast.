@@ -32,7 +32,7 @@ from mexc_beast.paper.allocation import equity_scaled_portfolio_config
 from mexc_beast.paper.exits import ExitPolicy
 from mexc_beast.paper.portfolio import PaperPortfolio, PortfolioConfig
 from mexc_beast.bybit_strategy_learning import build_strategy_learning_report
-from mexc_beast.ai_research import research_market
+from mexc_beast.ai_research import research_market, research_live_bybit
 from mexc_beast.safe_repair import prepare_repair_candidate
 from mexc_beast.market.scanner import (
     build_scan_rows,
@@ -534,9 +534,12 @@ def run_paper_reset_breaker(args) -> int:
 
 def run_ai_research(args) -> int:
     context_path = Path(args.research_context)
-    context = json.loads(context_path.read_text(encoding="utf-8"))
     performance = build_strategy_learning_report(Path(args.strategy_model))
-    result = research_market(context, performance=performance)
+    if args.live_bybit:
+        result = research_live_bybit(performance=performance, limit=args.limit)
+    else:
+        context = json.loads(context_path.read_text(encoding="utf-8"))
+        result = research_market(context, performance=performance)
     output = Path(args.ai_output)
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -582,6 +585,7 @@ def main() -> int:
     parser.add_argument("--paper-state", default="reports/paper_portfolio.json")
     parser.add_argument("--strategy-model", default="reports/bybit_strategy_model.json")
     parser.add_argument("--research-context", default="reports/market_context.json")
+    parser.add_argument("--live-bybit", action="store_true", help="Build fresh public Bybit Demo market context before AI research")
     parser.add_argument("--failure-log", default="reports/test_failures.txt")
     parser.add_argument("--ai-output", default="reports/ai_research.json")
     parser.add_argument("--repair-patch", default="reports/ai_repair_candidate.patch")
