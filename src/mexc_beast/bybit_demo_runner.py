@@ -38,6 +38,7 @@ from mexc_beast.bybit_demo_shadow_learning import (
     DEFAULT_SHADOW_STATE, pending_shadow_symbols, record_shadow_candidate,
     resolve_shadow_candidates,
 )
+from mexc_beast.bybit_autonomous_optimizer import optimize_shadow_strategies
 from mexc_beast.bybit_strategy_exit_engine import confirmed_strategy_reversal
 from mexc_beast.market.regime import leverage_cap_for_regime
 from mexc_beast.bybit_scan import scan_bybit
@@ -1347,6 +1348,23 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
         except (OSError, ValueError, TypeError, ArithmeticError) as exc:
             print(f"SHADOW LEARNING ERROR {market_row.symbol}: {exc}; "
                   "verified Demo journal remains separate.")
+    try:
+        optimization = optimize_shadow_strategies()
+        if optimization["updated"]:
+            print("AUTONOMOUS STRATEGY OPTIMIZER: walk-forward profile updated.")
+            for item in optimization["strategies"]:
+                print(
+                    f"AUTO-OPTIMIZED {item['strategy']}: "
+                    f"train={item['training_samples']} holdout={item['holdout_samples']} "
+                    f"win_rate={item['holdout_win_rate_pct']:.2f}% "
+                    f"avg_net={item['holdout_average_net_return_pct']:.4f}% "
+                    f"PF={item['holdout_profit_factor']} "
+                    f"Brier={item['holdout_brier_score']:.4f} "
+                    f"ranking_adjustment={item['ranking_adjustment']:+d}"
+                )
+    except (OSError, ValueError, TypeError, ArithmeticError) as exc:
+        print(f"AUTONOMOUS OPTIMIZER ERROR: {exc}; existing strategy profile is retained.")
+
     signal_count = sum(row.signal is not None for row in rows)
     print(
         f"SCAN SUMMARY tickers={scan_diagnostics.get('tickers', 0)} "
