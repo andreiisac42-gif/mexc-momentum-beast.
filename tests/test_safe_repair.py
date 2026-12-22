@@ -24,7 +24,7 @@ class SafeRepairTests(unittest.TestCase):
 +b
 """
         with self.assertRaisesRegex(RepairError, "protected"):
-            _validate_patch_scope(patch)
+            validate_patch_scope(patch)
 
     def test_rejects_path_traversal(self):
         patch = """--- a/src/mexc_beast/../../secrets.txt
