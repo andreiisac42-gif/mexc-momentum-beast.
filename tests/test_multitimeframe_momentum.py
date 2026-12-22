@@ -289,5 +289,48 @@ class MultiTimeframeMomentumTests(unittest.TestCase):
         )
 
 
+    def test_demo_exploration_accepts_balanced_two_to_two_split_with_full_chart_and_volume(self):
+        rows = dataset()
+        rows["Min15"] = make_rows("Min15", "down", volume_spike=True)
+        rows["Min60"] = make_rows("Min60", "down", volume_spike=True)
+        with patch(
+            "mexc_beast.strategies.multitimeframe._chart_context",
+            return_value=((
+                "CHART_ALIGNMENT_3_OF_3", "INDICATOR_ALIGNMENT_5_OF_6",
+            ), 3),
+        ):
+            result = evaluate_momentum(
+                SYMBOL, rows, now_seconds=NOW, minimum_score=70,
+                allow_three_timeframe_alignment=True,
+                allow_strong_min1_pullback=True,
+                allow_majority_countertrend=True,
+                allow_balanced_timeframe_exploration=True,
+            )
+        self.assertIsNotNone(result.signal)
+        self.assertEqual(result.signal.direction, "LONG")
+        self.assertIn("BALANCED_TIMEFRAME_EXPLORATION", result.signal.reasons)
+        self.assertIn("MIN1_CHART_AND_VOLUME_CONFIRMATION", result.signal.reasons)
+
+    def test_demo_balanced_exploration_requires_full_chart_alignment(self):
+        rows = dataset()
+        rows["Min15"] = make_rows("Min15", "down", volume_spike=True)
+        rows["Min60"] = make_rows("Min60", "down", volume_spike=True)
+        with patch(
+            "mexc_beast.strategies.multitimeframe._chart_context",
+            return_value=(("CHART_ALIGNMENT_2_OF_3",), 2),
+        ):
+            result = evaluate_momentum(
+                SYMBOL, rows, now_seconds=NOW, minimum_score=70,
+                allow_three_timeframe_alignment=True,
+                allow_majority_countertrend=True,
+                allow_balanced_timeframe_exploration=True,
+            )
+        self.assertIsNone(result.signal)
+        self.assertEqual(
+            result.rejection_reasons,
+            ("BALANCED_EXPLORATION_CONFIRMATION_REQUIRED",),
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
