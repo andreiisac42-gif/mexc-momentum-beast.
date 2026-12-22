@@ -1,8 +1,10 @@
 import unittest
+from unittest.mock import patch
 from decimal import Decimal as D
 from types import SimpleNamespace
 
 from mexc_beast.bybit_strategy_engine import choose_strategy
+from mexc_beast.bybit_strategy_learning import DEFAULT_SHADOW_STRATEGY_MODEL
 
 
 def row(direction="LONG", flags=(), values=(), volume="2.2", spread="3",
@@ -59,6 +61,27 @@ class StrategySelectorTests(unittest.TestCase):
         ))
         self.assertIsNotNone(result)
         self.assertEqual(result.name, "MEAN_REVERSION")
+
+    def test_shadow_model_is_secondary_and_bounded_after_ten_samples(self):
+        with patch(
+            "mexc_beast.bybit_strategy_engine.predict_strategy_probability",
+            side_effect=(
+                {"probability": 0.5, "samples": 0, "adjustment": 0},
+                {"probability": 0.1, "samples": 10, "adjustment": -8},
+            ),
+        ) as predict:
+            result = choose_strategy(row(
+                flags=("BREAKOUT_UP", "EMA9_ABOVE_EMA21", "MACD_BULLISH"),
+                values=("REGIME_NAME=TRENDING", "REGIME_BIAS=LONG",
+                        "REGIME_CONFIDENCE=0.65"),
+                volume="2.0", spread="4",
+            ))
+        self.assertIsNotNone(result)
+        self.assertEqual(result.name, "BREAKOUT")
+        self.assertEqual(result.score, 78)
+        self.assertIn("SHADOW_ADJUSTMENT=-2", result.rationale)
+        self.assertEqual(predict.call_args_list[1].args[0],
+                         DEFAULT_SHADOW_STRATEGY_MODEL)
 
     def test_no_strategy_is_selected_from_weak_or_conflicting_evidence(self):
         self.assertIsNone(choose_strategy(row(
