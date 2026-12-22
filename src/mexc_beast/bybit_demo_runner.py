@@ -48,6 +48,32 @@ DEFAULT_PROFIT_LOCK_STATE = Path("reports/bybit_demo_profit_lock_state.json")
 DEFAULT_STRATEGY_CONTEXT = Path("reports/bybit_demo_strategy_context.json")
 
 
+
+def _candidate_priority_key(row) -> tuple:
+    """Rank entry candidates before consuming scarce portfolio slots.
+
+    Higher signal quality, regime confidence, and chart alignment win;
+    tighter spreads break ties. Invalid/non-finite metadata is least preferred.
+    """
+    signal = getattr(row, "signal", None)
+    if signal is None:
+        return (1, 0.0, 0.0, 0.0, 0.0, str(getattr(row, "symbol", "")))
+    def finite(value, default=0.0):
+        try:
+            number = float(value)
+            return number if math.isfinite(number) else default
+        except (TypeError, ValueError, ArithmeticError):
+            return default
+    score = finite(getattr(signal, "score", 0))
+    confidence = finite(getattr(row, "regime_confidence", 0))
+    alignment = finite(getattr(row, "chart_alignment", 0))
+    spread = finite(getattr(row, "spread_bps", float("inf")), float("inf"))
+    return (
+        0, -score, -confidence, -alignment, spread,
+        str(getattr(row, "symbol", "")),
+    )
+
+
 def _regime_leverage_cap(row) -> int | None:
     """Return an additional leverage ceiling from a recognized market regime.
 
@@ -1545,6 +1571,9 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
     if max_new_orders is not None and max_new_orders < 1:
         print("DEMO ORDER LIMIT: no entry attempts remain; existing positions remain managed.")
         return 0
+    # Process strongest candidates first so position/order caps do not let
+    # scanner iteration order decide which opportunities receive capital.
+    rows = sorted(rows, key=_candidate_priority_key)
     for row in rows:
         if enable_orders and max_new_orders is not None and order_attempts >= max_new_orders:
             print(f"DEMO ORDER LIMIT REACHED: {order_attempts}/{max_new_orders} entry attempts; no more entries this cycle.")
