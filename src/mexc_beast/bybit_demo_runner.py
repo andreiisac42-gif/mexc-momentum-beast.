@@ -1524,15 +1524,17 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
         f"session_pnl={session_pnl:+.4f} USDT ({session_pct:+.3f}%)"
     )
 
-    # Keep managing existing positions above; this stop only blocks NEW entries.
+    # Account-level loss guards block fresh orders, not the learning loop.
+    # Continue scanning and resolving shadow candidates so ordinary losses do
+    # not switch off experience collection for the rest of the session.
+    account_entry_stop_reason = None
     if daily_loss_stop_triggered(daily_loss):
+        account_entry_stop_reason = "DAILY_LOSS_STOP"
         print(f"DAILY LOSS STOP: {daily_loss:.3f}% >= {MAX_DAILY_LOSS_PCT}% UTC-day limit; "
-              "new entries disabled until the next UTC day.")
-        return 0
-    if drawdown >= config.max_drawdown_pct:
-        print("DRAWDOWN STOP: new entries disabled. Existing positions are left untouched;")
-        print("manage them using their exchange-side SL/TP or close them manually.")
-        return 0
+              "new entries disabled until the next UTC day; scanning/learning continues.")
+    elif drawdown >= config.max_drawdown_pct:
+        account_entry_stop_reason = "DRAWDOWN_STOP"
+        print("DRAWDOWN STOP: new entries disabled; scanning/learning and position management continue.")
 
     # Existing hedge-mode positions are not guessed around: require one-way mode.
     if any(int(p.get("positionIdx", 0)) != 0 for p in positions):
@@ -1760,6 +1762,25 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
               f"price_risk={plan.price_risk_usdt} "
               f"fee_slippage_reserve={plan.cost_reserve_usdt} "
               f"SL={plan.stop_loss} TP={plan.take_profit}")
+        if account_entry_stop_reason:
+            try:
+                shadow = record_shadow_candidate(
+                    DEFAULT_SHADOW_STATE, symbol=row.symbol,
+                    direction=str(row.signal.direction).upper(),
+                    strategy_name=decision.strategy_name or "UNCLASSIFIED",
+                    entry_price=str(plan.entry_price),
+                    stop_loss=str(plan.stop_loss),
+                    take_profit=str(plan.take_profit),
+                    created_at_ms=int(time.time() * 1000),
+                    rejection_reason=account_entry_stop_reason,
+                    features=_strategy_features(row),
+                )
+                if shadow["recorded"]:
+                    print(f"SHADOW CANDIDATE {row.symbol}: {account_entry_stop_reason}; "
+                          "new order intentionally blocked.")
+            except (OSError, ValueError, TypeError, ArithmeticError) as exc:
+                print(f"SHADOW CANDIDATE ERROR {row.symbol}: {exc}")
+            continue
         if not enable_orders:
             try:
                 shadow = record_shadow_candidate(
