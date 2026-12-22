@@ -189,7 +189,7 @@ def choose_strategy(row) -> StrategyChoice | None:
         # the scanner itself must have emitted a qualified signal.
         base_score = int(getattr(signal, "score", 0) or 0)
         chart_alignment = int(getattr(row, "chart_alignment", 0) or 0)
-        if base_score >= 75 and chart_alignment >= 2 and volume >= D("1.0"):
+        if base_score >= 70 and chart_alignment >= 2 and volume >= D("1.0"):
             candidates.append(StrategyChoice(
                 "MULTITIMEFRAME_MOMENTUM", direction, min(80, base_score),
                 D(min(80, base_score)) / D("100"), D("1.5"), D("1.8"),
@@ -255,6 +255,6 @@ def choose_strategy(row) -> StrategyChoice | None:
         return None
     # Highest adjusted score wins. Stable tie-break keeps selection reproducible.
     selected = sorted(adjusted, key=lambda item: (-item.score, item.name))[0]
-    if selected.score < 75:
+    if selected.score < 70:
         return None
     return selected
