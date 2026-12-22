@@ -159,12 +159,14 @@ snapshot can be supplied with `--research-context` instead. Model credentials
 are read from environment variables and are never saved in the report.
 
 The AI repair workflow can start automatically after a failed CI run or be
-started manually with a failure log. It is split into two isolated jobs. The
-first job uses the provider secret only to generate a bounded patch and does
-not execute generated code. The second job has no provider key or write token;
-it applies the patch in a temporary Git worktree, runs compileall and the full
-unit suite, then uploads a review-only artifact. It never changes the active
-branch, commits, merges, or deploys a patch.
+started manually with a failure log. The generation job uses the provider
+secret only to create a bounded patch and never executes generated code. A
+separate validation job has no provider key or write token; it applies the
+patch in a temporary Git worktree, runs compileall and the full unit suite,
+then uploads a review artifact. After successful validation, a separate
+least-privilege job can open or update a pull request with the candidate.
+The workflow never writes directly to the default branch, merges, or deploys
+a patch; a maintainer reviews and merges the candidate.
 
 Chronological walk-forward promotion gates check minimum trade count, positive
 aggregate out-of-sample PnL, consistency across folds, and worst-fold
@@ -181,3 +183,8 @@ timestamp, OHLC, volume, optional amount) and closed-candle `signals`
 grid on 60% development data, then tests the selected configuration once on
 20% validation and once on an untouched final 20% holdout. The report is
 review-only; no parameter is applied to the Demo executor.
+
+
+## Termux rollout
+
+The controlled Bybit Demo setup, private credential-file permissions, read-only connection check, plan-only run, bounded first Demo session, and post-run review steps are documented in [`docs/TERMUX_BYBIT_DEMO.md`](docs/TERMUX_BYBIT_DEMO.md). Never put API credentials in the repository or chat.
