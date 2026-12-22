@@ -155,6 +155,7 @@ def scan_bybit(
                     minimum_volume_ratio=minimum_volume_ratio,
                     allow_three_timeframe_alignment=True,
                     allow_strong_min1_pullback=True,
+                    allow_majority_countertrend=True,
                 )
                 signal = replace(evaluation.signal, symbol=symbol) if evaluation.signal else None
                 rejected = evaluation.rejection_reasons
