@@ -321,9 +321,7 @@ def _fresh_profit_exit_reason(
         min_net_profit_usdt=DEFAULT_MIN_NET_PROFIT_USDT,
     )
     if fresh_estimate is None:
-        if reversal:
-            return "REVERSAL_EXIT", lock_record, None
-        return None, lock_record, "invalid fresh PnL data"
+        return None, lock_record, "invalid fresh PnL data; positive net cannot be verified"
 
     try:
         fresh_size = D(str(position.get("size", "0")))
@@ -345,9 +343,7 @@ def _fresh_profit_exit_reason(
             reversal_confirmed=reversal,
         )
     except (ValueError, ArithmeticError):
-        if reversal:
-            return "REVERSAL_EXIT", lock_record, None
-        return None, lock_record, "invalid fresh position notional"
+        return None, lock_record, "invalid fresh position notional; positive net cannot be verified"
 
     # Never submit an ordinary bot market-close at a non-positive estimated
     # net PnL, including a reversal/profit-lock trigger. Exchange-native SL can
