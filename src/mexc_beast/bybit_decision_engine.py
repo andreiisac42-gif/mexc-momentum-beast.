@@ -58,12 +58,6 @@ def build_bybit_decision(
     if row.atr_pct is None or not row.atr_pct.is_finite() or row.atr_pct <= ZERO:
         return BybitDecision(row.symbol, "NO_TRADE", "ATR_CONTEXT_UNAVAILABLE", None)
 
-    strategy = choose_strategy(row)
-    if strategy is None:
-        return BybitDecision(
-            row.symbol, "NO_TRADE", "NO_STRATEGY_MATCHED_MARKET_REGIME", None
-        )
-
     # The short-term ATR used for stop sizing is not a substitute for the
     # higher-timeframe regime ATR. Reject high-volatility regimes independently.
     diagnostics = tuple(
@@ -125,6 +119,12 @@ def build_bybit_decision(
             return BybitDecision(row.symbol, "NO_TRADE", "LONG_OVERBOUGHT_EXTENSION", None)
         if signal.direction == "SHORT" and rsi <= Decimal("30") and stochastic <= Decimal("25"):
             return BybitDecision(row.symbol, "NO_TRADE", "SHORT_OVERSOLD_EXTENSION", None)
+
+    strategy = choose_strategy(row)
+    if strategy is None:
+        return BybitDecision(
+            row.symbol, "NO_TRADE", "NO_STRATEGY_MATCHED_MARKET_REGIME", None
+        )
 
     entry = row.last_price
     atr_distance = entry * row.atr_pct / Decimal("100") * strategy.stop_atr_multiplier
