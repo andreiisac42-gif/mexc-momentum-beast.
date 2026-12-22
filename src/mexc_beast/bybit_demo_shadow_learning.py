@@ -201,7 +201,7 @@ def resolve_shadow_candidates(
         if outcome is None and int(now_ms) >= row["expires_at_ms"]:
             eligible = [item for item in parsed
                         if row["created_at_ms"] < item[0] <= row["expires_at_ms"]]
-            if eligible:
+            if eligible and eligible[-1][0] >= row["expires_at_ms"]:
                 stamp, _, _, close = eligible[-1]
                 outcome = ("TIMEOUT", close, stamp)
         if outcome is None:
