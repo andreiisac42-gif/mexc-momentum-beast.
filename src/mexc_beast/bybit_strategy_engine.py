@@ -189,7 +189,7 @@ def choose_strategy(row) -> StrategyChoice | None:
         # the scanner itself must have emitted a qualified signal.
         base_score = int(getattr(signal, "score", 0) or 0)
         chart_alignment = int(getattr(row, "chart_alignment", 0) or 0)
-        if base_score >= 75 and chart_alignment >= 2 and volume >= D("1.5"):
+        if base_score >= 75 and chart_alignment >= 2 and volume >= D("1.0"):
             candidates.append(StrategyChoice(
                 "MULTITIMEFRAME_MOMENTUM", direction, min(80, base_score),
                 D(min(80, base_score)) / D("100"), D("1.5"), D("1.8"),
