@@ -840,12 +840,14 @@ def run_position_management_cycle(
             direction = owned_directions.pop(symbol)
             trailing_armed.discard(symbol)
             profit_lock_state.pop(f"{symbol}:{direction}", None)
-            context_state.pop(symbol, None)
             changed = True
             print(f"OWNED POSITION RECONCILED FLAT {symbol}: exchange reports no live size.")
     if changed:
         persist_position_state(position_state_path, owned_directions, trailing_armed)
         persist_profit_lock_state(profit_lock_state_path, profit_lock_state)
+    learned_flat = reconcile_flat_strategy_context(private, context_state, live_symbols)
+    if learned_flat:
+        print(f"ONLINE LEARNING: reconciled {learned_flat} exchange-native closed-PnL records.")
         persist_strategy_context(strategy_context_path, context_state)
     unowned = [
         item for item in positions
@@ -1054,6 +1056,88 @@ def reconcile_pending_learning_outcomes(private: BybitDemoExecutionClient) -> in
             f"close_order_id={item['order_id']}"
         )
     return len(load_pending_closes(DEFAULT_PENDING_CLOSES))
+
+
+def reconcile_flat_strategy_context(
+    private: BybitDemoExecutionClient,
+    contexts: dict[str, dict],
+    live_symbols: set[str],
+    *,
+    learning_path: Path = DEFAULT_LEARNING_STATE,
+    model_path: Path = DEFAULT_STRATEGY_MODEL,
+) -> int:
+    """Learn from exchange-native TP/SL closes after the position is confirmed flat.
+
+    Match by symbol, opposite closing side, entry price, and entry timestamp.
+    Require exchange-reported closed size to cover the saved entry size;
+    ambiguous or incomplete history is retained for a later retry.
+    """
+    learned = 0
+    for symbol, context in list(contexts.items()):
+        if symbol in live_symbols:
+            continue
+        required = ("entry_price", "entry_quantity", "opened_at_ms")
+        if any(key not in context for key in required):
+            continue
+        entry_price = D(str(context["entry_price"]))
+        entry_quantity = D(str(context["entry_quantity"]))
+        opened_at = int(context["opened_at_ms"])
+        if (not entry_price.is_finite() or entry_price <= 0
+                or not entry_quantity.is_finite() or entry_quantity <= 0
+                or opened_at <= 0):
+            raise ValueError(f"Invalid saved entry identity for {symbol}")
+        expected_close_side = "Sell" if context["direction"] == "LONG" else "Buy"
+        history = private.get_closed_pnl_history(symbol=symbol, limit=50)
+        matches = []
+        tolerance = max(entry_price * D("0.000001"), D("0.00000001"))
+        for row in history:
+            if not isinstance(row, dict) or str(row.get("side", "")) != expected_close_side:
+                continue
+            try:
+                order_id = str(row.get("orderId", ""))
+                closed_size = D(str(row.get("closedSize", "0")))
+                row_entry = D(str(row.get("avgEntryPrice", "0")))
+                row_exit = D(str(row.get("avgExitPrice", "0")))
+                pnl = D(str(row.get("closedPnl", "")))
+                timestamp = int(row.get("updatedTime") or row.get("createdTime") or 0)
+            except (ValueError, TypeError, ArithmeticError):
+                continue
+            if (not order_id or closed_size <= 0 or row_entry <= 0 or row_exit <= 0
+                    or not all(x.is_finite() for x in (closed_size, row_entry, row_exit, pnl))
+                    or timestamp < opened_at or abs(row_entry - entry_price) > tolerance):
+                continue
+            matches.append({
+                "order_id": order_id, "quantity": closed_size,
+                "entry_price": row_entry, "exit_price": row_exit,
+                "closed_pnl": pnl, "updated_time": timestamp,
+            })
+        if not matches:
+            continue
+        unique = {item["order_id"]: item for item in matches}
+        total_closed = sum((item["quantity"] for item in unique.values()), D("0"))
+        if total_closed < entry_quantity - max(entry_quantity * D("0.005"), D("0.00000001")):
+            continue
+        for item in sorted(unique.values(), key=lambda value: value["updated_time"]):
+            record_verified_outcome(
+                learning_path, symbol=symbol, direction=context["direction"],
+                quantity=str(item["quantity"]), entry_price=str(item["entry_price"]),
+                exit_price=str(item["exit_price"]), updated_time=str(item["updated_time"]),
+                closed_pnl=str(item["closed_pnl"]),
+                exit_reason="EXCHANGE_REPORTED_PROTECTIVE_OR_EXTERNAL_CLOSE",
+                close_order_id=item["order_id"],
+            )
+            record_verified_strategy_outcome(
+                model_path,
+                trade_id=verified_trade_id(item["order_id"], symbol),
+                strategy_name=context["strategy_name"],
+                features=context["features"],
+                closed_pnl=str(item["closed_pnl"]),
+                entry_notional=str(item["quantity"] * item["entry_price"]),
+            )
+            learned += 1
+        contexts.pop(symbol, None)
+    return learned
+
 
 def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
               ledger: DemoRiskLedger, *, enable_orders: bool,
