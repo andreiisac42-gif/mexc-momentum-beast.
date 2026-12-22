@@ -10,7 +10,7 @@ ZERO = D("0")
 # Conservative fallback for accounts where the exchange fee endpoint is unavailable.
 FALLBACK_TAKER_FEE_RATE = D("0.0006")
 DEFAULT_SLIPPAGE_RATE = D("0.0002")
-DEFAULT_MIN_NET_PROFIT_USDT = D("0.20")
+DEFAULT_MIN_NET_PROFIT_USDT = D("0.00")
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,5 +80,5 @@ def estimate_net_profit(
 
 
 def should_take_profit(estimate: NetProfitEstimate | None) -> bool:
-    """Only close when estimated PnL clears every fee and slippage reserve."""
-    return estimate is not None and estimate.estimated_net_pnl >= estimate.close_threshold
+    """Close on any strictly positive estimated net PnL after fee and slippage reserves."""
+    return estimate is not None and estimate.estimated_net_pnl > ZERO

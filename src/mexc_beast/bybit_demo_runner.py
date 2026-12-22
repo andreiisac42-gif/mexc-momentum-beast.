@@ -349,8 +349,8 @@ def _fresh_profit_exit_reason(
 
     if reversal:
         return "REVERSAL_EXIT", fresh_state, None
-    if fresh_estimate.estimated_net_pnl >= fresh_estimate.close_threshold:
-        return "FIXED_NET_PROFIT_TARGET", fresh_state, None
+    if fresh_estimate.estimated_net_pnl > D("0"):
+        return "POSITIVE_NET_PROFIT_EXIT", fresh_state, None
     if fresh_decision.action == "EXIT":
         return fresh_decision.reason, fresh_state, None
     return None, fresh_state, (
@@ -406,10 +406,10 @@ def manage_fee_aware_profit_exits(
         fee_lookup = getattr(private, "get_taker_fee_rate", None)
         try:
             fee_rate = fee_lookup(symbol) if callable(fee_lookup) else FALLBACK_TAKER_FEE_RATE
-            fee_source = "conservative-fallback"
+            fee_source = "Bybit Demo standard taker estimate 0.0006"
         except (OSError, ValueError, RuntimeError):
             fee_rate = FALLBACK_TAKER_FEE_RATE
-            fee_source = "conservative-fallback"
+            fee_source = "Bybit Demo standard taker estimate 0.0006"
         estimate = estimate_net_profit(
             position, taker_fee_rate=fee_rate,
             slippage_rate=DEFAULT_SLIPPAGE_RATE,
@@ -455,9 +455,18 @@ def manage_fee_aware_profit_exits(
         )
         if decision.reason == "PROFIT_LOCK_ARMED":
             print(f"PROFIT LOCK ARMED {symbol}: activation reached; tracking net-profit peak.")
-        fixed_target_exit = estimate.estimated_net_pnl >= estimate.close_threshold
-        exit_reason = "FIXED_NET_PROFIT_TARGET" if fixed_target_exit else decision.reason
+        fixed_target_exit = estimate.estimated_net_pnl > D("0")
+        exit_reason = "POSITIVE_NET_PROFIT_EXIT" if fixed_target_exit else decision.reason
         if not fixed_target_exit and decision.action != "EXIT":
+            print(
+                f"PROFIT EXIT HOLD {symbol}: estimated_net={estimate.estimated_net_pnl:+.5f} USDT "
+                f"is not positive after estimated entry fee, exit fee and slippage; "
+                f"gross={estimate.gross_unrealised_pnl:+.5f} "
+                f"entry_fee={estimate.estimated_entry_fee:.5f} "
+                f"exit_fee={estimate.estimated_exit_fee:.5f} "
+                f"slippage_reserve={estimate.slippage_reserve:.5f}. "
+                "No ordinary close submitted."
+            )
             continue
         print(f"{exit_reason} {symbol}: current_net={decision.current_net_profit:+.5f} "
               f"peak_net={decision.peak_net_profit:+.5f} floor={decision.exit_floor:.5f}.")
@@ -690,7 +699,24 @@ def run_position_management_cycle(
     if changed:
         persist_position_state(position_state_path, owned_directions, trailing_armed)
         persist_profit_lock_state(profit_lock_state_path, profit_lock_state)
+    unowned = [
+        item for item in positions
+        if str(item.get("symbol", "")) not in owned_directions
+    ]
+    for item in unowned:
+        symbol = str(item.get("symbol", "UNKNOWN"))
+        side = str(item.get("side", "UNKNOWN"))
+        size = str(item.get("size", "?"))
+        mark = str(item.get("markPrice", "?"))
+        entry = str(item.get("avgPrice", item.get("entryPrice", "?")))
+        gross = str(item.get("unrealisedPnl", item.get("unrealizedPnl", "?")))
+        print(
+            f"UNOWNED POSITION NOT MANAGED {symbol}: side={side} size={size} "
+            f"entry={entry} mark={mark} exchange_unrealised_pnl={gross}; "
+            "bot will not close a position it cannot prove it opened."
+        )
     if not owned_directions:
+        print("POSITION MANAGEMENT: no bot-owned live positions to manage.")
         return
     # Fetch fresh candles only for bot-owned symbols plus one liquid reference symbol.
     # limit=1 prevents a full 40-symbol scan on every position-management tick.
@@ -1338,7 +1364,7 @@ def main() -> int:
     parser.add_argument("--duration-seconds", type=int, default=0,
                         help="Entry scanning duration in seconds; 0 = continuous until Ctrl+C (open positions are drained safely)")
     parser.add_argument("--interval-seconds", type=int, default=30)
-    parser.add_argument("--position-check-interval-seconds", type=int, default=5)
+    parser.add_argument("--position-check-interval-seconds", type=int, default=2)
     parser.add_argument("--learning-report", action="store_true",
                         help="Show read-only performance breakdown from verified Demo learning journal")
     parser.add_argument("--history", action="store_true",
@@ -1494,7 +1520,7 @@ def main() -> int:
     print(f"Hard per-entry Demo notional cap: {args.max_demo_notional_usdt} USDT")
     print("Every entry includes exchange-side MarkPrice SL/TP.")
     print(f"Open-position MarkPrice/profit-lock checks: every {args.position_check_interval_seconds}s; full chart scan: every {args.interval_seconds}s.")
-    print("Profit lock: arm at max(0.02 USDT, 1 bp of notional); close on 15% peak giveback (min 0.01 USDT) when fresh estimated net PnL remains positive; confirmed reversal remains a risk exit.")
+    print("Profit exit: close on every position check when fresh estimated net PnL is strictly positive after fee/slippage reserves; no fixed 0.20 USDT floor. Profit-lock retracement and confirmed reversal remain additional exits.")
     public = BybitPublicClient()
     private = BybitDemoExecutionClient.from_env_file()
     ledger = DemoRiskLedger(args.state_file)

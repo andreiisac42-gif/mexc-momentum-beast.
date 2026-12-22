@@ -2,10 +2,13 @@ from decimal import Decimal as D
 from pathlib import Path
 import tempfile
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
 
 from mexc_beast.bybit_demo_profit_exit import estimate_net_profit, should_take_profit
 from mexc_beast.bybit_demo_runner import (
     _fresh_profit_exit_reason, manage_fee_aware_profit_exits,
+    run_position_management_cycle,
 )
 from mexc_beast.bybit_demo_profit_lock import evaluate_profit_lock
 
@@ -26,7 +29,7 @@ class FeeAwareProfitExitTests(unittest.TestCase):
         self.assertLess(estimate.estimated_net_pnl, D("0"))
         self.assertFalse(should_take_profit(estimate))
 
-    def test_closes_only_after_net_profit_clears_minimum(self):
+    def test_closes_on_any_strictly_positive_net_profit_after_costs(self):
         estimate = estimate_net_profit(
             self.position(gross="1.00", mark="101"),
             taker_fee_rate=D("0.0006"),
@@ -36,14 +39,25 @@ class FeeAwareProfitExitTests(unittest.TestCase):
         self.assertTrue(should_take_profit(estimate))
 
 
-    def test_fixed_close_threshold_is_exactly_twenty_cents_net(self):
+    def test_legacy_twenty_cent_example_has_no_fixed_floor(self):
         estimate = estimate_net_profit(
             self.position(gross="0.3608", mark="101"),
             taker_fee_rate=D("0.0006"),
         )
         self.assertIsNotNone(estimate)
-        self.assertEqual(estimate.close_threshold, D("0.20"))
+        self.assertEqual(estimate.close_threshold, D("0.00"))
         self.assertEqual(estimate.estimated_net_pnl, D("0.2000"))
+        self.assertTrue(should_take_profit(estimate))
+
+
+    def test_small_positive_net_profit_below_twenty_cents_triggers_exit(self):
+        estimate = estimate_net_profit(
+            self.position(gross="0.2709", mark="101"),
+            taker_fee_rate=D("0.0006"),
+        )
+        self.assertIsNotNone(estimate)
+        self.assertEqual(estimate.estimated_net_pnl, D("0.1101"))
+        self.assertEqual(estimate.close_threshold, D("0.00"))
         self.assertTrue(should_take_profit(estimate))
 
     def test_slippage_reserve_reduces_net_profit(self):
@@ -134,6 +148,39 @@ class FeeAwareProfitExitTests(unittest.TestCase):
         )
         self.assertEqual(reason, "REVERSAL_EXIT")
         self.assertIsNone(blocked)
+
+
+    def test_unowned_live_position_is_reported_but_never_managed(self):
+        class ReadOnlyPrivate:
+            def get_positions(self):
+                return [{
+                    "symbol": "STRKUSDT", "side": "Sell", "size": "2139",
+                    "avgPrice": "0.04679", "markPrice": "0.04676",
+                    "unrealisedPnl": "0.06417",
+                }]
+
+            def get_active_protective_orders(self):
+                return [
+                    {"symbol": "STRKUSDT", "side": "Buy", "positionIdx": 0,
+                     "stopOrderType": "StopLoss", "orderStatus": "UNTRIGGERED",
+                     "reduceOnly": True, "closeOnTrigger": True, "triggerBy": "MarkPrice",
+                     "qty": "2139", "triggerPrice": "0.04696"},
+                    {"symbol": "STRKUSDT", "side": "Buy", "positionIdx": 0,
+                     "stopOrderType": "TakeProfit", "orderStatus": "UNTRIGGERED",
+                     "reduceOnly": True, "closeOnTrigger": True, "triggerBy": "MarkPrice",
+                     "qty": "2139", "triggerPrice": "0.04617"},
+                ]
+
+        output = StringIO()
+        with tempfile.TemporaryDirectory() as directory, redirect_stdout(output):
+            run_position_management_cycle(
+                object(), ReadOnlyPrivate(), {}, set(),
+                Path(directory) / "position-state.json", {},
+                Path(directory) / "profit-lock.json", enable_orders=True,
+            )
+        self.assertIn("UNOWNED POSITION NOT MANAGED STRKUSDT", output.getvalue())
+        self.assertIn("no bot-owned live positions", output.getvalue())
+        self.assertNotIn("CLOSE SUBMITTED", output.getvalue())
 
     def test_plan_only_profit_exit_calculates_but_never_submits_close(self):
         class ReadOnlyPrivate:
