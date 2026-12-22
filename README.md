@@ -141,20 +141,18 @@ and a separate operator confirmation is given.
 ## AI research and controlled self-repair
 
 The optional AI analyst uses an OpenAI-compatible chat-completions endpoint.
-Configure `BEAST_AI_API_KEY`, `BEAST_AI_MODEL`, and optionally
-`BEAST_AI_BASE_URL` in the runtime environment. The default endpoint is
-`https://api.openai.com/v1`; the model name must be explicitly configured.
-Credentials are read from environment variables and are not written to reports.
+Configure repository Actions secrets `BEAST_AI_API_KEY` and `BEAST_AI_MODEL`; optionally set `BEAST_AI_BASE_URL` for another HTTPS OpenAI-compatible provider. The default endpoint is `https://api.openai.com/v1`; the model name must be explicitly configured. The `AI market research` workflow runs on demand and every four hours, scans fresh public Bybit Demo market data, and stores a report artifact. Credentials are read from environment variables and are not written to reports. Without these secrets the workflow stops rather than pretending an AI model is connected.
 
 - `python -m mexc_beast ai-research --research-context reports/market_context.json`
   reviews a JSON market snapshot plus verified strategy-learning statistics.
   It returns bounded, testable research proposals. It cannot emit orders,
   leverage, position sizing, or execution permissions.
-- `python -m mexc_beast ai-repair --failure-log reports/test_failures.txt`
-  asks the model for a minimal patch, applies it only in a detached temporary
-  Git worktree, runs compileall and the complete unit suite, and writes a
-  passing patch to `reports/ai_repair_candidate.patch`. It never edits the
-  active checkout, commits, merges, or deploys the patch.
+- The manual `AI repair candidate` workflow accepts a failure log, asks the
+  model for a minimal patch, applies it only in a detached temporary Git
+  worktree on an ephemeral GitHub Actions runner, runs compileall and the full
+  unit suite without passing provider credentials into test subprocesses, and
+  uploads a passing patch as a review artifact. It never edits the active
+  checkout, commits, merges, or deploys the patch.
 - Strategy experiments must pass chronological out-of-sample gates: minimum
   sample count, positive aggregate PnL, consistent profitable folds, and a
   bounded worst-fold drawdown. Even a passing candidate is review-only and
@@ -174,4 +172,5 @@ It requires repository Actions secrets `BYBIT_DEMO_API_KEY` and
 `BYBIT_DEMO_API_SECRET`. The workflow is never scheduled and never targets
 Bybit Mainnet. It can place Demo orders, so it must only be started when the
 Demo account is intended for a soak run. GitHub-hosted runtime is temporary;
-it does not replace a persistent monitored Termux process.
+it does not replace a persistent monitored Termux process. The soak workflow
+must be started manually after those two secrets have been configured.
