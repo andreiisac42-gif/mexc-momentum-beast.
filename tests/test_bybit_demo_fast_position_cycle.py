@@ -64,6 +64,23 @@ class FastPositionCycleTests(unittest.TestCase):
         scan.assert_not_called()
         manage.assert_not_called()
 
+    def test_unowned_manual_protection_fault_does_not_freeze_owned_position_management(self):
+        owned_position, owned_orders = protected_position()
+        manual_position = {
+            "symbol": "ETHUSDT", "side": "Buy", "size": "0.1",
+            "avgPrice": "2000", "positionIdx": 0,
+        }
+        private = FakePrivate([owned_position, manual_position], owned_orders)
+        with patch("mexc_beast.bybit_demo_runner.scan_bybit", return_value=()) as scan, \\
+             patch("mexc_beast.bybit_demo_runner.manage_fee_aware_profit_exits", return_value=[]) as manage:
+            run_position_management_cycle(
+                object(), private, {"BTCUSDT": "LONG"}, set(),
+                Path("position.json"), {}, Path("profit.json"), enable_orders=True,
+            )
+        scan.assert_called_once()
+        manage.assert_called_once()
+        self.assertEqual(manage.call_args.args[1], [owned_position, manual_position])
+
     def test_exchange_flat_position_clears_owned_and_profit_lock_state(self):
         private = FakePrivate([], [])
         owned = {"BTCUSDT": "LONG"}

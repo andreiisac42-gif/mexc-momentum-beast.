@@ -829,10 +829,25 @@ def run_position_management_cycle(
     positions = private.get_positions()
     active_protective = private.get_active_protective_orders()
     protection_faults = audit_position_protection(positions, active_protective)
-    if protection_faults:
-        print("FAST POSITION CHECK: protection audit failed; no managed close submitted.")
-        for fault in protection_faults:
-            print(f"UNPROTECTED POSITION: {fault}")
+
+    # An unrelated/manual position must never prevent the bot from managing
+    # its own independently protected positions. Keep the global entry gate
+    # strict in run_cycle(), but scope this fast management gate to bot-owned
+    # symbols so a manual position cannot freeze a bot-owned profit/risk exit.
+    owned_protection_faults = [
+        fault for fault in protection_faults
+        if fault.split(" ", 1)[0] in owned_directions
+    ]
+    unowned_protection_faults = [
+        fault for fault in protection_faults
+        if fault.split(" ", 1)[0] not in owned_directions
+    ]
+    for fault in unowned_protection_faults:
+        print(f"UNOWNED POSITION PROTECTION WARNING: {fault}")
+    if owned_protection_faults:
+        print("FAST POSITION CHECK: bot-owned protection audit failed; no managed close submitted.")
+        for fault in owned_protection_faults:
+            print(f"UNPROTECTED BOT-OWNED POSITION: {fault}")
         return
 
     # Reconcile bot ownership against the exchange on every position tick. This
