@@ -504,6 +504,15 @@ def _fresh_profit_exit_reason(
         )
     return "POSITIVE_NET_PROFIT_EXIT", fresh_state, None
 
+def _classify_profit_exit_reason(*, reversal_exit: bool, decision) -> str:
+    """Keep verified exit-reason statistics aligned with the actual exit trigger."""
+    if reversal_exit:
+        return "CONFIRMED_REVERSAL_EXIT"
+    if getattr(decision, "action", None) == "EXIT" and getattr(decision, "reason", None) == "PROFIT_RETRACEMENT":
+        return "PROFIT_RETRACEMENT"
+    return "POSITIVE_NET_PROFIT_EXIT"
+
+
 def manage_fee_aware_profit_exits(
     private: BybitDemoExecutionClient,
     positions: list[dict],
@@ -610,9 +619,8 @@ def manage_fee_aware_profit_exits(
             print(f"PROFIT LOCK ARMED {symbol}: activation reached; tracking net-profit peak.")
         reversal_exit = reversal and decision.action == "EXIT"
         fixed_target_exit = estimate.estimated_net_pnl > D("0")
-        exit_reason = (
-            "CONFIRMED_REVERSAL_EXIT" if reversal_exit
-            else "POSITIVE_NET_PROFIT_EXIT"
+        exit_reason = _classify_profit_exit_reason(
+            reversal_exit=reversal_exit, decision=decision,
         )
         if not (reversal_exit or fixed_target_exit):
             print(
