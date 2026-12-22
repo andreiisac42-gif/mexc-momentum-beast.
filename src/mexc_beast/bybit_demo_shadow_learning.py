@@ -206,7 +206,8 @@ def resolve_shadow_candidates(
         for stamp, high, low, close in parsed:
             # Candles are one-minute bars; only score fully closed bars, and
             # never use bars that begin after the hypothetical expiry.
-            if (stamp <= row["created_at_ms"] or stamp > row["expires_at_ms"]
+            if (stamp <= row["created_at_ms"]
+                    or stamp + 60_000 > row["expires_at_ms"]
                     or stamp + 60_000 > int(now_ms)):
                 continue
             stop_hit = low <= stop if direction == "LONG" else high >= stop
