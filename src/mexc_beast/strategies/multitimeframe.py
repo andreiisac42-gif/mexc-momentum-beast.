@@ -231,12 +231,15 @@ def evaluate_momentum(
     allow_three_timeframe_alignment: bool = False,
     allow_strong_min1_pullback: bool = False,
     allow_majority_countertrend: bool = False,
+    allow_balanced_timeframe_exploration: bool = False,
 ) -> MomentumEvaluation:
     """Score a closed-candle-only LONG/SHORT setup across four timeframes.
 
     By default all four intervals must agree. The Bybit Demo entry profile may
     accept a weak Min1 pullback only when Min5, Min15 and Min60 all agree.
-    A strong Min1 counter-move or any higher-timeframe disagreement remains a veto.
+    The Bybit Demo exploration profile may also test a balanced 2:2 split,
+    but only with full Min1 chart alignment, sufficient volume, and no strong
+    opposing regime unless a directional breakout is present.
     Incomplete current candles are never used.
     This is a research signal, not an order instruction or profitability claim.
     """
@@ -290,6 +293,12 @@ def evaluate_momentum(
             for direction in directions
         }
         selected_direction = max(counts, key=counts.get)
+        if (allow_balanced_timeframe_exploration
+                and counts.get("LONG", 0) == 2 and counts.get("SHORT", 0) == 2):
+            # In the Demo exploration profile, use the fastest closed timeframe
+            # as the provisional side for a 2:2 split; independent Min1 chart
+            # alignment and relative volume must confirm it below.
+            selected_direction = measurements[0].direction
         dissenting = [item for item in measurements if item.direction != selected_direction]
         # Standard profile accepts only the established Min1 pullback path.
         # The Bybit Demo profile may additionally test a dedicated countertrend
@@ -307,11 +316,17 @@ def evaluate_momentum(
             and len(dissenting) == 1
             and dissenting[0].interval == "Min60"
         )
+        balanced_exploration = (
+            allow_balanced_timeframe_exploration
+            and counts.get("LONG", 0) == 2
+            and counts.get("SHORT", 0) == 2
+        )
         if not (
-            allow_three_timeframe_alignment
-            and counts[selected_direction] == 3
-            and len(dissenting) == 1
-            and (acceptable_min1_pullback or lower_timeframe_majority)
+            (allow_three_timeframe_alignment
+             and counts[selected_direction] == 3
+             and len(dissenting) == 1
+             and (acceptable_min1_pullback or lower_timeframe_majority))
+            or balanced_exploration
         ):
             divergence_detail = ";".join(
                 f"{item.interval}={item.direction}:{item.percent_return:+.4f}%"
@@ -381,6 +396,18 @@ def evaluate_momentum(
         and measurements[2].direction == selected_direction
         and measurements[3].direction != selected_direction
     )
+    balanced_timeframe_exploration = (
+        allow_balanced_timeframe_exploration
+        and len(directions) > 1
+        and sum(1 for item in measurements if item.direction == "LONG") == 2
+        and sum(1 for item in measurements if item.direction == "SHORT") == 2
+    )
+    balanced_exploration_confirmed = (
+        balanced_timeframe_exploration
+        and chart_alignment == 3
+        and volume_ratio >= Decimal("1.0")
+        and (regime_confidence < Decimal("0.70") or breakout_in_direction)
+    )
     # Countertrend entries are a separate, deliberately narrow Demo playbook:
     # all three lower frames must agree, the Min1 chart must fully align,
     # volume must expand, and price must break local structure.
@@ -396,6 +423,7 @@ def evaluate_momentum(
         and regime_confidence >= Decimal("0.70")
         and not breakout_in_direction
         and not countertrend_confirmed
+        and not balanced_exploration_confirmed
     ):
         return MomentumEvaluation(None, ("STRONG_HIGHER_TIMEFRAME_TREND_OPPOSES_SIGNAL",))
 
@@ -409,7 +437,7 @@ def evaluate_momentum(
         and measurements[0].strong
     )
     minimum_chart_alignment = (
-        3 if majority_countertrend else
+        3 if (majority_countertrend or balanced_timeframe_exploration) else
         2 if strong_min1_pullback else
         1 if allow_three_timeframe_alignment else 2
     )
@@ -417,16 +445,22 @@ def evaluate_momentum(
         return MomentumEvaluation(None, ("CHART_CONTEXT_CONFLICT",))
     if majority_countertrend and not countertrend_confirmed:
         return MomentumEvaluation(None, ("COUNTERTREND_CONFIRMATION_REQUIRED",))
+    if balanced_timeframe_exploration and not balanced_exploration_confirmed:
+        return MomentumEvaluation(None, ("BALANCED_EXPLORATION_CONFIRMATION_REQUIRED",))
 
     # Quality points combine independent evidence. The old 60+20+15 formula
     # could award 95 while chart confirmation contributed nothing; that was
     # deterministic scoring, not a calibrated win probability.
     score = 50
     reasons = (["ALL_TIMEFRAMES_ALIGNED"] if aligned_count == 4
+               else ["TWO_OF_FOUR_TIMEFRAMES_ALIGNED"] if balanced_timeframe_exploration
                else ["THREE_OF_FOUR_TIMEFRAMES_ALIGNED"])
     if majority_countertrend:
         reasons.append("THREE_LOWER_TIMEFRAMES_COUNTERTREND")
         reasons.append("MIN60_OPPOSITION_ACCEPTED_WITH_CONFIRMATION")
+    if balanced_timeframe_exploration:
+        reasons.append("BALANCED_TIMEFRAME_EXPLORATION")
+        reasons.append("MIN1_CHART_AND_VOLUME_CONFIRMATION")
     if aligned_count == 4:
         score += 15
     elif measurements[0].direction != selected_direction:

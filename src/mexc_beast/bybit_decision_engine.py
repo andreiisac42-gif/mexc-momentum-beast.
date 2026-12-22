@@ -90,35 +90,17 @@ def build_bybit_decision(
     )
     if (regime_bias in {"LONG", "SHORT"}
             and regime_bias != signal.direction
-            and row.regime_confidence >= Decimal("0.60")
+            and row.regime_confidence >= Decimal("0.70")
             and not breakout_in_direction):
         return BybitDecision(
             row.symbol, "NO_TRADE", "HIGHER_TIMEFRAME_REGIME_OPPOSES_SIGNAL", None
         )
 
-    # Do not chase a move that is already statistically stretched. The
-    # scanner's score can remain high during late momentum bursts; require both
-    # RSI and Stochastic to confirm exhaustion before rejecting the direction.
-    indicator_values = {}
-    for item in diagnostics:
-        if "=" not in item:
-            continue
-        name, raw = item.split("=", 1)
-        if name in {"RSI14", "STOCH14"}:
-            try:
-                value = Decimal(raw)
-            except Exception:
-                return BybitDecision(row.symbol, "NO_TRADE", "INDICATOR_CONTEXT_INVALID", None)
-            if not value.is_finite() or not ZERO <= value <= Decimal("100"):
-                return BybitDecision(row.symbol, "NO_TRADE", "INDICATOR_CONTEXT_INVALID", None)
-            indicator_values[name] = value
-    rsi = indicator_values.get("RSI14")
-    stochastic = indicator_values.get("STOCH14")
-    if rsi is not None and stochastic is not None:
-        if signal.direction == "LONG" and rsi >= Decimal("80") and stochastic >= Decimal("85"):
-            return BybitDecision(row.symbol, "NO_TRADE", "LONG_OVERBOUGHT_EXTENSION", None)
-        if signal.direction == "SHORT" and rsi <= Decimal("30") and stochastic <= Decimal("25"):
-            return BybitDecision(row.symbol, "NO_TRADE", "SHORT_OVERSOLD_EXTENSION", None)
+    # Oscillator extremes are passed to the strategy router as context.
+    # They are not a universal veto: the Demo learner must be able to observe
+    # both continuation and reversal outcomes in its labelled trade journal.
+    # Strategy selection and the cost/risk planner still decide whether a plan
+    # is valid; hard market-data and exposure checks remain unchanged.
 
     strategy = choose_strategy(row)
     if strategy is None:
