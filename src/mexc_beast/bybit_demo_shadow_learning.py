@@ -165,7 +165,10 @@ def resolve_shadow_candidates(
     for candle in candles:
         def field(name):
             return getattr(candle, name) if hasattr(candle, name) else candle[name]
-        stamp = int(field("timestamp_ms"))
+        raw_stamp = getattr(candle, "timestamp_ms", None)
+        if raw_stamp is None:
+            raw_stamp = field("timestamp") * 1000 if hasattr(candle, "timestamp") else field("timestamp_ms")
+        stamp = int(raw_stamp)
         high, low, close = (_decimal(field(name), name) for name in ("high", "low", "close"))
         if stamp <= 0 or min(high, low, close) <= 0 or high < low:
             raise ValueError("Invalid shadow candle")
