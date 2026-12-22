@@ -177,6 +177,19 @@ def choose_strategy(row) -> StrategyChoice | None:
             ))
 
     if not candidates:
+        # Preserve a transparent baseline playbook when the validated four-timeframe
+        # scanner has already produced a strong signal but richer diagnostics are
+        # unavailable. This is not a fallback around stale/invalid market data:
+        # the scanner itself must have emitted a qualified signal.
+        base_score = int(getattr(signal, "score", 0) or 0)
+        chart_alignment = int(getattr(row, "chart_alignment", 0) or 0)
+        if base_score >= 75 and chart_alignment >= 2 and volume >= D("1.5"):
+            candidates.append(StrategyChoice(
+                "MULTITIMEFRAME_MOMENTUM", direction, min(80, base_score),
+                D(min(80, base_score)) / D("100"), D("1.5"), D("1.8"),
+                ("VALIDATED_MULTITIMEFRAME_SIGNAL", "BASELINE_PLAYBOOK"),
+            ))
+    if not candidates:
         return None
     # Highest score wins. Stable tie-break keeps strategy selection reproducible.
     selected = sorted(candidates, key=lambda item: (-item.score, item.name))[0]
