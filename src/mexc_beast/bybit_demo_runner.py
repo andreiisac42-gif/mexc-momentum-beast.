@@ -1051,8 +1051,14 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
     )
     # Risk is fixed below the hard ceiling; losses never trigger risk increases.
     config = replace(DEMO_RISK_CONFIG, recovery_multiplier=D("1"))
-    print("POSITION RISK: base 0.15% per trade; max leverage 20x; max 5 positions; "
-          "aggregate gross exposure <= 1.0x USDT equity; no martingale.")
+    print(
+        f"POSITION RISK: base {config.risk_per_trade * D('100'):.2f}% per trade; "
+        f"configured max leverage {config.max_leverage}x (learning/instrument capped); "
+        f"max {config.max_open_positions} positions; "
+        f"aggregate gross exposure <= {config.max_total_notional_equity_fraction:.2f}x USDT equity; "
+        f"daily loss stop {MAX_DAILY_LOSS_PCT:.1f}%; drawdown stop {config.max_drawdown_pct:.1f}%; "
+        "no martingale."
+    )
     session_start = ledger.session_start_equity or usdt_equity
     session_pnl = usdt_equity - session_start
     session_pct = session_pnl / session_start * D("100")
@@ -1063,7 +1069,7 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
         f"USDT equity={wallet['usdt_equity']} USDT "
         f"wallet={wallet['usdt_wallet_balance']} USDT "
         f"unrealised_pnl={wallet['usdt_unrealised_pnl']} USDT | "
-        f"positions={len(positions)} daily_loss={daily_loss:.3f}% (no daily stop) "
+        f"positions={len(positions)} daily_loss={daily_loss:.3f}% (stop={MAX_DAILY_LOSS_PCT:.1f}%) "
         f"drawdown={drawdown:.3f}% "
         f"session_pnl={session_pnl:+.4f} USDT ({session_pct:+.3f}%)"
     )
