@@ -1655,6 +1655,37 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
                 f"{learning_profile['reason']}; entry blocked for "
                 f"{learning_profile.get('cooldown_minutes') or 'unknown'} minutes."
             )
+            # A cooldown rejects execution, not observation. Build the same
+            # bounded hypothetical setup and follow it in the shadow journal.
+            cooldown_decision = build_bybit_decision(
+                row, instrument, equity=usdt_equity,
+                available_balance=usdt_available,
+                open_positions=reserved_slots + opened,
+                total_open_notional=total_open_notional,
+                daily_loss_pct=daily_loss, drawdown_pct=drawdown,
+                risk_limit_tiers=risk_tiers,
+                existing_symbol_notional=existing_symbol_notional,
+                max_notional_override=max_demo_notional_usdt,
+                config=candidate_config,
+            )
+            cooldown_plan = cooldown_decision.plan
+            if (cooldown_plan is not None and cooldown_plan.entry_price is not None
+                    and cooldown_plan.stop_loss is not None
+                    and cooldown_plan.take_profit is not None):
+                try:
+                    record_shadow_candidate(
+                        DEFAULT_SHADOW_STATE, symbol=row.symbol,
+                        direction=str(row.signal.direction).upper(),
+                        strategy_name=cooldown_decision.strategy_name or "UNCLASSIFIED",
+                        entry_price=str(cooldown_plan.entry_price),
+                        stop_loss=str(cooldown_plan.stop_loss),
+                        take_profit=str(cooldown_plan.take_profit),
+                        created_at_ms=int(time.time() * 1000),
+                        rejection_reason=learning_profile["reason"],
+                        features=_strategy_features(row),
+                    )
+                except (OSError, ValueError, TypeError, ArithmeticError) as exc:
+                    print(f"SHADOW CANDIDATE ERROR {row.symbol}: {exc}")
             continue
         print(
             f"LEARNING RISK {row.symbol} {str(row.signal.direction).upper()}: "
