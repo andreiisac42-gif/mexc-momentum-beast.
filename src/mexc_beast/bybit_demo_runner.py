@@ -1085,7 +1085,11 @@ def reconcile_flat_strategy_context(
                 or opened_at <= 0):
             raise ValueError(f"Invalid saved entry identity for {symbol}")
         expected_close_side = "Sell" if context["direction"] == "LONG" else "Buy"
-        history = private.get_closed_pnl_history(symbol=symbol, limit=50)
+        try:
+            history = private.get_closed_pnl_history(symbol=symbol, limit=50)
+        except (OSError, ValueError, RuntimeError, TypeError) as exc:
+            print(f"ONLINE LEARNING PENDING {symbol}: closed-PnL history unavailable: {exc}")
+            continue
         matches = []
         tolerance = max(entry_price * D("0.000001"), D("0.00000001"))
         for row in history:
@@ -1115,24 +1119,28 @@ def reconcile_flat_strategy_context(
         total_closed = sum((item["quantity"] for item in unique.values()), D("0"))
         if total_closed < entry_quantity - max(entry_quantity * D("0.005"), D("0.00000001")):
             continue
-        for item in sorted(unique.values(), key=lambda value: value["updated_time"]):
-            record_verified_outcome(
-                learning_path, symbol=symbol, direction=context["direction"],
-                quantity=str(item["quantity"]), entry_price=str(item["entry_price"]),
-                exit_price=str(item["exit_price"]), updated_time=str(item["updated_time"]),
-                closed_pnl=str(item["closed_pnl"]),
-                exit_reason="EXCHANGE_REPORTED_PROTECTIVE_OR_EXTERNAL_CLOSE",
-                close_order_id=item["order_id"],
-            )
-            record_verified_strategy_outcome(
-                model_path,
-                trade_id=verified_trade_id(item["order_id"], symbol),
-                strategy_name=context["strategy_name"],
-                features=context["features"],
-                closed_pnl=str(item["closed_pnl"]),
-                entry_notional=str(item["quantity"] * item["entry_price"]),
-            )
-            learned += 1
+        try:
+            for item in sorted(unique.values(), key=lambda value: value["updated_time"]):
+                record_verified_outcome(
+                    learning_path, symbol=symbol, direction=context["direction"],
+                    quantity=str(item["quantity"]), entry_price=str(item["entry_price"]),
+                    exit_price=str(item["exit_price"]), updated_time=str(item["updated_time"]),
+                    closed_pnl=str(item["closed_pnl"]),
+                    exit_reason="EXCHANGE_REPORTED_PROTECTIVE_OR_EXTERNAL_CLOSE",
+                    close_order_id=item["order_id"],
+                )
+                record_verified_strategy_outcome(
+                    model_path,
+                    trade_id=verified_trade_id(item["order_id"], symbol),
+                    strategy_name=context["strategy_name"],
+                    features=context["features"],
+                    closed_pnl=str(item["closed_pnl"]),
+                    entry_notional=str(item["quantity"] * item["entry_price"]),
+                )
+                learned += 1
+        except (OSError, ValueError, RuntimeError, TypeError, ArithmeticError) as exc:
+            print(f"ONLINE LEARNING PENDING {symbol}: outcome persistence failed: {exc}")
+            continue
         contexts.pop(symbol, None)
     return learned
 
