@@ -4,7 +4,10 @@ import tempfile
 import unittest
 
 from mexc_beast.bybit_demo_profit_exit import estimate_net_profit, should_take_profit
-from mexc_beast.bybit_demo_runner import manage_fee_aware_profit_exits
+from mexc_beast.bybit_demo_runner import (
+    _fresh_profit_exit_reason, manage_fee_aware_profit_exits,
+)
+from mexc_beast.bybit_demo_profit_lock import evaluate_profit_lock
 
 
 class FeeAwareProfitExitTests(unittest.TestCase):
@@ -95,6 +98,42 @@ class FeeAwareProfitExitTests(unittest.TestCase):
         estimate = estimate_net_profit(position, taker_fee_rate=D("0.0006"))
         self.assertIsNotNone(estimate)
         self.assertEqual(estimate.gross_unrealised_pnl, D("1.00"))
+
+    def test_fresh_profit_collapse_cancels_stale_fixed_target_exit(self):
+        stale_position = self.position(gross="1.70", mark="100", size="10", entry="100")
+        stale_estimate = estimate_net_profit(
+            stale_position, taker_fee_rate=D("0.0006"),
+        )
+        self.assertIsNotNone(stale_estimate)
+        self.assertGreaterEqual(stale_estimate.estimated_net_pnl, D("0.20"))
+        lock_record, stale_decision = evaluate_profit_lock(
+            None,
+            current_net_profit=stale_estimate.estimated_net_pnl,
+            notional_usdt=D("1000"),
+        )
+        self.assertEqual(stale_decision.action, "HOLD")
+
+        fresh_position = self.position(gross="1.50", mark="100", size="10", entry="100")
+        reason, updated_lock, blocked = _fresh_profit_exit_reason(
+            fresh_position,
+            fee_rate=D("0.0006"),
+            lock_record=lock_record,
+            reversal=False,
+        )
+        self.assertIsNone(reason)
+        self.assertIsNotNone(updated_lock)
+        self.assertIn("profit exit condition no longer holds", blocked)
+
+    def test_fresh_negative_pnl_still_allows_confirmed_reversal_exit(self):
+        fresh_position = self.position(gross="-0.20", mark="99.98", size="10", entry="100")
+        reason, _, blocked = _fresh_profit_exit_reason(
+            fresh_position,
+            fee_rate=D("0.0006"),
+            lock_record=None,
+            reversal=True,
+        )
+        self.assertEqual(reason, "REVERSAL_EXIT")
+        self.assertIsNone(blocked)
 
     def test_plan_only_profit_exit_calculates_but_never_submits_close(self):
         class ReadOnlyPrivate:
