@@ -72,7 +72,9 @@ def load_strategy_context(path: Path) -> dict[str, dict]:
         return {}
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        contexts = data.get("positions") if isinstance(data, dict) else None
+        if not isinstance(data, dict):
+            raise ValueError("Malformed strategy-context root")
+        contexts = data.get("positions")
         if data.get("schema_version") != 1 or not isinstance(contexts, dict):
             raise ValueError("Unsupported strategy-context schema")
         allowed = {
@@ -204,6 +206,13 @@ def load_pending_entry_state(path: Path) -> dict[str, dict[str, str]]:
                     or not isinstance(record.get("order_link_id"), str)
                     or not record["order_link_id"].startswith("beast-")):
                 raise ValueError("Invalid pending-entry record")
+            if "strategy_name" in record or "features" in record:
+                if (record.get("strategy_name") not in {
+                        "TREND_FOLLOWING", "BREAKOUT", "PULLBACK_CONTINUATION",
+                        "MEAN_REVERSION", "MULTITIMEFRAME_MOMENTUM",
+                    } or not isinstance(record.get("features"), dict)):
+                    raise ValueError("Invalid pending-entry strategy context")
+                _strategy_features_from_mapping(record["features"])
         return {key: dict(value) for key, value in entries.items()}
     except (OSError, ValueError, TypeError, KeyError) as exc:
         raise ValueError("Pending Demo entry state is corrupt; refusing new entries") from exc
@@ -218,6 +227,13 @@ def persist_pending_entry_state(path: Path, entries: dict[str, dict[str, str]]) 
                 or not isinstance(record.get("order_link_id"), str)
                 or not record["order_link_id"].startswith("beast-")):
             raise ValueError("Invalid pending-entry state")
+        if "strategy_name" in record or "features" in record:
+            if (record.get("strategy_name") not in {
+                    "TREND_FOLLOWING", "BREAKOUT", "PULLBACK_CONTINUATION",
+                    "MEAN_REVERSION", "MULTITIMEFRAME_MOMENTUM",
+                } or not isinstance(record.get("features"), dict)):
+                raise ValueError("Invalid pending-entry strategy context")
+            _strategy_features_from_mapping(record["features"])
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = json.dumps({"schema_version": 1, "pending_entries": entries}, sort_keys=True)
     fd, temp_name = tempfile.mkstemp(prefix=path.name + ".", dir=str(path.parent))
@@ -1076,6 +1092,13 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
             }
             if filled_qty > 0:
                 owned_directions[pending_symbol] = intent["direction"]
+                if intent.get("strategy_name") and intent.get("features"):
+                    strategy_context[pending_symbol] = {
+                        "strategy_name": intent["strategy_name"],
+                        "direction": intent["direction"],
+                        "features": _strategy_features_from_mapping(intent["features"]),
+                    }
+                    persist_strategy_context(strategy_context_path, strategy_context)
                 persist_position_state(position_state_path, owned_directions, trailing_armed)
                 live = [p for p in positions if str(p.get("symbol", "")) == pending_symbol]
                 # Position-list and order-history endpoints can briefly disagree.
@@ -1407,8 +1430,11 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
             order_link_id = "beast-" + hashlib.sha256(
                 f"{row.symbol}:{plan.direction}:{int(time.time_ns())}".encode("utf-8")
             ).hexdigest()[:24]
+            entry_features = _strategy_features(row)
             pending_entries[row.symbol] = {
                 "direction": plan.direction, "order_link_id": order_link_id,
+                "strategy_name": decision.strategy_name,
+                "features": entry_features,
             }
             # Save the unique link before POST so a lost response is reconcilable.
             persist_pending_entry_state(pending_entry_state_path, pending_entries)
@@ -1453,7 +1479,7 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
                 strategy_context[row.symbol] = {
                     "strategy_name": decision.strategy_name,
                     "direction": plan.direction,
-                    "features": _strategy_features(row),
+                    "features": entry_features,
                 }
                 persist_position_state(position_state_path, owned_directions, trailing_armed)
                 persist_strategy_context(strategy_context_path, strategy_context)
