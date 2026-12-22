@@ -525,6 +525,8 @@ def run_strategy_report(args) -> int:
     return 0
 
 def run_strategy_optimize(args) -> int:
+    if not 2 <= args.replay_folds <= 10 or args.minimum_replay_trades < 1:
+        raise ValueError("replay folds must be 2-10 and minimum trades must be positive")
     source = Path(args.replay_data)
     if source.stat().st_size > 25_000_000:
         raise ValueError("Historical replay dataset exceeds 25 MB")
@@ -738,7 +740,7 @@ def main() -> int:
                 item["synchronized"] and item["fresh"]
                 for item in stats.summary()["books"].values()
             ) else 1
-    except (MexcPublicAPIError, MexcStreamError, OSError, ValueError, RuntimeError) as exc:
+    except (MexcPublicAPIError, MexcStreamError, OSError, ValueError, RuntimeError, KeyError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
     return 0
