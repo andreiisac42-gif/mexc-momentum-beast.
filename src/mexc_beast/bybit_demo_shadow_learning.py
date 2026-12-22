@@ -204,7 +204,10 @@ def resolve_shadow_candidates(
         direction = row["direction"]
         outcome = None
         for stamp, high, low, close in parsed:
-            if stamp <= row["created_at_ms"] or stamp > min(int(now_ms), row["expires_at_ms"]):
+            # Candles are one-minute bars; only score fully closed bars, and
+            # never use bars that begin after the hypothetical expiry.
+            if (stamp <= row["created_at_ms"] or stamp > row["expires_at_ms"]
+                    or stamp + 60_000 > int(now_ms)):
                 continue
             stop_hit = low <= stop if direction == "LONG" else high >= stop
             target_hit = high >= target if direction == "LONG" else low <= target
@@ -215,10 +218,16 @@ def resolve_shadow_candidates(
                 outcome = ("TAKE_PROFIT", target, stamp)
                 break
         if outcome is None and int(now_ms) >= row["expires_at_ms"]:
-            eligible = [item for item in parsed
-                        if row["created_at_ms"] < item[0] <= row["expires_at_ms"]]
-            if eligible and eligible[-1][0] >= row["expires_at_ms"]:
-                stamp, _, _, close = eligible[-1]
+            # Use the first fully closed one-minute candle whose close is
+            # strictly after expiry (the candle spanning expiry, or next bar).
+            eligible = [
+                item for item in parsed
+                if (row["created_at_ms"] < item[0]
+                    and item[0] + 60_000 <= int(now_ms)
+                    and item[0] + 60_000 > row["expires_at_ms"])
+            ]
+            if eligible:
+                stamp, _, _, close = eligible[0]
                 outcome = ("TIMEOUT", close, stamp)
         if outcome is None:
             pending += 1
