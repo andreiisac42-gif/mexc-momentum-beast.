@@ -368,7 +368,6 @@ DEMO_RISK_CONFIG = DemoRiskConfig(
     minimum_score=75,
     max_open_positions=10,
     max_total_notional_equity_fraction=D("2.0"),
-    max_drawdown_pct=D("5"),
 )
 def audit_position_protection(positions: list[dict], protective_orders: list[dict]) -> list[str]:
     """Return fail-closed diagnostics for live positions lacking full MarkPrice TP/SL."""
@@ -1498,7 +1497,7 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
         f"configured max leverage {config.max_leverage}x (learning/instrument capped); "
         f"max {config.max_open_positions} positions; "
         f"aggregate gross exposure <= {config.max_total_notional_equity_fraction:.2f}x USDT equity; "
-        f"daily loss is monitored but does not stop Demo entries; drawdown stop {config.max_drawdown_pct:.1f}%; "
+        "daily loss and account drawdown are monitored but do not stop Demo entries; "
         "no martingale."
     )
     session_start = ledger.session_start_equity or usdt_equity
@@ -1515,14 +1514,6 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
         f"drawdown={drawdown:.3f}% "
         f"session_pnl={session_pnl:+.4f} USDT ({session_pct:+.3f}%)"
     )
-
-    # Daily PnL is measured for learning/diagnostics only: there is no UTC-day
-    # entry shutdown. The separate account drawdown guard remains active as a
-    # catastrophic circuit breaker; scanning and shadow learning continue.
-    account_entry_stop_reason = None
-    if drawdown >= config.max_drawdown_pct:
-        account_entry_stop_reason = "DRAWDOWN_STOP"
-        print("DRAWDOWN STOP: new entries disabled; scanning/learning and position management continue.")
 
     # Existing hedge-mode positions are not guessed around: require one-way mode.
     if any(int(p.get("positionIdx", 0)) != 0 for p in positions):
@@ -1651,7 +1642,7 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
                 open_positions=reserved_slots + opened,
                 total_open_notional=total_open_notional,
                 daily_loss_pct=daily_loss,
-                drawdown_pct=(D("0") if account_entry_stop_reason else drawdown),
+                drawdown_pct=drawdown,
                 risk_limit_tiers=risk_tiers,
                 existing_symbol_notional=existing_symbol_notional,
                 max_notional_override=max_demo_notional_usdt,
@@ -1695,8 +1686,6 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
             open_positions=reserved_slots + opened,
             total_open_notional=total_open_notional,
             daily_loss_pct=daily_loss,
-            # During an account-level entry stop, build a hypothetical setup
-            # only; the explicit stop branch below guarantees no order is sent.
             drawdown_pct=(D("0") if account_entry_stop_reason else drawdown),
             risk_limit_tiers=risk_tiers,
             existing_symbol_notional=existing_symbol_notional,
@@ -1785,25 +1774,6 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
               f"price_risk={plan.price_risk_usdt} "
               f"fee_slippage_reserve={plan.cost_reserve_usdt} "
               f"SL={plan.stop_loss} TP={plan.take_profit}")
-        if account_entry_stop_reason:
-            try:
-                shadow = record_shadow_candidate(
-                    DEFAULT_SHADOW_STATE, symbol=row.symbol,
-                    direction=str(row.signal.direction).upper(),
-                    strategy_name=decision.strategy_name or "UNCLASSIFIED",
-                    entry_price=str(plan.entry_price),
-                    stop_loss=str(plan.stop_loss),
-                    take_profit=str(plan.take_profit),
-                    created_at_ms=int(time.time() * 1000),
-                    rejection_reason=account_entry_stop_reason,
-                    features=_strategy_features(row),
-                )
-                if shadow["recorded"]:
-                    print(f"SHADOW CANDIDATE {row.symbol}: {account_entry_stop_reason}; "
-                          "new order intentionally blocked.")
-            except (OSError, ValueError, TypeError, ArithmeticError) as exc:
-                print(f"SHADOW CANDIDATE ERROR {row.symbol}: {exc}")
-            continue
         if not enable_orders:
             try:
                 shadow = record_shadow_candidate(
@@ -2147,7 +2117,7 @@ def main() -> int:
     print("Orders: ENABLED (Demo only)" if enabled else "Orders: DISABLED (plan-only)")
     print("Adaptive leverage: 0x / 10x / 15x / 20x / 30x / 50x / 80x / 100x, capped per contract")
     print("AGGRESSIVE DEMO RISK: 0.25% per trade; adaptive leverage up to 100x/instrument cap; max 10 positions; gross exposure <=2.0x equity; "
-          "no daily loss stop; drawdown stop 5%; no martingale")
+          "no daily loss or account drawdown entry stop; no martingale")
     print("Maximum Demo entry attempts: UNLIMITED" if args.max_demo_orders == 0 else f"Maximum Demo entry attempts for this run: {args.max_demo_orders}")
     print("Runtime: CONTINUOUS until Ctrl+C" if args.duration_seconds == 0 else f"Entry window: {args.duration_seconds} seconds")
     print(f"Hard per-entry Demo notional cap: {args.max_demo_notional_usdt} USDT")
