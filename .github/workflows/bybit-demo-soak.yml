@@ -1,0 +1,54 @@
+name: Bybit Demo long soak
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  demo-soak:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      BYBIT_DEMO_API_KEY: ${{ secrets.BYBIT_DEMO_API_KEY }}
+      BYBIT_DEMO_API_SECRET: ${{ secrets.BYBIT_DEMO_API_SECRET }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install project
+        run: python -m pip install -e .
+      - name: Prepare restricted Demo credentials file
+        shell: bash
+        run: |
+          test -n "$BYBIT_DEMO_API_KEY"
+          test -n "$BYBIT_DEMO_API_SECRET"
+          mkdir -p "$HOME/.config/mexc-momentum-beast"
+          chmod 700 "$HOME/.config/mexc-momentum-beast"
+          umask 077
+          printf 'BYBIT_DEMO_API_KEY=%s\nBYBIT_DEMO_API_SECRET=%s\n' "$BYBIT_DEMO_API_KEY" "$BYBIT_DEMO_API_SECRET" > "$HOME/.config/mexc-momentum-beast/.env"
+          chmod 600 "$HOME/.config/mexc-momentum-beast/.env"
+      - name: Run three-hour Bybit Demo soak
+        shell: bash
+        run: |
+          set -o pipefail
+          python -m mexc_beast.bybit_demo_runner \
+            --enable-demo-orders \
+            --confirm-demo-only \
+            --max-demo-orders 10 \
+            --max-demo-notional-usdt 1000 \
+            --duration-seconds 10800 \
+            --interval-seconds 30 \
+            --position-check-interval-seconds 1 2>&1 | tee bybit-demo-soak.log
+      - name: Upload soak evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bybit-demo-soak-${{ github.run_id }}
+          path: |
+            bybit-demo-soak.log
+            reports/
+          if-no-files-found: warn
+          retention-days: 14

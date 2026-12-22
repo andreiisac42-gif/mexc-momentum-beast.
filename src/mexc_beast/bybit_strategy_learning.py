@@ -1,0 +1,282 @@
+"""Small, dependency-free online learner for verified Bybit Demo strategy outcomes.
+
+The model is deliberately conservative: it learns only from exchange-verified
+closed trades, uses a fixed feature schema, persists atomically, and can only
+adjust strategy ranking by a bounded number of points. It never changes risk,
+leverage, position size, or execution permissions.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import os
+import tempfile
+from pathlib import Path
+from typing import Any, Mapping
+
+DEFAULT_STRATEGY_MODEL = Path("reports/bybit_strategy_model.json")
+STRATEGIES = {
+    "TREND_FOLLOWING",
+    "BREAKOUT",
+    "PULLBACK_CONTINUATION",
+    "MEAN_REVERSION",
+    "MULTITIMEFRAME_MOMENTUM",
+}
+FEATURE_KEYS = (
+    "signal_score",
+    "regime_confidence",
+    "volume_ratio",
+    "spread_bps",
+    "atr_pct",
+    "chart_alignment",
+)
+MAX_ROWS = 1000
+LEARNING_RATE = 0.12
+L2 = 0.002
+
+
+def _features(values: Mapping[str, Any]) -> list[float]:
+    if not isinstance(values, Mapping):
+        raise ValueError("Strategy learning features must be a mapping")
+    limits = {
+        "signal_score": (0.0, 100.0),
+        "regime_confidence": (0.0, 1.0),
+        "volume_ratio": (0.0, 5.0),
+        "spread_bps": (0.0, 50.0),
+        "atr_pct": (0.0, 5.0),
+        "chart_alignment": (0.0, 3.0),
+    }
+    result = []
+    for key in FEATURE_KEYS:
+        try:
+            value = float(values.get(key, 0.0))
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError(f"Invalid strategy learning feature: {key}") from exc
+        low, high = limits[key]
+        if not math.isfinite(value) or value < low or value > high:
+            raise ValueError(f"Out-of-range strategy learning feature: {key}")
+        result.append(value / high if high else 0.0)
+    return result
+
+
+def _sigmoid(value: float) -> float:
+    value = max(-30.0, min(30.0, value))
+    return 1.0 / (1.0 + math.exp(-value))
+
+
+def _empty() -> dict[str, Any]:
+    return {"schema_version": 1, "models": {}, "seen_trade_ids": []}
+
+
+def _load(path: Path) -> dict[str, Any]:
+    if not path.exists():
+        return _empty()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict) or data.get("schema_version") != 1:
+            raise ValueError("Unsupported strategy-model schema")
+        models = data.get("models")
+        seen = data.get("seen_trade_ids")
+        if not isinstance(models, dict) or not isinstance(seen, list):
+            raise ValueError("Malformed strategy-model state")
+        if (len(seen) > MAX_ROWS
+                or any(not isinstance(x, str) or not x or len(x) > 200 for x in seen)
+                or len(set(seen)) != len(seen)):
+            raise ValueError("Invalid strategy-model idempotency journal")
+        for name, model in models.items():
+            parts = name.split("@", 1)
+            if (parts[0] not in STRATEGIES or not isinstance(model, dict)
+                    or (len(parts) == 2 and parts[1] not in {
+                        "TREND_UP", "TREND_DOWN", "HIGH_VOLATILITY",
+                        "RANGE", "TRANSITION", "UNKNOWN",
+                    })):
+                raise ValueError("Invalid strategy-model key")
+            weights = model.get("weights")
+            if (not isinstance(weights, list) or len(weights) != len(FEATURE_KEYS) + 1
+                    or any(isinstance(x, bool) or not isinstance(x, (int, float))
+                           or not math.isfinite(x) or abs(x) > 8.0 for x in weights)):
+                raise ValueError("Invalid strategy-model weights")
+            samples = model.get("samples")
+            wins = model.get("wins")
+            breakeven = model.get("breakeven", 0)
+            reward = model.get("net_reward")
+            if (not isinstance(samples, int) or isinstance(samples, bool) or samples < 0
+                    or not isinstance(wins, int) or isinstance(wins, bool)
+                    or wins < 0 or wins > samples
+                    or not isinstance(breakeven, int) or isinstance(breakeven, bool)
+                    or breakeven < 0 or wins + breakeven > samples
+                    or not isinstance(reward, (int, float)) or isinstance(reward, bool)
+                    or not math.isfinite(reward)):
+                raise ValueError("Invalid strategy-model performance counters")
+        return data
+    except (OSError, ValueError, TypeError) as exc:
+        raise ValueError("Strategy model is corrupt; refusing to learn or rank strategies") from exc
+
+
+def _save(path: Path, data: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temp_name = tempfile.mkstemp(prefix=path.name + ".", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            json.dump(data, stream, sort_keys=True, separators=(",", ":"))
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp_name, path)
+    finally:
+        if os.path.exists(temp_name):
+            os.unlink(temp_name)
+
+
+def record_verified_strategy_outcome(
+    path: Path,
+    *,
+    trade_id: str,
+    strategy_name: str,
+    features: Mapping[str, Any],
+    closed_pnl: str | float,
+    entry_notional: str | float,
+) -> dict[str, Any]:
+    """Train once from an exchange-verified close; reward is normalized net PnL."""
+    if not isinstance(trade_id, str) or not trade_id.strip() or len(trade_id) > 200:
+        raise ValueError("Invalid verified trade identity")
+    if strategy_name not in STRATEGIES:
+        raise ValueError("Unknown strategy name")
+    vector = _features(features)
+    regime_name = str(features.get("regime_name", "UNKNOWN")).upper()
+    if regime_name not in {"TREND_UP", "TREND_DOWN", "HIGH_VOLATILITY", "RANGE", "TRANSITION", "UNKNOWN"}:
+        regime_name = "UNKNOWN"
+    try:
+        pnl = float(closed_pnl)
+        notional = float(entry_notional)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Invalid verified strategy outcome") from exc
+    if not math.isfinite(pnl) or not math.isfinite(notional) or notional <= 0:
+        raise ValueError("Invalid verified strategy outcome")
+
+    data = _load(path)
+    if trade_id in data["seen_trade_ids"]:
+        model = data["models"].get(strategy_name, {})
+        return {"recorded": False, "duplicate": True,
+                "samples": int(model.get("samples", 0)), "strategy": strategy_name}
+
+    models = data["models"]
+    x = [1.0] + vector
+    reward = pnl / notional
+    # Train a global baseline and a separate regime model from the same
+    # exchange-verified close. The regime model is used only after 3 samples.
+    for model_key in (strategy_name, f"{strategy_name}@{regime_name}"):
+        model = models.setdefault(model_key, {
+            "weights": [0.0] * (len(FEATURE_KEYS) + 1),
+            "samples": 0, "wins": 0, "breakeven": 0, "net_reward": 0.0,
+        })
+        weights = [float(x) for x in model["weights"]]
+        probability = _sigmoid(sum(w * v for w, v in zip(weights, x)))
+        # A verified breakeven is neutral, not a negative training label.
+        if pnl != 0:
+            label = 1.0 if pnl > 0 else 0.0
+            for index, value in enumerate(x):
+                weights[index] = weights[index] * (1.0 - L2) + LEARNING_RATE * (label - probability) * value
+                weights[index] = max(-8.0, min(8.0, weights[index]))
+        model["weights"] = weights
+        model["samples"] += 1
+        model["wins"] += int(pnl > 0)
+        model["breakeven"] = int(model.get("breakeven", 0)) + int(pnl == 0)
+        model["net_reward"] = float(model.get("net_reward", 0.0)) + reward
+    data["seen_trade_ids"] = (data["seen_trade_ids"] + [trade_id])[-MAX_ROWS:]
+    _save(path, data)
+    return {"recorded": True, "duplicate": False,
+            "samples": model["samples"], "strategy": strategy_name,
+            "normalized_reward": reward}
+
+
+def predict_strategy_probability(
+    path: Path, *, strategy_name: str, features: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Return a calibrated-to-this-model score; low sample counts remain neutral."""
+    if strategy_name not in STRATEGIES:
+        raise ValueError("Unknown strategy name")
+    vector = _features(features)
+    data = _load(path)
+    regime_name = str(features.get("regime_name", "UNKNOWN")).upper()
+    if regime_name not in {"TREND_UP", "TREND_DOWN", "HIGH_VOLATILITY", "RANGE", "TRANSITION", "UNKNOWN"}:
+        regime_name = "UNKNOWN"
+    global_model = data["models"].get(strategy_name)
+    regime_model = data["models"].get(f"{strategy_name}@{regime_name}")
+    model = regime_model if regime_model is not None and int(regime_model["samples"]) >= 3 else global_model
+    if model is None:
+        return {"probability": 0.5, "samples": 0, "adjustment": 0}
+    x = [1.0] + vector
+    probability = _sigmoid(sum(float(w) * value for w, value in zip(model["weights"], x)))
+    samples = int(model["samples"])
+    if samples < 3:
+        adjustment = 0
+    else:
+        confidence = min(1.0, samples / 12.0)
+        adjustment = int(round(max(-8.0, min(8.0, (probability - 0.5) * 24.0 * confidence))))
+    return {"probability": probability, "samples": samples, "adjustment": adjustment, "scope": "REGIME" if model is regime_model and regime_model is not None and samples >= 3 else "GLOBAL"}
+
+
+
+def build_strategy_learning_report(path: Path = DEFAULT_STRATEGY_MODEL) -> dict[str, Any]:
+    """Return read-only per-strategy metrics from exchange-verified model samples."""
+    data = _load(path)
+    strategies = []
+    for name, model in sorted(data["models"].items()):
+        if "@" in name:
+            continue
+        samples = int(model["samples"])
+        wins = int(model.get("wins", 0))
+        breakeven = int(model.get("breakeven", 0))
+        if wins < 0 or breakeven < 0 or wins + breakeven > samples:
+            raise ValueError("Strategy model outcome counters are invalid")
+        reward = float(model.get("net_reward", 0.0))
+        if not math.isfinite(reward):
+            raise ValueError("Strategy model reward counter is invalid")
+        strategies.append({
+            "strategy": name,
+            "samples": samples,
+            "wins": wins,
+            "losses": samples - wins - breakeven,
+            "breakeven": breakeven,
+            "win_rate_pct": round((wins / samples) * 100.0, 2) if samples else 0.0,
+            "normalized_net_reward": reward,
+        })
+    regimes = []
+    for name, model in sorted(data["models"].items()):
+        if "@" not in name:
+            continue
+        strategy_name, regime_name = name.split("@", 1)
+        samples = int(model["samples"])
+        wins = int(model.get("wins", 0))
+        breakeven = int(model.get("breakeven", 0))
+        if wins < 0 or breakeven < 0 or wins + breakeven > samples:
+            raise ValueError("Strategy model outcome counters are invalid")
+        reward = float(model.get("net_reward", 0.0))
+        if not math.isfinite(reward):
+            raise ValueError("Strategy model reward counter is invalid")
+        regimes.append({
+            "strategy": strategy_name,
+            "regime": regime_name,
+            "samples": samples,
+            "wins": wins,
+            "losses": samples - wins - breakeven,
+            "breakeven": breakeven,
+            "win_rate_pct": round((wins / samples) * 100.0, 2) if samples else 0.0,
+            "normalized_net_reward": reward,
+        })
+    return {
+        "sample_size": sum(item["samples"] for item in strategies),
+        "strategies": strategies,
+        "regime_sample_size": sum(item["samples"] for item in regimes),
+        "regimes": regimes,
+    }
+
+
+def verified_trade_id(close_order_id: str, symbol: str) -> str:
+    """Create a stable opaque id for one exchange close execution."""
+    if not isinstance(close_order_id, str) or not close_order_id.strip():
+        raise ValueError("A verified close order ID is required")
+    if not isinstance(symbol, str) or not symbol.endswith("USDT"):
+        raise ValueError("A valid symbol is required")
+    return hashlib.sha256(f"{symbol}|{close_order_id}".encode("utf-8")).hexdigest()

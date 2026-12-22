@@ -1,0 +1,22 @@
+[app]
+name = "MEXC MOMENTUM BEAST"
+mode = "paper"
+
+[exchange]
+name = "mexc"
+base_url = "https://api.mexc.com"
+request_timeout_seconds = 8
+market_data_max_age_seconds = 5
+
+[strategy]
+minimum_signal_score = 75
+
+[risk]
+max_leverage = 3
+max_position_risk_fraction = "0.005"
+max_total_exposure_fraction = "0.30"
+max_daily_loss_fraction = "0.03"
+max_open_positions = 2
+
+[execution]
+live_trading_enabled = false
