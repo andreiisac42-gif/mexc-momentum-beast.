@@ -32,6 +32,8 @@ from mexc_beast.paper.allocation import equity_scaled_portfolio_config
 from mexc_beast.paper.exits import ExitPolicy
 from mexc_beast.paper.portfolio import PaperPortfolio, PortfolioConfig
 from mexc_beast.bybit_strategy_learning import build_strategy_learning_report
+from mexc_beast.ai_research import research_market
+from mexc_beast.safe_repair import prepare_repair_candidate
 from mexc_beast.market.scanner import (
     build_scan_rows,
     filter_scan_rows,
@@ -530,10 +532,42 @@ def run_paper_reset_breaker(args) -> int:
     print(f"Equity: {portfolio.equity:.4f} USDT | open positions: {len(portfolio.positions)}")
     return 0
 
+def run_ai_research(args) -> int:
+    context_path = Path(args.research_context)
+    context = json.loads(context_path.read_text(encoding="utf-8"))
+    performance = build_strategy_learning_report(Path(args.strategy_model))
+    result = research_market(context, performance=performance)
+    output = Path(args.ai_output)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
+    print("AI MARKET RESEARCH — RESEARCH ONLY")
+    print(result["summary"])
+    for item in result["proposals"]:
+        print(f"{item['strategy']}: {item['reason']} | parameters={item['parameters']}")
+    for risk in result["risks"]:
+        print(f"RISK: {risk}")
+    print(f"Report: {output}")
+    print("No orders or execution settings were changed.")
+    return 0
+
+
+def run_ai_repair(args) -> int:
+    failure_log = Path(args.failure_log).read_text(encoding="utf-8")
+    result = prepare_repair_candidate(failure_log)
+    patch_path = Path(args.repair_patch)
+    patch_path.parent.mkdir(parents=True, exist_ok=True)
+    patch_path.write_text(result.pop("patch"), encoding="utf-8")
+    print("AI REPAIR CANDIDATE — ISOLATED TESTS PASSED")
+    print(json.dumps(result, indent=2))
+    print(f"Review patch: {patch_path}")
+    print("The active checkout was not modified or deployed.")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(prog="mexc-beast")
     parser.add_argument(
-        "command", choices=("status", "config-check", "market-scan", "momentum-scan", "market-data", "market-replay", "ws-soak", "paper-scan", "paper-loop", "aggressive-paper-loop", "paper-status", "paper-report", "paper-close", "paper-close-all", "paper-reset-breaker", "strategy-report")
+        "command", choices=("status", "config-check", "market-scan", "momentum-scan", "market-data", "market-replay", "ws-soak", "paper-scan", "paper-loop", "aggressive-paper-loop", "paper-status", "paper-report", "paper-close", "paper-close-all", "paper-reset-breaker", "strategy-report", "ai-research", "ai-repair")
     )
     parser.add_argument("--config", default="config/default.toml")
     parser.add_argument("--min-turnover", type=Decimal, default=Decimal("100000"))
@@ -547,6 +581,10 @@ def main() -> int:
     parser.add_argument("--max-reconnects", type=int, default=5)
     parser.add_argument("--paper-state", default="reports/paper_portfolio.json")
     parser.add_argument("--strategy-model", default="reports/bybit_strategy_model.json")
+    parser.add_argument("--research-context", default="reports/market_context.json")
+    parser.add_argument("--failure-log", default="reports/test_failures.txt")
+    parser.add_argument("--ai-output", default="reports/ai_research.json")
+    parser.add_argument("--repair-patch", default="reports/ai_repair_candidate.patch")
     parser.add_argument("--journal-path", default="", help="Optional bounded JSONL order-book journal for paper-loop")
     parser.add_argument("--journal-max-bytes", type=int, default=5_000_000)
     parser.add_argument("--journal-max-files", type=int, default=4)
@@ -572,7 +610,11 @@ def main() -> int:
 
     try:
         config = load_config(Path(args.config))
-        if args.command == "status":
+        if args.command == "ai-research":
+            return run_ai_research(args)
+        elif args.command == "ai-repair":
+            return run_ai_repair(args)
+        elif args.command == "status":
             print(f"{config.app_name} v{__version__}")
             print(f"Mode: {config.mode}")
             print("Exchange: MEXC Futures")
@@ -630,7 +672,7 @@ def main() -> int:
                 item["synchronized"] and item["fresh"]
                 for item in stats.summary()["books"].values()
             ) else 1
-    except (MexcPublicAPIError, MexcStreamError, OSError, ValueError) as exc:
+    except (MexcPublicAPIError, MexcStreamError, OSError, ValueError, RuntimeError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
     return 0
