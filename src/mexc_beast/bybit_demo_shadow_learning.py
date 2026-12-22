@@ -102,6 +102,22 @@ def _load(path: Path) -> list[dict[str, Any]]:
         raise ValueError("Shadow learning state is corrupt; refusing to overwrite") from exc
 
 
+def pending_shadow_symbols(path: Path = DEFAULT_SHADOW_STATE, *, limit: int = 40) -> set[str]:
+    """Return a bounded set of most recently tracked symbols for continued candle updates."""
+    if not 1 <= int(limit) <= 100:
+        raise ValueError("Shadow symbol limit must be between 1 and 100")
+    rows = _load(path)
+    symbols = []
+    seen = set()
+    for row in reversed(rows):
+        if row["status"] == "PENDING" and row["symbol"] not in seen:
+            symbols.append(row["symbol"])
+            seen.add(row["symbol"])
+            if len(symbols) >= limit:
+                break
+    return set(symbols)
+
+
 def record_shadow_candidate(
     path: Path = DEFAULT_SHADOW_STATE, *, symbol: str, direction: str,
     strategy_name: str, entry_price: str, stop_loss: str, take_profit: str,
@@ -217,5 +233,6 @@ def resolve_shadow_candidates(
             "net_return_pct": str(net * Decimal("100")),
         })
         resolved += 1
-    _atomic_write(path, {"schema_version": 1, "candidates": rows[-MAX_CANDIDATES:]})
+    if resolved:
+        _atomic_write(path, {"schema_version": 1, "candidates": rows[-MAX_CANDIDATES:]})
     return {"resolved": resolved, "pending": pending}
