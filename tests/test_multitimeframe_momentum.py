@@ -179,6 +179,23 @@ class MultiTimeframeMomentumTests(unittest.TestCase):
         self.assertEqual(result.signal.direction, "LONG")
         self.assertIn("MIN1_PULLBACK_WITH_HIGHER_TIMEFRAME_ALIGNMENT", result.signal.reasons)
 
+    def test_bybit_can_accept_chart_confirmed_strong_min1_pullback(self):
+        rows = dataset()
+        rows["Min1"] = make_rows("Min1", "down")
+        with patch(
+            "mexc_beast.strategies.multitimeframe._chart_context",
+            return_value=(("CHART_ALIGNMENT_2_OF_3",
+                           "INDICATOR_ALIGNMENT_5_OF_6"), 2),
+        ):
+            result = evaluate_momentum(
+                SYMBOL, rows, now_seconds=NOW, minimum_score=75,
+                allow_three_timeframe_alignment=True,
+                allow_strong_min1_pullback=True,
+            )
+        self.assertIsNotNone(result.signal)
+        self.assertEqual(result.signal.direction, "LONG")
+        self.assertIn("STRONG_MIN1_COUNTER_MOVE_SCORE_PENALTY", result.signal.reasons)
+
     def test_strong_min1_countertrend_is_still_rejected(self):
         rows = dataset()
         rows["Min1"] = make_rows("Min1", "down")
