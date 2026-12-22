@@ -10,6 +10,7 @@ import argparse
 from dataclasses import replace
 import hashlib
 import json
+import math
 import os
 import tempfile
 import time
@@ -54,7 +55,7 @@ def _strategy_features(row) -> dict[str, float]:
             values[key.strip().upper()] = value.strip()
     def bounded(value, low, high):
         number = float(value)
-        if not __import__("math").isfinite(number):
+        if not math.isfinite(number):
             raise ValueError("Non-finite strategy context feature")
         return max(low, min(high, number))
     return {
@@ -88,11 +89,25 @@ def load_strategy_context(path: Path) -> dict[str, dict]:
                     or item.get("direction") not in {"LONG", "SHORT"}
                     or not isinstance(item.get("features"), dict)):
                 raise ValueError("Invalid strategy context record")
-            clean[symbol] = {
+            record = {
                 "strategy_name": item["strategy_name"],
                 "direction": item["direction"],
                 "features": _strategy_features_from_mapping(item["features"]),
             }
+            if any(key in item for key in ("entry_price", "entry_quantity", "opened_at_ms")):
+                entry_price = D(str(item.get("entry_price", "0")))
+                entry_quantity = D(str(item.get("entry_quantity", "0")))
+                opened_at_ms = int(item.get("opened_at_ms", 0))
+                if (not entry_price.is_finite() or entry_price <= 0
+                        or not entry_quantity.is_finite() or entry_quantity <= 0
+                        or opened_at_ms <= 0):
+                    raise ValueError("Invalid persisted strategy entry identity")
+                record.update({
+                    "entry_price": str(entry_price),
+                    "entry_quantity": str(entry_quantity),
+                    "opened_at_ms": opened_at_ms,
+                })
+            clean[symbol] = record
         return clean
     except (OSError, ValueError, TypeError, KeyError) as exc:
         raise ValueError("Demo strategy context is corrupt; refusing to trade") from exc
@@ -126,10 +141,24 @@ def persist_strategy_context(path: Path, contexts: dict[str, dict]) -> None:
                 }
                 or item.get("direction") not in {"LONG", "SHORT"}):
             raise ValueError("Invalid strategy context state")
-        clean[symbol] = {
+        record = {
             "strategy_name": item["strategy_name"], "direction": item["direction"],
             "features": _strategy_features_from_mapping(item["features"]),
         }
+        if any(key in item for key in ("entry_price", "entry_quantity", "opened_at_ms")):
+            entry_price = D(str(item.get("entry_price", "0")))
+            entry_quantity = D(str(item.get("entry_quantity", "0")))
+            opened_at_ms = int(item.get("opened_at_ms", 0))
+            if (not entry_price.is_finite() or entry_price <= 0
+                    or not entry_quantity.is_finite() or entry_quantity <= 0
+                    or opened_at_ms <= 0):
+                raise ValueError("Invalid strategy entry identity")
+            record.update({
+                "entry_price": str(entry_price),
+                "entry_quantity": str(entry_quantity),
+                "opened_at_ms": opened_at_ms,
+            })
+        clean[symbol] = record
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, temp_name = tempfile.mkstemp(prefix=path.name + ".", dir=str(path.parent))
     try:
@@ -1093,10 +1122,17 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
             if filled_qty > 0:
                 owned_directions[pending_symbol] = intent["direction"]
                 if intent.get("strategy_name") and intent.get("features"):
+                    recovered_position = next(
+                        (p for p in live if str(p.get("symbol", "")) == pending_symbol),
+                        {},
+                    )
                     strategy_context[pending_symbol] = {
                         "strategy_name": intent["strategy_name"],
                         "direction": intent["direction"],
                         "features": _strategy_features_from_mapping(intent["features"]),
+                        "entry_price": str(recovered_position.get("avgPrice", "0")),
+                        "entry_quantity": str(recovered_position.get("size", filled_qty)),
+                        "opened_at_ms": int(intent.get("created_at_ms", time.time() * 1000)),
                     }
                     persist_strategy_context(strategy_context_path, strategy_context)
                 persist_position_state(position_state_path, owned_directions, trailing_armed)
@@ -1431,10 +1467,12 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
                 f"{row.symbol}:{plan.direction}:{int(time.time_ns())}".encode("utf-8")
             ).hexdigest()[:24]
             entry_features = _strategy_features(row)
+            entry_created_at_ms = int(time.time() * 1000)
             pending_entries[row.symbol] = {
                 "direction": plan.direction, "order_link_id": order_link_id,
                 "strategy_name": decision.strategy_name,
                 "features": entry_features,
+                "created_at_ms": entry_created_at_ms,
             }
             # Save the unique link before POST so a lost response is reconcilable.
             persist_pending_entry_state(pending_entry_state_path, pending_entries)
@@ -1480,10 +1518,24 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
                     "strategy_name": decision.strategy_name,
                     "direction": plan.direction,
                     "features": entry_features,
+                    "entry_price": str(plan.entry_price),
+                    "entry_quantity": str(filled_qty),
+                    "opened_at_ms": int(time.time() * 1000),
                 }
                 persist_position_state(position_state_path, owned_directions, trailing_armed)
                 persist_strategy_context(strategy_context_path, strategy_context)
                 live_positions = private.get_positions(row.symbol)
+                if live_positions:
+                    actual = next(
+                        (p for p in live_positions
+                         if str(p.get("symbol", "")) == row.symbol
+                         and str(p.get("side", "")) == ("Buy" if plan.direction == "LONG" else "Sell")),
+                        None,
+                    )
+                    if actual is not None:
+                        strategy_context[row.symbol]["entry_price"] = str(actual.get("avgPrice", plan.entry_price))
+                        strategy_context[row.symbol]["entry_quantity"] = str(actual.get("size", filled_qty))
+                        persist_strategy_context(strategy_context_path, strategy_context)
                 live_protective = private.get_active_protective_orders(symbol=row.symbol)
                 post_fill_faults = audit_position_protection(live_positions, live_protective)
                 if post_fill_faults:
