@@ -38,6 +38,21 @@ class AIResearchTests(unittest.TestCase):
         self.assertEqual(context["source"], "Bybit Demo public market data")
         self.assertEqual(context["markets"][0]["signal"]["score"], 88)
 
+    def test_research_can_propose_a_novel_non_executable_idea(self):
+        result = validate_research_result({
+            "summary": "Potential new microstructure hypothesis",
+            "risks": ["Needs historical order-book replay"],
+            "proposals": [{
+                "strategy": "RESEARCH_IDEA",
+                "idea": "Test volatility compression followed by order-flow expansion",
+                "reason": "The supplied market snapshot shows a possible setup",
+                "parameters": {},
+            }],
+        })
+        self.assertEqual(result["proposals"][0]["strategy"], "RESEARCH_IDEA")
+        self.assertEqual(result["proposals"][0]["status"], "RESEARCH_ONLY")
+        self.assertFalse(result["execution_authorized"])
+
     def test_research_rejects_unknown_strategy(self):
         with self.assertRaises(ValueError):
             validate_research_result({"summary": "x", "risks": [],
