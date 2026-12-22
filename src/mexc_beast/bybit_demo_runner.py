@@ -29,6 +29,7 @@ from mexc_beast.bybit_demo_learning import (
     DEFAULT_LEARNING_STATE, DEFAULT_PENDING_CLOSES, adaptive_risk_profile, build_learning_report,
     queue_pending_close, record_verified_outcome, remove_pending_close, load_pending_closes,
 )
+from mexc_beast.bybit_strategy_exit_engine import confirmed_strategy_reversal
 from mexc_beast.bybit_scan import scan_bybit
 from mexc_beast.exchange.bybit_public import BybitPublicClient
 
@@ -640,34 +641,11 @@ def persist_profit_lock_state(path: Path, records: dict[str, dict[str, str]]) ->
 
 
 def _confirmed_position_reversal(row, direction: str) -> bool:
-    """Require Min1 and Min5 plus at least one more of four TFs to oppose."""
-    if row is None or direction not in {"LONG", "SHORT"}:
-        return False
-    opposite = "SHORT" if direction == "LONG" else "LONG"
-    directions: dict[str, str] = {}
-    signal = getattr(row, "signal", None)
-    if signal is not None:
-        for item in getattr(signal, "timeframe_returns", ()):
-            directions[str(getattr(item, "interval", ""))] = str(
-                getattr(item, "direction", "")
-            )
-    if not directions:
-        for reason in getattr(row, "rejection", ()):
-            prefix = "TIMEFRAME_DIVERGENCE_DETAIL:"
-            if not str(reason).startswith(prefix):
-                continue
-            for item in str(reason)[len(prefix):].split(";"):
-                if "=" not in item:
-                    continue
-                interval, value = item.split("=", 1)
-                directions[interval] = value.split(":", 1)[0]
-    required = {"Min1", "Min5", "Min15", "Min60"}
-    return (
-        required.issubset(directions)
-        and directions["Min1"] == opposite
-        and directions["Min5"] == opposite
-        and sum(directions[item] == opposite for item in required) >= 3
-    )
+    """Require a qualified opposite playbook and multi-timeframe confirmation."""
+    confirmed, reason = confirmed_strategy_reversal(row, direction)
+    if confirmed:
+        print(f"POSITION THESIS INVALIDATED {getattr(row, 'symbol', 'UNKNOWN')}: {reason}")
+    return confirmed
 
 
 def run_position_management_cycle(
