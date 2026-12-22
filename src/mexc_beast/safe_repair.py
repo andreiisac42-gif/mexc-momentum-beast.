@@ -1,4 +1,4 @@
-"""Isolated AI-assisted repair candidate generation; never edits the active worktree."""
+"""AI repair patch generation and secret-free CI validation."""
 from __future__ import annotations
 
 import os
@@ -22,7 +22,7 @@ def _run(command, cwd, timeout=900, env=None):
                           timeout=timeout, check=False, env=env)
 
 
-def _validate_patch_scope(patch):
+def validate_patch_scope(patch):
     paths = []
     for line in patch.splitlines():
         match = _DIFF_PATH.match(line)
@@ -40,24 +40,18 @@ def _validate_patch_scope(patch):
     return sorted(set(paths))
 
 
-def prepare_repair_candidate(failure_log: str, *, repository: str = ".",
-                             model_request=request_chat) -> dict:
-    """Generate a patch in a detached temporary worktree and run the full tests.
-
-    A passing patch is returned as a review artifact only. It is never copied
-    into the user's checkout, committed, merged, or deployed automatically.
-    """
-    if os.environ.get("GITHUB_ACTIONS") != "true":
-        raise RepairError("AI patch execution is restricted to an ephemeral GitHub Actions runner")
+def generate_repair_patch(failure_log: str, *, model_request=request_chat) -> str:
+    """Generate a bounded patch. This function does not execute generated code."""
     if not isinstance(failure_log, str) or not failure_log.strip():
         raise RepairError("A non-empty failure log is required")
     if len(failure_log) > 20000:
         raise RepairError("Failure log exceeds 20 KB")
-    root = Path(repository).resolve()
-    status = _run(["git", "status", "--porcelain"], root, timeout=30)
-    head = _run(["git", "rev-parse", "HEAD"], root, timeout=30)
-    if status.returncode or status.stdout.strip() or head.returncode:
-        raise RepairError("Repository must be a clean Git worktree")
+    # Redact common credential-bearing log fields before sending diagnostics out.
+    redacted = re.sub(
+        r"(?i)(api[_-]?key|secret|token|authorization|password)(\s*[:=]\s*)[^\s,;]+",
+        r"\1\2[REDACTED]", failure_log,
+    )
+    redacted = re.sub(r"(?i)Bearer\s+\S+", "Bearer [REDACTED]", redacted)
     prompt = [
         {"role": "system", "content": (
             "You are a senior Python repair engineer. Return ONLY a unified git diff. "
@@ -65,12 +59,29 @@ def prepare_repair_candidate(failure_log: str, *, repository: str = ".",
             "exchange endpoints, credential handling, CI permissions, or trading safety gates. "
             "Do not add dependencies. Include regression tests. Never claim tests passed."
         )},
-        {"role": "user", "content": failure_log},
+        {"role": "user", "content": redacted},
     ]
     patch = model_request(prompt, json_mode=False)
-    if not isinstance(patch, str) or len(patch) > 50000:
+    if not isinstance(patch, str) or not patch.strip() or len(patch) > 50000:
         raise RepairError("Model patch is empty or exceeds 50 KB")
-    paths = _validate_patch_scope(patch)
+    validate_patch_scope(patch)
+    return patch
+
+
+def validate_repair_patch(patch: str, *, repository: str = ".") -> dict:
+    """Test a generated patch on a secret-free ephemeral CI runner.
+
+    This validation job must not receive provider/API credentials or a write
+    token. It only emits a review artifact; it never updates the active tree.
+    """
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        raise RepairError("AI patch validation is restricted to an ephemeral GitHub Actions runner")
+    paths = validate_patch_scope(patch)
+    root = Path(repository).resolve()
+    status = _run(["git", "status", "--porcelain"], root, timeout=30)
+    head = _run(["git", "rev-parse", "HEAD"], root, timeout=30)
+    if status.returncode or status.stdout.strip() or head.returncode:
+        raise RepairError("Repository must be a clean Git worktree")
     with tempfile.TemporaryDirectory(prefix="beast-ai-repair-") as folder:
         worktree = Path(folder) / "worktree"
         added = _run(["git", "worktree", "add", "--detach", str(worktree), "HEAD"], root, 60)
@@ -84,13 +95,17 @@ def prepare_repair_candidate(failure_log: str, *, repository: str = ".",
                 raise RepairError("Generated patch does not apply cleanly")
             applied = _run(["git", "apply", str(patch_file)], worktree, 60)
             if applied.returncode:
-                raise RepairError("Generated patch could not be applied in sandbox")
+                raise RepairError("Generated patch could not be applied in worktree")
             isolated_home = Path(folder) / "home"
             isolated_home.mkdir()
-            # Pass no API keys, GitHub tokens, or caller HOME to code under test.
-            test_env = {"PATH": os.environ.get("PATH", ""), "HOME": str(isolated_home),
-                        "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8",
-                        "PYTHONPATH": str(worktree / "src")}
+            # This job has no provider key or write token; tests receive only a clean environment.
+            test_env = {
+                "PATH": os.environ.get("PATH", ""),
+                "HOME": str(isolated_home),
+                "LANG": "C.UTF-8",
+                "LC_ALL": "C.UTF-8",
+                "PYTHONPATH": str(worktree / "src"),
+            }
             compile_result = _run(["python", "-m", "compileall", "-q", "src"], worktree, 180, env=test_env)
             if compile_result.returncode:
                 raise RepairError("Candidate failed compileall")
@@ -103,7 +118,6 @@ def prepare_repair_candidate(failure_log: str, *, repository: str = ".",
                 "changed_paths": paths,
                 "compileall": "passed",
                 "unit_tests": "passed",
-                "patch": patch,
                 "automatic_application": False,
                 "automatic_deployment": False,
             }
