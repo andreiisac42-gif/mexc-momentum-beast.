@@ -136,3 +136,42 @@ exchange instrument metadata, attached stop-loss/take-profit verification,
 reconciliation after disconnect, and a monitored demo soak are not yet
 implemented. No order should be sent until those safeguards are completed
 and a separate operator confirmation is given.
+
+
+## AI research and controlled self-repair
+
+The optional AI analyst uses an OpenAI-compatible chat-completions endpoint.
+Configure `BEAST_AI_API_KEY`, `BEAST_AI_MODEL`, and optionally
+`BEAST_AI_BASE_URL` in the runtime environment. The default endpoint is
+`https://api.openai.com/v1`; the model name must be explicitly configured.
+Credentials are read from environment variables and are not written to reports.
+
+- `python -m mexc_beast ai-research --research-context reports/market_context.json`
+  reviews a JSON market snapshot plus verified strategy-learning statistics.
+  It returns bounded, testable research proposals. It cannot emit orders,
+  leverage, position sizing, or execution permissions.
+- `python -m mexc_beast ai-repair --failure-log reports/test_failures.txt`
+  asks the model for a minimal patch, applies it only in a detached temporary
+  Git worktree, runs compileall and the complete unit suite, and writes a
+  passing patch to `reports/ai_repair_candidate.patch`. It never edits the
+  active checkout, commits, merges, or deploys the patch.
+- Strategy experiments must pass chronological out-of-sample gates: minimum
+  sample count, positive aggregate PnL, consistent profitable folds, and a
+  bounded worst-fold drawdown. Even a passing candidate is review-only and
+  is not promoted automatically.
+
+The LLM is an optional external dependency: these commands require a configured
+provider key/model. Without them, deterministic strategy routing and the
+existing verified-trade learner continue to operate.
+
+## Long Bybit Demo soak
+
+A manual-only GitHub Actions workflow is available at
+`.github/workflows/bybit-demo-soak.yml`. It runs the existing Bybit Demo
+executor for a three-hour entry window, with exchange-side protection and the
+runner's built-in risk controls, then uploads its logs and state reports.
+It requires repository Actions secrets `BYBIT_DEMO_API_KEY` and
+`BYBIT_DEMO_API_SECRET`. The workflow is never scheduled and never targets
+Bybit Mainnet. It can place Demo orders, so it must only be started when the
+Demo account is intended for a soak run. GitHub-hosted runtime is temporary;
+it does not replace a persistent monitored Termux process.
