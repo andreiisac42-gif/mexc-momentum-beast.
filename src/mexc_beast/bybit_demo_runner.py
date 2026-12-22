@@ -1268,8 +1268,10 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
             f"{item.interval}:{item.percent_return:+.3f}%"
             for item in row.signal.timeframe_returns
         )
-        print(f"PLAN {row.symbol} {plan.direction} quality_points={row.signal.score} "
-              f"(not win_probability) TF=[{tf}] volume={row.signal.volume_ratio:.2f}x "
+        print(f"PLAN {row.symbol} {plan.direction} strategy={decision.strategy_name} "
+              f"strategy_score={decision.strategy_score}/100 "
+              f"quality_points={row.signal.score} (not win_probability) "
+              f"TF=[{tf}] volume={row.signal.volume_ratio:.2f}x "
               f"chart={row.chart_alignment}/3 regime_conf={row.regime_confidence:.2f} "
               f"reasons={','.join(row.signal.reasons)}")
         print(f"RISK {row.symbol} lev={plan.leverage}x qty={plan.quantity} "
