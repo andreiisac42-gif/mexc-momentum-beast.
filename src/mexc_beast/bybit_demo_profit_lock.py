@@ -11,10 +11,10 @@ from typing import Any
 
 D = Decimal
 ZERO = D("0")
-DEFAULT_ACTIVATION_USDT = D("0.05")
-DEFAULT_MIN_GIVEBACK_USDT = D("0.03")
-DEFAULT_GIVEBACK_FRACTION = D("0.20")
-MIN_LOCKED_NET_USDT = D("0.10")
+DEFAULT_ACTIVATION_USDT = D("0.02")
+DEFAULT_MIN_GIVEBACK_USDT = D("0.01")
+DEFAULT_GIVEBACK_FRACTION = D("0.15")
+MIN_LOCKED_NET_USDT = ZERO
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,14 +48,16 @@ def evaluate_profit_lock(
     giveback_fraction: Decimal = DEFAULT_GIVEBACK_FRACTION,
     minimum_locked_net_usdt: Decimal = MIN_LOCKED_NET_USDT,
 ) -> tuple[dict[str, str], ProfitLockDecision]:
-    """Arm on at least max(0.05 USDT, 5 bps of notional) net profit.
+    """Arm early and take a retracement exit at any still-positive estimated net PnL.
 
-    Once armed, close after a giveback of max(0.03 USDT, 20% of peak),
-    preserving at least 0.10 USDT estimated net profit. A confirmed
-    multi-timeframe reversal remains a risk exit regardless of PnL. If price
-    gaps through the floor, do not market-close a normal profit retracement
-    while estimated net PnL is below the floor; wait for recovery or a confirmed
-    reversal / exchange-side protective exit.
+    The activation threshold is max(0.02 USDT, 1 bp of position notional).
+    Once armed, a pullback of max(0.01 USDT, 15% of peak net profit) triggers
+    an exit whenever estimated net PnL remains positive. There is deliberately
+    no fixed minimum-profit floor: fees and conservative slippage are already
+    deducted by the caller's fresh net-PnL estimate. A confirmed multi-timeframe
+    reversal remains a risk exit even when net PnL is negative. If price gaps to
+    zero or below, do not submit an ordinary profit-taking market close; wait
+    for recovery or a confirmed reversal / exchange-side protective exit.
     """
     current = _decimal(current_net_profit, "current net profit")
     notional = _decimal(notional_usdt, "position notional")
@@ -82,7 +84,7 @@ def evaluate_profit_lock(
 
     was_armed = armed
     peak = max(previous_peak, current)
-    activation_level = max(activation, notional * D("0.0005"))
+    activation_level = max(activation, notional * D("0.0001"))
     if not armed and peak >= activation_level:
         armed = True
         reason = "PROFIT_LOCK_ARMED"
@@ -95,11 +97,11 @@ def evaluate_profit_lock(
     exit_floor = max(floor, peak - giveback) if armed else ZERO
     if reversal_confirmed:
         action, reason = "EXIT", "REVERSAL_EXIT"
-    elif armed and current <= exit_floor and current >= floor:
+    elif armed and current <= exit_floor and current > ZERO:
         action, reason = "EXIT", "PROFIT_RETRACEMENT"
-    elif was_armed and current < floor:
-        # A fast move can gap through the intended lock level between polls.
-        # Never turn a profit-protection exit into a loss-making market close.
+    elif was_armed and current <= ZERO:
+        # A fast move can gap through the positive-profit trigger between polls.
+        # Do not turn an ordinary profit-taking exit into a zero/negative close.
         action, reason = "HOLD", "PROFIT_FLOOR_BREACHED_WAIT_FOR_RECOVERY"
 
     updated = {

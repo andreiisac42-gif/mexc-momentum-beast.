@@ -17,13 +17,13 @@ class ProfitLockStateMachineTests(unittest.TestCase):
             reversal_confirmed=reversal,
         )
 
-    def test_arms_after_small_fee_adjusted_net_profit_and_keeps_running(self):
+    def test_arms_early_after_small_fee_adjusted_net_profit(self):
         state, decision = self.evaluate(None, "0.06", notional="100")
         self.assertEqual(decision.action, "HOLD")
         self.assertEqual(decision.reason, "PROFIT_LOCK_ARMED")
         self.assertTrue(decision.armed)
         self.assertEqual(state["peak_net_profit"], "0.06")
-        self.assertEqual(decision.exit_floor, D("0.10"))
+        self.assertEqual(decision.exit_floor, D("0.05"))
 
     def test_peak_is_persisted_and_updated(self):
         state, _ = self.evaluate(None, "10")
@@ -33,37 +33,44 @@ class ProfitLockStateMachineTests(unittest.TestCase):
 
     def test_normal_pullback_does_not_exit_inside_allowance(self):
         state, _ = self.evaluate(None, "10")
-        updated, decision = self.evaluate(state, "8.50")
+        updated, decision = self.evaluate(state, "8.60")
         self.assertEqual(decision.action, "HOLD")
         self.assertEqual(updated["peak_net_profit"], "10")
-        self.assertEqual(decision.exit_floor, D("8.00"))
+        self.assertEqual(decision.exit_floor, D("8.50"))
 
-    def test_large_pullback_exits_and_preserves_positive_floor(self):
+    def test_large_pullback_exits_and_preserves_positive_net_profit(self):
         state, _ = self.evaluate(None, "10")
-        _, decision = self.evaluate(state, "7.99")
+        _, decision = self.evaluate(state, "8.49")
         self.assertEqual(decision.action, "EXIT")
         self.assertEqual(decision.reason, "PROFIT_RETRACEMENT")
-        self.assertEqual(decision.exit_floor, D("8.00"))
+        self.assertEqual(decision.exit_floor, D("8.50"))
 
-    def test_price_gap_below_floor_does_not_force_loss_exit(self):
+    def test_small_positive_profit_is_not_blocked_by_fixed_usdt_floor(self):
+        state, _ = self.evaluate(None, "0.06", notional="100")
+        _, decision = self.evaluate(state, "0.01", notional="100")
+        self.assertEqual(decision.action, "EXIT")
+        self.assertEqual(decision.reason, "PROFIT_RETRACEMENT")
+        self.assertGreater(decision.current_net_profit, D("0"))
+
+    def test_gap_to_zero_or_loss_does_not_force_ordinary_exit(self):
         state, _ = self.evaluate(None, "0.50", notional="100")
         updated, decision = self.evaluate(state, "-0.02", notional="100")
         self.assertEqual(decision.action, "HOLD")
         self.assertEqual(decision.reason, "PROFIT_FLOOR_BREACHED_WAIT_FOR_RECOVERY")
         self.assertEqual(updated["peak_net_profit"], "0.50")
-        self.assertEqual(decision.exit_floor, D("0.40"))
+        self.assertEqual(decision.exit_floor, D("0.4250"))
 
-    def test_recovery_to_positive_floor_allows_profit_exit(self):
+    def test_recovery_to_positive_exit_floor_allows_profit_exit(self):
         state, _ = self.evaluate(None, "0.50", notional="100")
-        _, decision = self.evaluate(state, "0.40", notional="100")
+        _, decision = self.evaluate(state, "0.425", notional="100")
         self.assertEqual(decision.action, "EXIT")
         self.assertEqual(decision.reason, "PROFIT_RETRACEMENT")
 
-    def test_peak_40_exits_after_20_percent_giveback(self):
+    def test_peak_40_exits_after_15_percent_giveback(self):
         state, _ = self.evaluate(None, "40")
-        _, decision = self.evaluate(state, "31.99")
+        _, decision = self.evaluate(state, "33.99")
         self.assertEqual(decision.action, "EXIT")
-        self.assertEqual(decision.exit_floor, D("32.00"))
+        self.assertEqual(decision.exit_floor, D("34.00"))
 
     def test_confirmed_reversal_exits_positive_net_profit(self):
         state, _ = self.evaluate(None, "1")
@@ -96,7 +103,6 @@ class ProfitLockStateMachineTests(unittest.TestCase):
     def test_negative_peak_is_not_accepted(self):
         with self.assertRaises(ValueError):
             self.evaluate({"peak_net_profit": "-1", "armed": "false"}, "1")
-
 
     def test_four_timeframe_reversal_requires_min1_min5_and_three_of_four(self):
         rows = SimpleNamespace(

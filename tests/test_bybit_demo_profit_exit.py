@@ -38,7 +38,7 @@ class FeeAwareProfitExitTests(unittest.TestCase):
 
     def test_fixed_close_threshold_is_exactly_twenty_cents_net(self):
         estimate = estimate_net_profit(
-            self.position(gross="0.3408", mark="101"),
+            self.position(gross="0.3608", mark="101"),
             taker_fee_rate=D("0.0006"),
         )
         self.assertIsNotNone(estimate)
@@ -100,7 +100,7 @@ class FeeAwareProfitExitTests(unittest.TestCase):
         self.assertEqual(estimate.gross_unrealised_pnl, D("1.00"))
 
     def test_fresh_profit_collapse_cancels_stale_fixed_target_exit(self):
-        stale_position = self.position(gross="1.70", mark="100", size="10", entry="100")
+        stale_position = self.position(gross="1.80", mark="100", size="10", entry="100")
         stale_estimate = estimate_net_profit(
             stale_position, taker_fee_rate=D("0.0006"),
         )
