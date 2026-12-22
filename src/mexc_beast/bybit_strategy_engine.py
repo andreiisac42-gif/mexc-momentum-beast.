@@ -6,8 +6,13 @@ features. It is deterministic and explainable; it does not claim probabilities.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 from decimal import Decimal, InvalidOperation
 from typing import Iterable
+
+from mexc_beast.bybit_strategy_learning import (
+    DEFAULT_STRATEGY_MODEL, predict_strategy_probability,
+)
 
 D = Decimal
 ZERO = D("0")
@@ -191,8 +196,41 @@ def choose_strategy(row) -> StrategyChoice | None:
             ))
     if not candidates:
         return None
-    # Highest score wins. Stable tie-break keeps strategy selection reproducible.
-    selected = sorted(candidates, key=lambda item: (-item.score, item.name))[0]
+
+    # A small online model can adjust playbook ranking only after at least
+    # three verified closes for that strategy. The adjustment is bounded to
+    # +/-8 points and never bypasses the deterministic minimum evidence gate.
+    features = {
+        "signal_score": max(0.0, min(100.0, float(getattr(signal, "score", 0) or 0))),
+        "regime_confidence": max(0.0, min(1.0, float(regime_conf if regime_conf is not None else D("0.5")))),
+        "volume_ratio": max(0.0, min(5.0, float(volume))),
+        "spread_bps": max(0.0, min(50.0, float(spread))),
+        "atr_pct": max(0.0, min(5.0, float(getattr(row, "atr_pct", ZERO) or ZERO))),
+        "chart_alignment": max(0.0, min(3.0, float(getattr(row, "chart_alignment", 0) or 0))),
+    }
+    adjusted: list[StrategyChoice] = []
+    try:
+        for candidate in candidates:
+            learned = predict_strategy_probability(
+                DEFAULT_STRATEGY_MODEL,
+                strategy_name=candidate.name,
+                features=features,
+            )
+            score = max(0, min(100, candidate.score + int(learned["adjustment"])))
+            rationale = candidate.rationale + (
+                f"ONLINE_MODEL_P={float(learned['probability']):.3f}",
+                f"ONLINE_MODEL_N={int(learned['samples'])}",
+            )
+            adjusted.append(StrategyChoice(
+                candidate.name, candidate.direction, score,
+                D(score) / D("100"), candidate.stop_atr_multiplier,
+                candidate.target_r_multiple, rationale,
+            ))
+    except (OSError, ValueError, TypeError, ArithmeticError):
+        # A corrupt model must not silently turn into an unlearned trade.
+        return None
+    # Highest adjusted score wins. Stable tie-break keeps selection reproducible.
+    selected = sorted(adjusted, key=lambda item: (-item.score, item.name))[0]
     if selected.score < 75:
         return None
     return selected

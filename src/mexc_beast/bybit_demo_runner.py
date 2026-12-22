@@ -10,6 +10,7 @@ import argparse
 from dataclasses import replace
 import hashlib
 import json
+import math
 import os
 import tempfile
 import time
@@ -29,6 +30,9 @@ from mexc_beast.bybit_demo_learning import (
     DEFAULT_LEARNING_STATE, DEFAULT_PENDING_CLOSES, adaptive_risk_profile, build_learning_report,
     queue_pending_close, record_verified_outcome, remove_pending_close, load_pending_closes,
 )
+from mexc_beast.bybit_strategy_learning import (
+    DEFAULT_STRATEGY_MODEL, record_verified_strategy_outcome, verified_trade_id,
+)
 from mexc_beast.bybit_strategy_exit_engine import confirmed_strategy_reversal
 from mexc_beast.bybit_scan import scan_bybit
 from mexc_beast.exchange.bybit_public import BybitPublicClient
@@ -39,6 +43,133 @@ DEFAULT_STATE = Path("reports/bybit_demo_risk_state.json")
 DEFAULT_POSITION_STATE = Path("reports/bybit_demo_position_state.json")
 DEFAULT_PENDING_ENTRY_STATE = Path("reports/bybit_demo_pending_entries.json")
 DEFAULT_PROFIT_LOCK_STATE = Path("reports/bybit_demo_profit_lock_state.json")
+DEFAULT_STRATEGY_CONTEXT = Path("reports/bybit_demo_strategy_context.json")
+
+
+def _strategy_features(row) -> dict[str, float]:
+    values = {}
+    for item in (getattr(getattr(row, "signal", None), "chart_diagnostics", ()) or ()):
+        raw = str(item)
+        if "=" in raw:
+            key, value = raw.split("=", 1)
+            values[key.strip().upper()] = value.strip()
+    def bounded(value, low, high):
+        number = float(value)
+        if not math.isfinite(number):
+            raise ValueError("Non-finite strategy context feature")
+        return max(low, min(high, number))
+    return {
+        "signal_score": bounded(getattr(row.signal, "score", 0), 0.0, 100.0),
+        "regime_confidence": bounded(values.get("REGIME_CONFIDENCE", 0.5), 0.0, 1.0),
+        "volume_ratio": bounded(row.signal.volume_ratio, 0.0, 5.0),
+        "spread_bps": bounded(row.spread_bps, 0.0, 50.0),
+        "atr_pct": bounded(row.atr_pct or 0, 0.0, 5.0),
+        "chart_alignment": bounded(row.chart_alignment, 0.0, 3.0),
+    }
+
+
+def load_strategy_context(path: Path) -> dict[str, dict]:
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("Malformed strategy-context root")
+        contexts = data.get("positions")
+        if data.get("schema_version") != 1 or not isinstance(contexts, dict):
+            raise ValueError("Unsupported strategy-context schema")
+        allowed = {
+            "TREND_FOLLOWING", "BREAKOUT", "PULLBACK_CONTINUATION",
+            "MEAN_REVERSION", "MULTITIMEFRAME_MOMENTUM",
+        }
+        clean = {}
+        for symbol, item in contexts.items():
+            if (not isinstance(symbol, str) or not symbol.endswith("USDT")
+                    or not isinstance(item, dict) or item.get("strategy_name") not in allowed
+                    or item.get("direction") not in {"LONG", "SHORT"}
+                    or not isinstance(item.get("features"), dict)):
+                raise ValueError("Invalid strategy context record")
+            record = {
+                "strategy_name": item["strategy_name"],
+                "direction": item["direction"],
+                "features": _strategy_features_from_mapping(item["features"]),
+            }
+            if any(key in item for key in ("entry_price", "entry_quantity", "opened_at_ms")):
+                entry_price = D(str(item.get("entry_price", "0")))
+                entry_quantity = D(str(item.get("entry_quantity", "0")))
+                opened_at_ms = int(item.get("opened_at_ms", 0))
+                if (not entry_price.is_finite() or entry_price <= 0
+                        or not entry_quantity.is_finite() or entry_quantity <= 0
+                        or opened_at_ms <= 0):
+                    raise ValueError("Invalid persisted strategy entry identity")
+                record.update({
+                    "entry_price": str(entry_price),
+                    "entry_quantity": str(entry_quantity),
+                    "opened_at_ms": opened_at_ms,
+                })
+            clean[symbol] = record
+        return clean
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        raise ValueError("Demo strategy context is corrupt; refusing to trade") from exc
+
+
+def _strategy_features_from_mapping(values: dict) -> dict[str, float]:
+    expected = {
+        "signal_score": (0.0, 100.0), "regime_confidence": (0.0, 1.0),
+        "volume_ratio": (0.0, 5.0), "spread_bps": (0.0, 50.0),
+        "atr_pct": (0.0, 5.0), "chart_alignment": (0.0, 3.0),
+    }
+    if set(values) != set(expected):
+        raise ValueError("Invalid strategy feature keys")
+    clean = {}
+    for key, (low, high) in expected.items():
+        number = float(values[key])
+        if not __import__("math").isfinite(number) or not low <= number <= high:
+            raise ValueError(f"Invalid strategy feature: {key}")
+        clean[key] = number
+    return clean
+
+
+def persist_strategy_context(path: Path, contexts: dict[str, dict]) -> None:
+    clean = {}
+    for symbol, item in contexts.items():
+        if (not isinstance(symbol, str) or not symbol.endswith("USDT")
+                or not isinstance(item, dict)
+                or item.get("strategy_name") not in {
+                    "TREND_FOLLOWING", "BREAKOUT", "PULLBACK_CONTINUATION",
+                    "MEAN_REVERSION", "MULTITIMEFRAME_MOMENTUM",
+                }
+                or item.get("direction") not in {"LONG", "SHORT"}):
+            raise ValueError("Invalid strategy context state")
+        record = {
+            "strategy_name": item["strategy_name"], "direction": item["direction"],
+            "features": _strategy_features_from_mapping(item["features"]),
+        }
+        if any(key in item for key in ("entry_price", "entry_quantity", "opened_at_ms")):
+            entry_price = D(str(item.get("entry_price", "0")))
+            entry_quantity = D(str(item.get("entry_quantity", "0")))
+            opened_at_ms = int(item.get("opened_at_ms", 0))
+            if (not entry_price.is_finite() or entry_price <= 0
+                    or not entry_quantity.is_finite() or entry_quantity <= 0
+                    or opened_at_ms <= 0):
+                raise ValueError("Invalid strategy entry identity")
+            record.update({
+                "entry_price": str(entry_price),
+                "entry_quantity": str(entry_quantity),
+                "opened_at_ms": opened_at_ms,
+            })
+        clean[symbol] = record
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temp_name = tempfile.mkstemp(prefix=path.name + ".", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            json.dump({"schema_version": 1, "positions": clean}, stream, sort_keys=True)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp_name, path)
+    finally:
+        if os.path.exists(temp_name):
+            os.unlink(temp_name)
 
 
 def load_position_state(path: Path) -> tuple[dict[str, str], set[str]]:
@@ -104,6 +235,13 @@ def load_pending_entry_state(path: Path) -> dict[str, dict[str, str]]:
                     or not isinstance(record.get("order_link_id"), str)
                     or not record["order_link_id"].startswith("beast-")):
                 raise ValueError("Invalid pending-entry record")
+            if "strategy_name" in record or "features" in record:
+                if (record.get("strategy_name") not in {
+                        "TREND_FOLLOWING", "BREAKOUT", "PULLBACK_CONTINUATION",
+                        "MEAN_REVERSION", "MULTITIMEFRAME_MOMENTUM",
+                    } or not isinstance(record.get("features"), dict)):
+                    raise ValueError("Invalid pending-entry strategy context")
+                _strategy_features_from_mapping(record["features"])
         return {key: dict(value) for key, value in entries.items()}
     except (OSError, ValueError, TypeError, KeyError) as exc:
         raise ValueError("Pending Demo entry state is corrupt; refusing new entries") from exc
@@ -118,6 +256,13 @@ def persist_pending_entry_state(path: Path, entries: dict[str, dict[str, str]]) 
                 or not isinstance(record.get("order_link_id"), str)
                 or not record["order_link_id"].startswith("beast-")):
             raise ValueError("Invalid pending-entry state")
+        if "strategy_name" in record or "features" in record:
+            if (record.get("strategy_name") not in {
+                    "TREND_FOLLOWING", "BREAKOUT", "PULLBACK_CONTINUATION",
+                    "MEAN_REVERSION", "MULTITIMEFRAME_MOMENTUM",
+                } or not isinstance(record.get("features"), dict)):
+                raise ValueError("Invalid pending-entry strategy context")
+            _strategy_features_from_mapping(record["features"])
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = json.dumps({"schema_version": 1, "pending_entries": entries}, sort_keys=True)
     fd, temp_name = tempfile.mkstemp(prefix=path.name + ".", dir=str(path.parent))
@@ -369,10 +514,13 @@ def manage_fee_aware_profit_exits(
     profit_lock_state: dict[str, dict[str, str]] | None = None,
     profit_lock_state_path: Path = DEFAULT_PROFIT_LOCK_STATE,
     rows: tuple = (),
+    strategy_context: dict[str, dict] | None = None,
+    strategy_context_path: Path = DEFAULT_STRATEGY_CONTEXT,
 ) -> list[str]:
     """Track peak net PnL and close bot-owned positions on giveback or confirmed reversal."""
     faults: list[str] = []
     lock_state = profit_lock_state if profit_lock_state is not None else {}
+    context_state = strategy_context if strategy_context is not None else {}
     row_by_symbol = {row.symbol: row for row in rows}
     live_keys = set()
     for position in list(positions):
@@ -524,9 +672,11 @@ def manage_fee_aware_profit_exits(
                 # the identifier. Persist a non-reconcilable sentinel lock so
                 # the runner cannot blindly submit another close next cycle.
                 unresolved_id = f"UNRESOLVED-{symbol}-{position_idx}"
+                context = context_state.get(symbol, {})
                 queue_pending_close(
                     DEFAULT_PENDING_CLOSES, order_id=unresolved_id, symbol=symbol,
                     direction=direction, exit_reason="UNRESOLVED_CLOSE_SUBMISSION",
+                    strategy_name=context.get("strategy_name"), features=context.get("features"),
                 )
                 raise ValueError(
                     "Bybit close response omitted orderId; position is locked for manual reconciliation"
@@ -535,9 +685,11 @@ def manage_fee_aware_profit_exits(
             # Persist the accepted exchange identity before any further network
             # request. If get_positions() fails or the process restarts, the
             # next cycle sees this lock and cannot blindly resubmit the close.
+            context = context_state.get(symbol, {})
             queue_pending_close(
                 DEFAULT_PENDING_CLOSES, order_id=order_id, symbol=symbol,
                 direction=direction, exit_reason=exit_reason,
+                strategy_name=context.get("strategy_name"), features=context.get("features"),
             )
             remaining = private.get_positions(symbol)
             matching_remaining = [
@@ -558,8 +710,10 @@ def manage_fee_aware_profit_exits(
         owned_directions.pop(symbol, None)
         trailing_armed.discard(symbol)
         lock_state.pop(key, None)
+        context_state.pop(symbol, None)
         persist_position_state(position_state_path, owned_directions, trailing_armed)
         persist_profit_lock_state(profit_lock_state_path, lock_state)
+        persist_strategy_context(strategy_context_path, context_state)
         try:
             reconcile_pending_learning_outcomes(private)
             print(f"CLOSE VERIFIED {symbol}: reduce-only close confirmed; learning reconciliation queued.")
@@ -658,8 +812,11 @@ def run_position_management_cycle(
     profit_lock_state_path: Path,
     *,
     enable_orders: bool,
+    strategy_context: dict[str, dict] | None = None,
+    strategy_context_path: Path = DEFAULT_STRATEGY_CONTEXT,
 ) -> None:
     """Refresh positions and four-timeframe reversal evidence between entry scans."""
+    context_state = strategy_context if strategy_context is not None else {}
     positions = private.get_positions()
     active_protective = private.get_active_protective_orders()
     protection_faults = audit_position_protection(positions, active_protective)
@@ -686,6 +843,10 @@ def run_position_management_cycle(
     if changed:
         persist_position_state(position_state_path, owned_directions, trailing_armed)
         persist_profit_lock_state(profit_lock_state_path, profit_lock_state)
+    learned_flat = reconcile_flat_strategy_context(private, context_state, live_symbols)
+    if learned_flat:
+        print(f"ONLINE LEARNING: reconciled {learned_flat} exchange-native closed-PnL records.")
+        persist_strategy_context(strategy_context_path, context_state)
     unowned = [
         item for item in positions
         if str(item.get("symbol", "")) not in owned_directions
@@ -714,6 +875,8 @@ def run_position_management_cycle(
         profit_lock_state=profit_lock_state,
         profit_lock_state_path=profit_lock_state_path,
         rows=rows,
+        strategy_context=context_state,
+        strategy_context_path=strategy_context_path,
     )
     if faults:
         print("FAST POSITION CHECK FAULT: " + " | ".join(faults))
@@ -870,15 +1033,117 @@ def reconcile_pending_learning_outcomes(private: BybitDemoExecutionClient) -> in
             closed_pnl=str(fields[4]), exit_reason=item["exit_reason"],
             close_order_id=item["order_id"],
         )
+        model_result = None
+        if item.get("strategy_name") and item.get("features"):
+            entry_notional = D(str(fields[0])) * D(str(fields[1]))
+            model_result = record_verified_strategy_outcome(
+                DEFAULT_STRATEGY_MODEL,
+                trade_id=verified_trade_id(item["order_id"], item["symbol"]),
+                strategy_name=item["strategy_name"],
+                features=item["features"],
+                closed_pnl=str(fields[4]),
+                entry_notional=str(entry_notional),
+            )
         remove_pending_close(DEFAULT_PENDING_CLOSES, item["order_id"])
         print(
             f"LEARNING OUTCOME {item['symbol']} {item['direction']}: "
             f"recorded={result['recorded']} duplicate={result['duplicate']} "
             f"net_closed_pnl={result['net_closed_pnl']} "
             f"consecutive_losses={result['consecutive_losses']} "
+            f"strategy_model={model_result if model_result is not None else 'NO_STRATEGY_CONTEXT'} "
             f"close_order_id={item['order_id']}"
         )
     return len(load_pending_closes(DEFAULT_PENDING_CLOSES))
+
+
+def reconcile_flat_strategy_context(
+    private: BybitDemoExecutionClient,
+    contexts: dict[str, dict],
+    live_symbols: set[str],
+    *,
+    learning_path: Path = DEFAULT_LEARNING_STATE,
+    model_path: Path = DEFAULT_STRATEGY_MODEL,
+) -> int:
+    """Learn from exchange-native TP/SL closes after the position is confirmed flat.
+
+    Match by symbol, opposite closing side, entry price, and entry timestamp.
+    Require exchange-reported closed size to cover the saved entry size;
+    ambiguous or incomplete history is retained for a later retry.
+    """
+    learned = 0
+    for symbol, context in list(contexts.items()):
+        if symbol in live_symbols:
+            continue
+        required = ("entry_price", "entry_quantity", "opened_at_ms")
+        if any(key not in context for key in required):
+            continue
+        entry_price = D(str(context["entry_price"]))
+        entry_quantity = D(str(context["entry_quantity"]))
+        opened_at = int(context["opened_at_ms"])
+        if (not entry_price.is_finite() or entry_price <= 0
+                or not entry_quantity.is_finite() or entry_quantity <= 0
+                or opened_at <= 0):
+            raise ValueError(f"Invalid saved entry identity for {symbol}")
+        expected_close_side = "Sell" if context["direction"] == "LONG" else "Buy"
+        try:
+            history = private.get_closed_pnl_history(symbol=symbol, limit=50)
+        except (OSError, ValueError, RuntimeError, TypeError) as exc:
+            print(f"ONLINE LEARNING PENDING {symbol}: closed-PnL history unavailable: {exc}")
+            continue
+        matches = []
+        tolerance = max(entry_price * D("0.000001"), D("0.00000001"))
+        for row in history:
+            if not isinstance(row, dict) or str(row.get("side", "")) != expected_close_side:
+                continue
+            try:
+                order_id = str(row.get("orderId", ""))
+                closed_size = D(str(row.get("closedSize", "0")))
+                row_entry = D(str(row.get("avgEntryPrice", "0")))
+                row_exit = D(str(row.get("avgExitPrice", "0")))
+                pnl = D(str(row.get("closedPnl", "")))
+                timestamp = int(row.get("updatedTime") or row.get("createdTime") or 0)
+            except (ValueError, TypeError, ArithmeticError):
+                continue
+            if (not order_id or closed_size <= 0 or row_entry <= 0 or row_exit <= 0
+                    or not all(x.is_finite() for x in (closed_size, row_entry, row_exit, pnl))
+                    or timestamp < opened_at or abs(row_entry - entry_price) > tolerance):
+                continue
+            matches.append({
+                "order_id": order_id, "quantity": closed_size,
+                "entry_price": row_entry, "exit_price": row_exit,
+                "closed_pnl": pnl, "updated_time": timestamp,
+            })
+        if not matches:
+            continue
+        unique = {item["order_id"]: item for item in matches}
+        total_closed = sum((item["quantity"] for item in unique.values()), D("0"))
+        if total_closed < entry_quantity - max(entry_quantity * D("0.005"), D("0.00000001")):
+            continue
+        try:
+            for item in sorted(unique.values(), key=lambda value: value["updated_time"]):
+                record_verified_outcome(
+                    learning_path, symbol=symbol, direction=context["direction"],
+                    quantity=str(item["quantity"]), entry_price=str(item["entry_price"]),
+                    exit_price=str(item["exit_price"]), updated_time=str(item["updated_time"]),
+                    closed_pnl=str(item["closed_pnl"]),
+                    exit_reason="EXCHANGE_REPORTED_PROTECTIVE_OR_EXTERNAL_CLOSE",
+                    close_order_id=item["order_id"],
+                )
+                record_verified_strategy_outcome(
+                    model_path,
+                    trade_id=verified_trade_id(item["order_id"], symbol),
+                    strategy_name=context["strategy_name"],
+                    features=context["features"],
+                    closed_pnl=str(item["closed_pnl"]),
+                    entry_notional=str(item["quantity"] * item["entry_price"]),
+                )
+                learned += 1
+        except (OSError, ValueError, RuntimeError, TypeError, ArithmeticError) as exc:
+            print(f"ONLINE LEARNING PENDING {symbol}: outcome persistence failed: {exc}")
+            continue
+        contexts.pop(symbol, None)
+    return learned
+
 
 def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
               ledger: DemoRiskLedger, *, enable_orders: bool,
@@ -891,7 +1156,9 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
               pending_entries: dict[str, dict[str, str]] | None = None,
               pending_entry_state_path: Path = DEFAULT_PENDING_ENTRY_STATE,
               profit_lock_state: dict[str, dict[str, str]] | None = None,
-              profit_lock_state_path: Path = DEFAULT_PROFIT_LOCK_STATE) -> int:
+              profit_lock_state_path: Path = DEFAULT_PROFIT_LOCK_STATE,
+              strategy_context: dict[str, dict] | None = None,
+              strategy_context_path: Path = DEFAULT_STRATEGY_CONTEXT) -> int:
     if (not max_demo_notional_usdt.is_finite()
             or max_demo_notional_usdt <= D("0")
             or max_demo_notional_usdt > D("1000")):
@@ -901,6 +1168,7 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
     trailing_armed = trailing_armed if trailing_armed is not None else set()
     pending_entries = pending_entries if pending_entries is not None else {}
     profit_lock_state = profit_lock_state if profit_lock_state is not None else {}
+    strategy_context = strategy_context if strategy_context is not None else {}
     scan_diagnostics: dict[str, int] = {}
     rows = scan_bybit(
         public, limit=40, watch_symbols=set(owned_directions) | set(pending_entries),
@@ -964,6 +1232,20 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
                     print(f"RECOVERY PENDING {pending_symbol}: execution found but position "
                           "is not visible; fresh entries blocked.")
                     return 0
+                if intent.get("strategy_name") and intent.get("features"):
+                    recovered_position = next(
+                        (p for p in live if str(p.get("symbol", "")) == pending_symbol),
+                        {},
+                    )
+                    strategy_context[pending_symbol] = {
+                        "strategy_name": intent["strategy_name"],
+                        "direction": intent["direction"],
+                        "features": _strategy_features_from_mapping(intent["features"]),
+                        "entry_price": str(recovered_position.get("avgPrice", intent.get("entry_price", "0"))),
+                        "entry_quantity": str(recovered_position.get("size", intent.get("entry_quantity", filled_qty))),
+                        "opened_at_ms": int(intent.get("created_at_ms", time.time() * 1000)),
+                    }
+                    persist_strategy_context(strategy_context_path, strategy_context)
                 expected_side = "Buy" if intent["direction"] == "LONG" else "Sell"
                 if any(str(position.get("side", "")) != expected_side for position in live):
                     print(f"RECOVERED ENTRY DIRECTION MISMATCH {pending_symbol}: "
@@ -1009,6 +1291,8 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
         profit_lock_state=profit_lock_state,
         profit_lock_state_path=profit_lock_state_path,
         rows=rows,
+        strategy_context=strategy_context,
+        strategy_context_path=strategy_context_path,
     )
     if profit_exit_faults:
         print("PROFIT EXIT FAULT: new entries blocked until close state is reconciled.")
@@ -1272,8 +1556,15 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
             order_link_id = "beast-" + hashlib.sha256(
                 f"{row.symbol}:{plan.direction}:{int(time.time_ns())}".encode("utf-8")
             ).hexdigest()[:24]
+            entry_features = _strategy_features(row)
+            entry_created_at_ms = int(time.time() * 1000)
             pending_entries[row.symbol] = {
                 "direction": plan.direction, "order_link_id": order_link_id,
+                "strategy_name": decision.strategy_name,
+                "features": entry_features,
+                "created_at_ms": entry_created_at_ms,
+                "entry_price": str(plan.entry_price),
+                "entry_quantity": str(plan.quantity),
             }
             # Save the unique link before POST so a lost response is reconcilable.
             persist_pending_entry_state(pending_entry_state_path, pending_entries)
@@ -1315,8 +1606,28 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
                 # Persist ownership immediately after any confirmed execution,
                 # including partial fills, before any follow-up API call can fail.
                 owned_directions[row.symbol] = plan.direction
+                strategy_context[row.symbol] = {
+                    "strategy_name": decision.strategy_name,
+                    "direction": plan.direction,
+                    "features": entry_features,
+                    "entry_price": str(plan.entry_price),
+                    "entry_quantity": str(filled_qty),
+                    "opened_at_ms": int(time.time() * 1000),
+                }
                 persist_position_state(position_state_path, owned_directions, trailing_armed)
+                persist_strategy_context(strategy_context_path, strategy_context)
                 live_positions = private.get_positions(row.symbol)
+                if live_positions:
+                    actual = next(
+                        (p for p in live_positions
+                         if str(p.get("symbol", "")) == row.symbol
+                         and str(p.get("side", "")) == ("Buy" if plan.direction == "LONG" else "Sell")),
+                        None,
+                    )
+                    if actual is not None:
+                        strategy_context[row.symbol]["entry_price"] = str(actual.get("avgPrice", plan.entry_price))
+                        strategy_context[row.symbol]["entry_quantity"] = str(actual.get("size", filled_qty))
+                        persist_strategy_context(strategy_context_path, strategy_context)
                 live_protective = private.get_active_protective_orders(symbol=row.symbol)
                 post_fill_faults = audit_position_protection(live_positions, live_protective)
                 if post_fill_faults:
@@ -1522,6 +1833,7 @@ def main() -> int:
     owned_directions, trailing_armed = load_position_state(args.position_state_file)
     pending_entries = load_pending_entry_state(args.pending_entry_state_file)
     profit_lock_state = load_profit_lock_state(args.profit_lock_state_file)
+    strategy_context = load_strategy_context(DEFAULT_STRATEGY_CONTEXT)
     deadline = time.monotonic() + args.duration_seconds if args.duration_seconds > 0 else None
     cycles = 0
     demo_order_attempts = 0
@@ -1547,7 +1859,9 @@ def main() -> int:
                               pending_entries=pending_entries,
                               pending_entry_state_path=args.pending_entry_state_file,
                               profit_lock_state=profit_lock_state,
-                              profit_lock_state_path=args.profit_lock_state_file)
+                              profit_lock_state_path=args.profit_lock_state_file,
+                              strategy_context=strategy_context,
+                              strategy_context_path=DEFAULT_STRATEGY_CONTEXT)
                         demo_order_attempts += attempted
                     except (OSError, ValueError, RuntimeError) as exc:
                         # Fail closed for this cycle; never retry an ambiguous order POST.
@@ -1564,6 +1878,8 @@ def main() -> int:
                         public, private, owned_directions, trailing_armed,
                         args.position_state_file, profit_lock_state,
                         args.profit_lock_state_file, enable_orders=enabled,
+                        strategy_context=strategy_context,
+                        strategy_context_path=DEFAULT_STRATEGY_CONTEXT,
                     )
                 except (OSError, ValueError, RuntimeError) as exc:
                     print(f"POSITION CHECK ERROR (no blind order retry): {type(exc).__name__}: {exc}")

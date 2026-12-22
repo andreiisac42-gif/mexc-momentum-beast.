@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import tempfile
 from decimal import Decimal, InvalidOperation
@@ -136,6 +137,7 @@ def _load_pending_closes(path: Path) -> list[dict[str, str]]:
                 raise ValueError("Malformed pending-close row")
             order_id, symbol = row.get("order_id"), row.get("symbol")
             direction, reason = row.get("direction"), row.get("exit_reason")
+            strategy_name, features = row.get("strategy_name"), row.get("features")
             if (not isinstance(order_id, str) or not order_id
                     or not isinstance(symbol, str) or not symbol.endswith("USDT")
                     or not symbol[:-4].isalnum()
@@ -143,11 +145,30 @@ def _load_pending_closes(path: Path) -> list[dict[str, str]]:
                     or not isinstance(reason, str) or not reason.strip()
                     or order_id in seen):
                 raise ValueError("Invalid or duplicate pending-close identity")
-            seen.add(order_id)
-            clean.append({
+            item = {
                 "order_id": order_id, "symbol": symbol,
                 "direction": direction, "exit_reason": reason.strip(),
-            })
+            }
+            if strategy_name is not None or features is not None:
+                allowed = {
+                    "TREND_FOLLOWING", "BREAKOUT", "PULLBACK_CONTINUATION",
+                    "MEAN_REVERSION", "MULTITIMEFRAME_MOMENTUM",
+                }
+                expected = {
+                    "signal_score", "regime_confidence", "volume_ratio",
+                    "spread_bps", "atr_pct", "chart_alignment",
+                }
+                if (strategy_name not in allowed or not isinstance(features, dict)
+                        or set(features) != expected):
+                    raise ValueError("Invalid pending-close strategy context")
+                for key, value in features.items():
+                    if (not isinstance(value, (int, float)) or isinstance(value, bool)
+                            or not math.isfinite(float(value))):
+                        raise ValueError("Invalid pending-close strategy feature")
+                item["strategy_name"] = strategy_name
+                item["features"] = dict(features)
+            seen.add(order_id)
+            clean.append(item)
         return clean
     except (OSError, ValueError, TypeError, KeyError) as exc:
         raise ValueError("Pending learning-close state is corrupt") from exc
@@ -165,6 +186,7 @@ def _save_pending_closes(path: Path, rows: list[dict[str, str]]) -> None:
 
 def queue_pending_close(
     path: Path, *, order_id: str, symbol: str, direction: str, exit_reason: str,
+    strategy_name: str | None = None, features: dict[str, float] | None = None,
 ) -> int:
     rows = _load_pending_closes(path)
     if any(row["order_id"] == order_id for row in rows):
@@ -173,12 +195,30 @@ def queue_pending_close(
             or not symbol.endswith("USDT") or direction not in {"LONG", "SHORT"}
             or not isinstance(exit_reason, str) or not exit_reason.strip()):
         raise ValueError("Invalid pending learning-close identity")
-    if len(rows) >= 100:
-        raise ValueError("Pending learning-close journal is full; refusing to discard outcomes")
-    rows.append({
+    item = {
         "order_id": order_id, "symbol": symbol,
         "direction": direction, "exit_reason": exit_reason.strip(),
-    })
+    }
+    if strategy_name is not None or features is not None:
+        allowed = {
+            "TREND_FOLLOWING", "BREAKOUT", "PULLBACK_CONTINUATION",
+            "MEAN_REVERSION", "MULTITIMEFRAME_MOMENTUM",
+        }
+        expected = {
+            "signal_score", "regime_confidence", "volume_ratio",
+            "spread_bps", "atr_pct", "chart_alignment",
+        }
+        if strategy_name not in allowed or not isinstance(features, dict) or set(features) != expected:
+            raise ValueError("Invalid pending-close strategy context")
+        for key, value in features.items():
+            if (not isinstance(value, (int, float)) or isinstance(value, bool)
+                    or not math.isfinite(float(value))):
+                raise ValueError(f"Invalid pending-close strategy feature: {key}")
+        item["strategy_name"] = strategy_name
+        item["features"] = dict(features)
+    if len(rows) >= 100:
+        raise ValueError("Pending learning-close journal is full; refusing to discard outcomes")
+    rows.append(item)
     _save_pending_closes(path, rows)
     return len(rows)
 
