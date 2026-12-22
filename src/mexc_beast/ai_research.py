@@ -86,7 +86,7 @@ def research_market(context: Mapping[str, Any], *, performance: Mapping[str, Any
         )},
         {"role": "user", "content": encoded},
     ]
-    result = model_request(messages, json_mode=True)
+    result = model_request(messages)
     return validate_research_result(result)
 
 
