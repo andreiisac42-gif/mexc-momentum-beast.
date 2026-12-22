@@ -1519,7 +1519,7 @@ def main() -> int:
     print("Orders: ENABLED (Demo only)" if enabled else "Orders: DISABLED (plan-only)")
     print("Adaptive leverage: 0x / 10x / 15x / 20x / 30x / 50x / 80x / 100x, capped per contract")
     print("AGGRESSIVE DEMO RISK: 0.25% per trade; adaptive leverage up to 100x/instrument cap; max 10 positions; gross exposure <=2.0x equity; "
-          "daily loss stop 2%; drawdown stop 5%; no martingale")
+          "daily loss stop 5%; drawdown stop 5%; no martingale")
     print("Maximum Demo entry attempts: UNLIMITED" if args.max_demo_orders == 0 else f"Maximum Demo entry attempts for this run: {args.max_demo_orders}")
     print("Runtime: CONTINUOUS until Ctrl+C" if args.duration_seconds == 0 else f"Entry window: {args.duration_seconds} seconds")
     print(f"Hard per-entry Demo notional cap: {args.max_demo_notional_usdt} USDT")
