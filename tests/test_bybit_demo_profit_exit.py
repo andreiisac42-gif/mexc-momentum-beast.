@@ -158,7 +158,7 @@ class FeeAwareProfitExitTests(unittest.TestCase):
         self.assertIn("is not positive", blocked)
 
     def test_fresh_positive_net_pnl_allows_close_even_without_reversal(self):
-        fresh_position = self.position(gross="1.00", mark="101", size="10", entry="100")
+        fresh_position = self.position(gross="1.00", mark="101")
         reason, _, blocked = _fresh_profit_exit_reason(
             fresh_position,
             fee_rate=D("0.0006"),
