@@ -9,12 +9,11 @@ from decimal import Decimal, ROUND_DOWN, ROUND_UP
 
 from mexc_beast.bybit_demo_risk import DemoOrderPlan, DemoRiskConfig, build_demo_order_plan
 from mexc_beast.bybit_scan import BybitSignalRow
+from mexc_beast.bybit_strategy_engine import StrategyChoice, choose_strategy
 from mexc_beast.exchange.bybit_public import BybitInstrument
 
 ZERO = Decimal("0")
 ONE = Decimal("1")
-STOP_ATR_MULTIPLIER = Decimal("1.5")
-BASE_TARGET_R_MULTIPLIER = Decimal("1.8")
 MAX_TARGET_R_MULTIPLIER = Decimal("4.0")
 
 
@@ -24,6 +23,8 @@ class BybitDecision:
     status: str
     reason: str
     plan: DemoOrderPlan | None
+    strategy_name: str | None = None
+    strategy_score: int = 0
 
 
 def _round_to_step(value: Decimal, step: Decimal, rounding: str) -> Decimal:
@@ -56,6 +57,12 @@ def build_bybit_decision(
         return BybitDecision(row.symbol, "NO_TRADE", "INSTRUMENT_MISMATCH", None)
     if row.atr_pct is None or not row.atr_pct.is_finite() or row.atr_pct <= ZERO:
         return BybitDecision(row.symbol, "NO_TRADE", "ATR_CONTEXT_UNAVAILABLE", None)
+
+    strategy = choose_strategy(row)
+    if strategy is None:
+        return BybitDecision(
+            row.symbol, "NO_TRADE", "NO_STRATEGY_MATCHED_MARKET_REGIME", None
+        )
 
     # The short-term ATR used for stop sizing is not a substitute for the
     # higher-timeframe regime ATR. Reject high-volatility regimes independently.
@@ -120,7 +127,7 @@ def build_bybit_decision(
             return BybitDecision(row.symbol, "NO_TRADE", "SHORT_OVERSOLD_EXTENSION", None)
 
     entry = row.last_price
-    atr_distance = entry * row.atr_pct / Decimal("100") * STOP_ATR_MULTIPLIER
+    atr_distance = entry * row.atr_pct / Decimal("100") * strategy.stop_atr_multiplier
     if entry <= ZERO or atr_distance <= ZERO:
         return BybitDecision(row.symbol, "NO_TRADE", "INVALID_ENTRY_OR_ATR", None)
 
@@ -146,8 +153,8 @@ def build_bybit_decision(
         config.minimum_reward_risk * all_in_stop_risk
         + (Decimal("2") * entry * cost_rate)
     ) / (ONE - cost_rate)
-    base_reward_distance = stop_distance * BASE_TARGET_R_MULTIPLIER
-    maximum_reward_distance = stop_distance * MAX_TARGET_R_MULTIPLIER
+    base_reward_distance = stop_distance * strategy.target_r_multiple
+    maximum_reward_distance = stop_distance * max(MAX_TARGET_R_MULTIPLIER, strategy.target_r_multiple)
     target_distance = min(
         maximum_reward_distance,
         max(base_reward_distance, required_reward_distance),
@@ -190,6 +197,8 @@ def build_bybit_decision(
             "PLAN_READY" if plan.accepted else "NO_TRADE",
             plan.reason,
             plan,
+            strategy.name,
+            strategy.score,
         )
 
     if (not existing_symbol_notional.is_finite()
@@ -249,4 +258,7 @@ def build_bybit_decision(
     if (plan.leverage > effective_max_leverage
             or existing_symbol_notional + (plan.notional or ZERO) > tier_limit):
         return BybitDecision(row.symbol, "NO_TRADE", "RISK_TIER_PREFLIGHT_FAILED", None)
-    return BybitDecision(row.symbol, "PLAN_READY", plan.reason, plan)
+    return BybitDecision(
+        row.symbol, "PLAN_READY", plan.reason, plan,
+        strategy.name, strategy.score,
+    )
