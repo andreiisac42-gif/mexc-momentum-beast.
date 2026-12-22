@@ -229,6 +229,7 @@ def evaluate_momentum(
     minimum_score: int = 75,
     minimum_volume_ratio: Decimal = Decimal("1.5"),
     allow_three_timeframe_alignment: bool = False,
+    allow_strong_min1_pullback: bool = False,
 ) -> MomentumEvaluation:
     """Score a closed-candle-only LONG/SHORT setup across four timeframes.
 
@@ -291,15 +292,16 @@ def evaluate_momentum(
         dissenting = [item for item in measurements if item.direction != selected_direction]
         # Allow a 3-of-4 timeframe majority when the sole opposing
         # timeframe is weak. Strong counter-trends remain a hard veto.
-        weak_min1_pullback = (
-            len(dissenting) == 1
-            and not dissenting[0].strong
+        min1_pullback = len(dissenting) == 1 and dissenting[0].interval == "Min1"
+        acceptable_min1_pullback = (
+            min1_pullback
+            and (not dissenting[0].strong or allow_strong_min1_pullback)
         )
         if not (
             allow_three_timeframe_alignment
             and counts[selected_direction] == 3
             and len(dissenting) == 1
-            and weak_min1_pullback
+            and acceptable_min1_pullback
         ):
             divergence_detail = ";".join(
                 f"{item.interval}={item.direction}:{item.percent_return:+.4f}%"
@@ -369,7 +371,16 @@ def evaluate_momentum(
     ):
         return MomentumEvaluation(None, ("STRONG_HIGHER_TIMEFRAME_TREND_OPPOSES_SIGNAL",))
 
-    minimum_chart_alignment = 1 if allow_three_timeframe_alignment else 2
+    # A strong one-minute counter-move is treated as a possible pullback only
+    # when the three slower frames agree AND the independent chart vote confirms
+    # the selected direction. It never overrides disagreement on Min5/15/60.
+    strong_min1_pullback = (
+        aligned_count == 3
+        and measurements[0].interval == "Min1"
+        and measurements[0].direction != selected_direction
+        and measurements[0].strong
+    )
+    minimum_chart_alignment = 2 if strong_min1_pullback else (1 if allow_three_timeframe_alignment else 2)
     if chart_alignment < minimum_chart_alignment:
         return MomentumEvaluation(None, ("CHART_CONTEXT_CONFLICT",))
 
@@ -384,6 +395,9 @@ def evaluate_momentum(
     elif measurements[0].direction != selected_direction:
         score += 5
         reasons.append("MIN1_PULLBACK_WITH_HIGHER_TIMEFRAME_ALIGNMENT")
+        if strong_min1_pullback:
+            score -= 5
+            reasons.append("STRONG_MIN1_COUNTER_MOVE_SCORE_PENALTY")
     # Only momentum supporting the selected direction contributes to the
     # strength bonus. A strong counter-trend H1 candle must not inflate score.
     strong_count = sum(

@@ -74,7 +74,7 @@ def scan_bybit(
     minimum_turnover: Decimal = Decimal("1000000"),
     maximum_spread_bps: Decimal = Decimal("12"),
     minimum_score: int = 75,
-    minimum_volume_ratio: Decimal = Decimal("1.5"),
+    minimum_volume_ratio: Decimal = Decimal("1.0"),
     now_seconds: int | None = None,
     fetch_klines: Callable | None = None,
     watch_symbols: set[str] | None = None,
@@ -154,6 +154,7 @@ def scan_bybit(
                     now_seconds=now, minimum_score=minimum_score,
                     minimum_volume_ratio=minimum_volume_ratio,
                     allow_three_timeframe_alignment=True,
+                    allow_strong_min1_pullback=True,
                 )
                 signal = replace(evaluation.signal, symbol=symbol) if evaluation.signal else None
                 rejected = evaluation.rejection_reasons
