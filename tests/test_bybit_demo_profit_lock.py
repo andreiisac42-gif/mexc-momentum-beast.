@@ -11,9 +11,10 @@ from mexc_beast.bybit_demo_profit_lock import evaluate_profit_lock
 
 
 class ProfitLockStateMachineTests(unittest.TestCase):
-    def evaluate(self, record, current, *, notional="10000", reversal=False):
+    def evaluate(self, record, current, *, gross=None, notional="10000", reversal=False):
         return evaluate_profit_lock(
             record, current_net_profit=D(current), notional_usdt=D(notional),
+            current_gross_profit=None if gross is None else D(gross),
             reversal_confirmed=reversal,
         )
 
@@ -24,6 +25,25 @@ class ProfitLockStateMachineTests(unittest.TestCase):
         self.assertTrue(decision.armed)
         self.assertEqual(state["peak_net_profit"], "0.06")
         self.assertEqual(decision.exit_floor, D("0.05"))
+
+
+    def test_arms_from_gross_price_profit_before_net_break_even(self):
+        state, decision = self.evaluate(None, "-0.03", gross="0.12", notional="100")
+        self.assertTrue(decision.armed)
+        self.assertEqual(state["peak_gross_profit"], "0.12")
+        self.assertEqual(state["peak_net_profit"], "0")
+
+    def test_gross_peak_retracement_exits_once_net_is_positive(self):
+        state, first = self.evaluate(None, "-0.02", gross="0.20", notional="100")
+        self.assertEqual(first.action, "HOLD")
+        _, decision = self.evaluate(state, "0.01", gross="0.15", notional="100")
+        self.assertEqual(decision.action, "EXIT")
+        self.assertEqual(decision.reason, "PROFIT_RETRACEMENT")
+
+    def test_gross_retracement_never_forces_negative_net_close(self):
+        state, _ = self.evaluate(None, "-0.02", gross="0.20", notional="100")
+        _, decision = self.evaluate(state, "-0.01", gross="0.10", notional="100")
+        self.assertEqual(decision.action, "HOLD")
 
     def test_peak_is_persisted_and_updated(self):
         state, _ = self.evaluate(None, "10")
@@ -132,7 +152,7 @@ class ProfitLockStateMachineTests(unittest.TestCase):
     def test_profit_lock_state_round_trips_atomically(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "profit-lock.json"
-            expected = {"BTCUSDT:LONG": {"peak_net_profit": "12.5", "armed": "true"}}
+            expected = {"BTCUSDT:LONG": {"peak_net_profit": "12.5", "peak_gross_profit": "0", "armed": "true"}}
             persist_profit_lock_state(path, expected)
             self.assertEqual(load_profit_lock_state(path), expected)
 

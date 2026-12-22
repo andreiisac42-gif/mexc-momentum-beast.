@@ -338,6 +338,7 @@ def _fresh_profit_exit_reason(
         fresh_state, fresh_decision = evaluate_profit_lock(
             lock_record,
             current_net_profit=fresh_estimate.estimated_net_pnl,
+            current_gross_profit=fresh_estimate.gross_unrealised_pnl,
             notional_usdt=fresh_notional,
             reversal_confirmed=reversal,
         )
@@ -428,6 +429,7 @@ def manage_fee_aware_profit_exits(
             updated, decision = evaluate_profit_lock(
                 lock_state.get(key),
                 current_net_profit=estimate.estimated_net_pnl,
+                current_gross_profit=estimate.gross_unrealised_pnl,
                 notional_usdt=notional,
                 reversal_confirmed=reversal,
             )
@@ -444,9 +446,12 @@ def manage_fee_aware_profit_exits(
             f"notional={notional:.5f} fee_source={fee_source}"
         )
         print(
-            f"PEAK NET PROFIT {symbol}: peak={decision.peak_net_profit:+.5f} "
-            f"current={decision.current_net_profit:+.5f} "
-            f"lock_floor={decision.exit_floor:.5f} armed={decision.armed}"
+            f"PROFIT PEAKS {symbol}: gross_peak={getattr(decision, 'peak_gross_profit', estimate.gross_unrealised_pnl):+.5f} "
+            f"gross_now={getattr(decision, 'current_gross_profit', estimate.gross_unrealised_pnl):+.5f} "
+            f"gross_floor={getattr(decision, 'gross_exit_floor', D('0')):.5f}; "
+            f"net_peak={decision.peak_net_profit:+.5f} "
+            f"net_now={decision.current_net_profit:+.5f} "
+            f"net_floor={decision.exit_floor:.5f} armed={decision.armed}"
         )
         if decision.reason == "PROFIT_LOCK_ARMED":
             print(f"PROFIT LOCK ARMED {symbol}: activation reached; tracking net-profit peak.")
@@ -573,10 +578,13 @@ def load_profit_lock_state(path: Path) -> dict[str, dict[str, str]]:
                     or direction not in {"LONG", "SHORT"}):
                 raise ValueError("Invalid profit-lock position key")
             peak = D(str(record.get("peak_net_profit")))
-            if not peak.is_finite() or peak < 0:
+            gross_peak = D(str(record.get("peak_gross_profit", "0")))
+            if (not peak.is_finite() or peak < 0
+                    or not gross_peak.is_finite() or gross_peak < 0):
                 raise ValueError("Invalid profit-lock peak")
             clean[key] = {
                 "peak_net_profit": str(peak),
+                "peak_gross_profit": str(gross_peak),
                 "armed": record["armed"],
             }
         return clean
@@ -593,9 +601,11 @@ def persist_profit_lock_state(path: Path, records: dict[str, dict[str, str]]) ->
             raise ValueError("Invalid profit-lock state")
         symbol, direction = key.rsplit(":", 1)
         peak = D(str(record.get("peak_net_profit")))
+        gross_peak = D(str(record.get("peak_gross_profit", "0")))
         if (not symbol.endswith("USDT") or not symbol[:-4].isalnum()
                 or direction not in {"LONG", "SHORT"}
-                or not peak.is_finite() or peak < 0):
+                or not peak.is_finite() or peak < 0
+                or not gross_peak.is_finite() or gross_peak < 0):
             raise ValueError("Invalid profit-lock state")
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = json.dumps({"schema_version": 1, "positions": records}, sort_keys=True)

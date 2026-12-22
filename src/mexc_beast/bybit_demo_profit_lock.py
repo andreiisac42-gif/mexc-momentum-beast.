@@ -22,8 +22,11 @@ class ProfitLockDecision:
     action: str
     reason: str
     peak_net_profit: Decimal
+    peak_gross_profit: Decimal
     current_net_profit: Decimal
+    current_gross_profit: Decimal
     exit_floor: Decimal
+    gross_exit_floor: Decimal
     armed: bool
 
 
@@ -42,17 +45,18 @@ def evaluate_profit_lock(
     *,
     current_net_profit: Decimal,
     notional_usdt: Decimal,
+    current_gross_profit: Decimal | None = None,
     reversal_confirmed: bool = False,
     activation_usdt: Decimal = DEFAULT_ACTIVATION_USDT,
     minimum_giveback_usdt: Decimal = DEFAULT_MIN_GIVEBACK_USDT,
     giveback_fraction: Decimal = DEFAULT_GIVEBACK_FRACTION,
     minimum_locked_net_usdt: Decimal = MIN_LOCKED_NET_USDT,
 ) -> tuple[dict[str, str], ProfitLockDecision]:
-    """Arm early and take a retracement exit at any still-positive estimated net PnL.
+    """Track gross and net peaks; exit a retracement only at positive net PnL.
 
-    The activation threshold is max(0.02 USDT, 1 bp of position notional).
-    Once armed, a pullback of max(0.01 USDT, 15% of peak net profit) triggers
-    an exit whenever estimated net PnL remains positive. There is deliberately
+    Arm when either gross or net profit reaches max(0.02 USDT, 1 bp of
+    position notional). A retracement from either peak can trigger an exit,
+    but only while fresh estimated net PnL remains positive. There is deliberately
     no fixed minimum-profit floor: fees and conservative slippage are already
     deducted by the caller's fresh net-PnL estimate. A confirmed multi-timeframe
     reversal remains a risk exit even when net PnL is negative. If price gaps to
@@ -60,6 +64,7 @@ def evaluate_profit_lock(
     for recovery or a confirmed reversal / exchange-side protective exit.
     """
     current = _decimal(current_net_profit, "current net profit")
+    gross = current if current_gross_profit is None else _decimal(current_gross_profit, "current gross profit")
     notional = _decimal(notional_usdt, "position notional")
     activation = _decimal(activation_usdt, "activation threshold")
     min_giveback = _decimal(minimum_giveback_usdt, "minimum giveback")
@@ -70,22 +75,27 @@ def evaluate_profit_lock(
         raise ValueError("Invalid profit-lock configuration")
 
     previous_peak = ZERO
+    previous_gross_peak = ZERO
     armed = False
     if record is not None:
         if not isinstance(record, dict):
             raise ValueError("Malformed profit-lock record")
         previous_peak = _decimal(record.get("peak_net_profit", "0"), "saved peak")
+        previous_gross_peak = _decimal(record.get("peak_gross_profit", "0"), "saved gross peak")
         armed_value = record.get("armed", "false")
         if armed_value not in {"true", "false"}:
             raise ValueError("Malformed profit-lock armed flag")
         armed = armed_value == "true"
-        if previous_peak < ZERO:
-            raise ValueError("Saved peak cannot be negative")
+        if previous_peak < ZERO or previous_gross_peak < ZERO:
+            raise ValueError("Saved profit peaks cannot be negative")
 
     was_armed = armed
     peak = max(previous_peak, current)
+    gross_peak = max(previous_gross_peak, gross)
     activation_level = max(activation, notional * D("0.0001"))
-    if not armed and peak >= activation_level:
+    # Arm from the first meaningful favourable price move, even while fees
+    # still leave estimated net PnL below zero.
+    if not armed and max(peak, gross_peak) >= activation_level:
         armed = True
         reason = "PROFIT_LOCK_ARMED"
         action = "HOLD"
@@ -95,9 +105,13 @@ def evaluate_profit_lock(
 
     giveback = max(min_giveback, peak * fraction)
     exit_floor = max(floor, peak - giveback) if armed else ZERO
+    gross_giveback = max(min_giveback, gross_peak * fraction)
+    gross_exit_floor = max(ZERO, gross_peak - gross_giveback) if armed else ZERO
     if reversal_confirmed:
         action, reason = "EXIT", "REVERSAL_EXIT"
-    elif armed and current <= exit_floor and current > ZERO:
+    elif armed and current > ZERO and (
+        current <= exit_floor or (gross_peak >= activation_level and gross <= gross_exit_floor)
+    ):
         action, reason = "EXIT", "PROFIT_RETRACEMENT"
     elif was_armed and current <= ZERO:
         # A fast move can gap through the positive-profit trigger between polls.
@@ -106,10 +120,13 @@ def evaluate_profit_lock(
 
     updated = {
         "peak_net_profit": str(peak),
+        "peak_gross_profit": str(gross_peak),
         "armed": "true" if armed else "false",
     }
     decision = ProfitLockDecision(
         action=action, reason=reason, peak_net_profit=peak,
-        current_net_profit=current, exit_floor=exit_floor, armed=armed,
+        peak_gross_profit=gross_peak, current_net_profit=current,
+        current_gross_profit=gross, exit_floor=exit_floor,
+        gross_exit_floor=gross_exit_floor, armed=armed,
     )
     return updated, decision
