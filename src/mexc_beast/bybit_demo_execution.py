@@ -390,7 +390,6 @@ class BybitDemoExecutionClient:
         if rate is None:
             rate = Decimal("0.0006")
             source = "standard taker fallback; exchange rate/history unavailable"
-        cache_seconds = 30 if source.startswith("standard taker fallback") else 300
         self._fee_rate_cache[symbol] = (time.monotonic(), rate, source)
         return rate
 
