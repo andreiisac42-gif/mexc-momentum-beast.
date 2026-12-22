@@ -230,6 +230,7 @@ def evaluate_momentum(
     minimum_volume_ratio: Decimal = Decimal("1.5"),
     allow_three_timeframe_alignment: bool = False,
     allow_strong_min1_pullback: bool = False,
+    allow_majority_countertrend: bool = False,
 ) -> MomentumEvaluation:
     """Score a closed-candle-only LONG/SHORT setup across four timeframes.
 
@@ -290,18 +291,27 @@ def evaluate_momentum(
         }
         selected_direction = max(counts, key=counts.get)
         dissenting = [item for item in measurements if item.direction != selected_direction]
-        # Allow a 3-of-4 timeframe majority when the sole opposing
-        # timeframe is weak. Strong counter-trends remain a hard veto.
+        # Standard profile accepts only the established Min1 pullback path.
+        # The Bybit Demo profile may additionally test a dedicated countertrend
+        # path when Min1/Min5/Min15 agree against Min60. This is NOT a blanket
+        # removal of timeframe validation: it requires a later 3/3 chart,
+        # elevated relative volume, and a structure break before qualification.
         min1_pullback = len(dissenting) == 1 and dissenting[0].interval == "Min1"
         acceptable_min1_pullback = (
             min1_pullback
             and (not dissenting[0].strong or allow_strong_min1_pullback)
         )
+        lower_timeframe_majority = (
+            allow_majority_countertrend
+            and counts[selected_direction] == 3
+            and len(dissenting) == 1
+            and dissenting[0].interval == "Min60"
+        )
         if not (
             allow_three_timeframe_alignment
             and counts[selected_direction] == 3
             and len(dissenting) == 1
-            and acceptable_min1_pullback
+            and (acceptable_min1_pullback or lower_timeframe_majority)
         ):
             divergence_detail = ";".join(
                 f"{item.interval}={item.direction}:{item.percent_return:+.4f}%"
@@ -363,11 +373,29 @@ def evaluate_momentum(
         "BREAKOUT_UP" in chart_diagnostics if selected_direction == "LONG"
         else "BREAKOUT_DOWN" in chart_diagnostics
     )
+    majority_countertrend = (
+        len(directions) > 1
+        and allow_majority_countertrend
+        and measurements[0].direction == selected_direction
+        and measurements[1].direction == selected_direction
+        and measurements[2].direction == selected_direction
+        and measurements[3].direction != selected_direction
+    )
+    # Countertrend entries are a separate, deliberately narrow Demo playbook:
+    # all three lower frames must agree, the Min1 chart must fully align,
+    # volume must expand, and price must break local structure.
+    countertrend_confirmed = (
+        majority_countertrend
+        and chart_alignment == 3
+        and volume_ratio >= Decimal("1.20")
+        and breakout_in_direction
+    )
     if (
         regime_bias in {"LONG", "SHORT"}
         and regime_bias != selected_direction
         and regime_confidence >= Decimal("0.70")
         and not breakout_in_direction
+        and not countertrend_confirmed
     ):
         return MomentumEvaluation(None, ("STRONG_HIGHER_TIMEFRAME_TREND_OPPOSES_SIGNAL",))
 
@@ -380,9 +408,15 @@ def evaluate_momentum(
         and measurements[0].direction != selected_direction
         and measurements[0].strong
     )
-    minimum_chart_alignment = 2 if strong_min1_pullback else (1 if allow_three_timeframe_alignment else 2)
+    minimum_chart_alignment = (
+        3 if majority_countertrend else
+        2 if strong_min1_pullback else
+        1 if allow_three_timeframe_alignment else 2
+    )
     if chart_alignment < minimum_chart_alignment:
         return MomentumEvaluation(None, ("CHART_CONTEXT_CONFLICT",))
+    if majority_countertrend and not countertrend_confirmed:
+        return MomentumEvaluation(None, ("COUNTERTREND_CONFIRMATION_REQUIRED",))
 
     # Quality points combine independent evidence. The old 60+20+15 formula
     # could award 95 while chart confirmation contributed nothing; that was
@@ -390,6 +424,9 @@ def evaluate_momentum(
     score = 50
     reasons = (["ALL_TIMEFRAMES_ALIGNED"] if aligned_count == 4
                else ["THREE_OF_FOUR_TIMEFRAMES_ALIGNED"])
+    if majority_countertrend:
+        reasons.append("THREE_LOWER_TIMEFRAMES_COUNTERTREND")
+        reasons.append("MIN60_OPPOSITION_ACCEPTED_WITH_CONFIRMATION")
     if aligned_count == 4:
         score += 15
     elif measurements[0].direction != selected_direction:
