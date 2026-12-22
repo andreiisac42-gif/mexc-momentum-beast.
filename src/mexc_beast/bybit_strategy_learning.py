@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 DEFAULT_STRATEGY_MODEL = Path("reports/bybit_strategy_model.json")
+DEFAULT_SHADOW_STRATEGY_MODEL = Path("reports/bybit_shadow_strategy_model.json")
 STRATEGIES = {
     "TREND_FOLLOWING",
     "BREAKOUT",
@@ -188,6 +189,37 @@ def record_verified_strategy_outcome(
     return {"recorded": True, "duplicate": False,
             "samples": model["samples"], "strategy": strategy_name,
             "normalized_reward": reward}
+
+
+def record_shadow_strategy_outcome(
+    path: Path = DEFAULT_SHADOW_STRATEGY_MODEL, *,
+    candidate_id: str, strategy_name: str,
+    features: Mapping[str, Any], net_return_pct: str | float,
+) -> dict[str, Any]:
+    """Train a separate shadow-only model from hypothetical, cost-adjusted outcomes."""
+    if not isinstance(candidate_id, str) or len(candidate_id) != 64:
+        raise ValueError("Invalid shadow candidate identity")
+    if strategy_name not in STRATEGIES:
+        raise ValueError("Unknown shadow strategy name")
+    try:
+        net_pct = float(net_return_pct)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Invalid shadow net return") from exc
+    if not math.isfinite(net_pct):
+        raise ValueError("Invalid shadow net return")
+    # A notional of 100 makes the normalized reward equal to net percent / 100.
+    return record_verified_strategy_outcome(
+        path, trade_id="shadow:" + candidate_id,
+        strategy_name=strategy_name, features=features,
+        closed_pnl=net_pct, entry_notional=100.0,
+    )
+
+
+def build_shadow_strategy_learning_report(
+    path: Path = DEFAULT_SHADOW_STRATEGY_MODEL,
+) -> dict[str, Any]:
+    """Report shadow-only model metrics without mixing them with exchange fills."""
+    return build_strategy_learning_report(path)
 
 
 def predict_strategy_probability(
