@@ -17,9 +17,9 @@ class RepairError(RuntimeError):
     pass
 
 
-def _run(command, cwd, timeout=900):
+def _run(command, cwd, timeout=900, env=None):
     return subprocess.run(command, cwd=cwd, text=True, capture_output=True,
-                          timeout=timeout, check=False)
+                          timeout=timeout, check=False, env=env)
 
 
 def _validate_patch_scope(patch):
@@ -83,10 +83,13 @@ def prepare_repair_candidate(failure_log: str, *, repository: str = ".",
             applied = _run(["git", "apply", str(patch_file)], worktree, 60)
             if applied.returncode:
                 raise RepairError("Generated patch could not be applied in sandbox")
-            compile_result = _run(["python", "-m", "compileall", "-q", "src"], worktree, 180)
+            test_env = os.environ.copy()
+            existing_pythonpath = test_env.get("PYTHONPATH", "")
+            test_env["PYTHONPATH"] = str(worktree / "src") + (os.pathsep + existing_pythonpath if existing_pythonpath else "")
+            compile_result = _run(["python", "-m", "compileall", "-q", "src"], worktree, 180, env=test_env)
             if compile_result.returncode:
                 raise RepairError("Candidate failed compileall")
-            tests = _run(["python", "-m", "unittest", "discover", "-s", "tests"], worktree, 900)
+            tests = _run(["python", "-m", "unittest", "discover", "-s", "tests"], worktree, 900, env=test_env)
             if tests.returncode:
                 raise RepairError("Candidate failed unit tests")
             return {
