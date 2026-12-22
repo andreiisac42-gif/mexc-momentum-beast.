@@ -46,6 +46,23 @@ class BybitDemoExecutionClientTests(unittest.TestCase):
             "Bybit execution history weighted effective fee",
         )
 
+    def test_taker_fee_rate_ignores_incomplete_execution_fee_rows(self):
+        with patch.object(
+            self.client, "_request",
+            side_effect=[
+                BybitDemoExecutionError("unsupported"),
+                {"list": [
+                    {"execValue": "100"},
+                    {"execFee": "0.001"},
+                ]},
+            ],
+        ):
+            self.assertEqual(self.client.get_taker_fee_rate("SOLUSDT"), D("0.0006"))
+        self.assertIn(
+            "fallback",
+            self.client.get_taker_fee_rate_source("SOLUSDT"),
+        )
+
     def test_taker_fee_rate_uses_standard_fallback_only_when_exchange_data_unavailable(self):
         with patch.object(
             self.client, "_request",
