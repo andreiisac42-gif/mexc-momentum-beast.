@@ -11,7 +11,8 @@ from decimal import Decimal, InvalidOperation
 from typing import Iterable
 
 from mexc_beast.bybit_strategy_learning import (
-    DEFAULT_STRATEGY_MODEL, predict_strategy_probability,
+    DEFAULT_SHADOW_STRATEGY_MODEL, DEFAULT_STRATEGY_MODEL,
+    predict_strategy_probability,
 )
 
 D = Decimal
@@ -217,10 +218,29 @@ def choose_strategy(row) -> StrategyChoice | None:
                 strategy_name=candidate.name,
                 features=features,
             )
-            score = max(0, min(100, candidate.score + int(learned["adjustment"])))
+            # Shadow observations are a secondary signal only: require ten
+            # resolved hypothetical outcomes and cap their contribution at
+            # +/-2 ranking points. Verified fills retain the stronger weight.
+            try:
+                shadow = predict_strategy_probability(
+                    DEFAULT_SHADOW_STRATEGY_MODEL,
+                    strategy_name=candidate.name,
+                    features=features,
+                )
+                shadow_adjustment = (
+                    max(-2, min(2, int(round(float(shadow["adjustment"]) * 0.25))))
+                    if int(shadow["samples"]) >= 10 else 0
+                )
+            except (OSError, ValueError, TypeError, ArithmeticError):
+                shadow = {"samples": 0, "probability": 0.5}
+                shadow_adjustment = 0
+            combined_adjustment = int(learned["adjustment"]) + shadow_adjustment
+            score = max(0, min(100, candidate.score + combined_adjustment))
             rationale = candidate.rationale + (
-                f"ONLINE_MODEL_P={float(learned['probability']):.3f}",
-                f"ONLINE_MODEL_N={int(learned['samples'])}",
+                f"VERIFIED_MODEL_P={float(learned['probability']):.3f}",
+                f"VERIFIED_MODEL_N={int(learned['samples'])}",
+                f"SHADOW_MODEL_N={int(shadow['samples'])}",
+                f"SHADOW_ADJUSTMENT={shadow_adjustment}",
             )
             adjusted.append(StrategyChoice(
                 candidate.name, candidate.direction, score,
