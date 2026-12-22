@@ -237,6 +237,9 @@ def choose_strategy(row) -> StrategyChoice | None:
             combined_adjustment = int(learned["adjustment"]) + shadow_adjustment
             score = max(0, min(100, candidate.score + combined_adjustment))
             rationale = candidate.rationale + (
+                # Keep the established diagnostic keys for existing reports.
+                f"ONLINE_MODEL_P={float(learned['probability']):.3f}",
+                f"ONLINE_MODEL_N={int(learned['samples'])}",
                 f"VERIFIED_MODEL_P={float(learned['probability']):.3f}",
                 f"VERIFIED_MODEL_N={int(learned['samples'])}",
                 f"SHADOW_MODEL_N={int(shadow['samples'])}",
