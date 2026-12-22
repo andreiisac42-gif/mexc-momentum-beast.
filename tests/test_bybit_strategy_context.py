@@ -3,7 +3,9 @@ import unittest
 from pathlib import Path
 
 from mexc_beast.bybit_demo_learning import load_pending_closes, queue_pending_close
-from mexc_beast.bybit_demo_runner import load_strategy_context, persist_strategy_context
+from mexc_beast.bybit_demo_runner import (
+    load_strategy_context, persist_strategy_context, reconcile_flat_strategy_context,
+)
 
 
 FEATURES = {
@@ -19,6 +21,9 @@ CONTEXT = {
         "strategy_name": "BREAKOUT",
         "direction": "LONG",
         "features": FEATURES,
+        "entry_price": "100",
+        "entry_quantity": "2",
+        "opened_at_ms": 1000,
     }
 }
 
@@ -60,6 +65,48 @@ class StrategyContextPersistenceTests(unittest.TestCase):
             rows = load_pending_closes(path)
             self.assertEqual(rows[0]["strategy_name"], "BREAKOUT")
             self.assertEqual(rows[0]["features"], FEATURES)
+
+    def test_exchange_native_close_trains_model_only_after_full_size_is_verified(self):
+        class Private:
+            def get_closed_pnl_history(self, *, symbol, limit):
+                self.query = (symbol, limit)
+                return [{
+                    "orderId": "close-123", "side": "Sell", "closedSize": "2",
+                    "avgEntryPrice": "100", "avgExitPrice": "101",
+                    "closedPnl": "1.5", "updatedTime": "2000",
+                }]
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            contexts = {key: dict(value) for key, value in CONTEXT.items()}
+            private = Private()
+            learned = reconcile_flat_strategy_context(
+                private, contexts, set(),
+                learning_path=root / "outcomes.json",
+                model_path=root / "model.json",
+            )
+            self.assertEqual(learned, 1)
+            self.assertEqual(contexts, {})
+            self.assertEqual(private.query, ("BTCUSDT", 50))
+
+    def test_incomplete_exchange_close_history_keeps_context_for_retry(self):
+        class Private:
+            def get_closed_pnl_history(self, *, symbol, limit):
+                return [{
+                    "orderId": "partial-close", "side": "Sell", "closedSize": "1",
+                    "avgEntryPrice": "100", "avgExitPrice": "101",
+                    "closedPnl": "0.7", "updatedTime": "2000",
+                }]
+
+        with tempfile.TemporaryDirectory() as directory:
+            contexts = {key: dict(value) for key, value in CONTEXT.items()}
+            learned = reconcile_flat_strategy_context(
+                Private(), contexts, set(),
+                learning_path=Path(directory) / "outcomes.json",
+                model_path=Path(directory) / "model.json",
+            )
+            self.assertEqual(learned, 0)
+            self.assertIn("BTCUSDT", contexts)
 
     def test_pending_close_rejects_unknown_strategy_context(self):
         with tempfile.TemporaryDirectory() as directory:
