@@ -26,6 +26,15 @@ class SafeRepairTests(unittest.TestCase):
         with self.assertRaisesRegex(RepairError, "protected"):
             validate_patch_scope(patch)
 
+    def test_rejects_protected_rename_even_without_content_hunks(self):
+        patch = """diff --git a/src/mexc_beast/old.py b/.github/workflows/ci.yml
+similarity index 100%
+rename from src/mexc_beast/old.py
+rename to .github/workflows/ci.yml
+"""
+        with self.assertRaisesRegex(RepairError, "protected"):
+            validate_patch_scope(patch)
+
     def test_rejects_path_traversal(self):
         patch = """--- a/src/mexc_beast/../../secrets.txt
 +++ b/src/mexc_beast/../../secrets.txt
