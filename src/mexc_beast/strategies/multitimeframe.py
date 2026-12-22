@@ -396,7 +396,7 @@ def evaluate_momentum(
         score += 5
         reasons.append("MIN1_PULLBACK_WITH_HIGHER_TIMEFRAME_ALIGNMENT")
         if strong_min1_pullback:
-            score -= 8
+            score -= 5
             reasons.append("STRONG_MIN1_COUNTER_MOVE_SCORE_PENALTY")
     # Only momentum supporting the selected direction contributes to the
     # strength bonus. A strong counter-trend H1 candle must not inflate score.
