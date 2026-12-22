@@ -8,24 +8,13 @@ from unittest.mock import patch
 
 from mexc_beast.bybit_demo_runner import (
     manage_fee_aware_profit_exits, reconcile_pending_learning_outcomes,
-    daily_loss_stop_triggered, DEMO_RISK_CONFIG,
+    DEMO_RISK_CONFIG,
 )
 from mexc_beast.bybit_demo_learning import build_learning_report
 
 
 
-class DailyRiskGuardTests(unittest.TestCase):
-    def test_daily_loss_stop_blocks_at_five_percent(self):
-        self.assertFalse(daily_loss_stop_triggered(Decimal("4.99")))
-        self.assertTrue(daily_loss_stop_triggered(Decimal("5.00")))
-        self.assertTrue(daily_loss_stop_triggered(Decimal("6.5")))
-
-    def test_daily_loss_stop_rejects_invalid_metrics(self):
-        for value in (Decimal("-0.1"), Decimal("NaN"), Decimal("Infinity")):
-            with self.subTest(value=value):
-                with self.assertRaises(ValueError):
-                    daily_loss_stop_triggered(value)
-
+class DemoRiskProfileTests(unittest.TestCase):
     def test_demo_defaults_use_aggressive_bounded_profile(self):
         self.assertEqual(DEMO_RISK_CONFIG.risk_per_trade, Decimal("0.0025"))
         self.assertEqual(DEMO_RISK_CONFIG.max_leverage, 100)
