@@ -1,0 +1,2 @@
+[console_scripts]
+mexc-beast = mexc_beast.cli:main

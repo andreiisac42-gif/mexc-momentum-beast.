@@ -1,0 +1,1 @@
+websocket-client<2,>=1.8

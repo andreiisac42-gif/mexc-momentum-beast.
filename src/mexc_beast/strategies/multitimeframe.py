@@ -289,15 +289,11 @@ def evaluate_momentum(
         }
         selected_direction = max(counts, key=counts.get)
         dissenting = [item for item in measurements if item.direction != selected_direction]
-        # Min1 is an entry-timing frame, not a trend veto. Permit a pullback
-        # only when the three higher frames (5m/15m/60m) all agree and Min1
-        # momentum against them is weak. Never trade against a disagreeing
-        # 15m/60m trend, and never buy/sell into a strong 1m counter-impulse.
+        # Allow a 3-of-4 timeframe majority when the sole opposing
+        # timeframe is weak. Strong counter-trends remain a hard veto.
         weak_min1_pullback = (
             len(dissenting) == 1
-            and dissenting[0].interval == "Min1"
             and not dissenting[0].strong
-            and all(item.direction == selected_direction for item in measurements[1:])
         )
         if not (
             allow_three_timeframe_alignment
