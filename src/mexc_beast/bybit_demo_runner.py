@@ -349,16 +349,16 @@ def _fresh_profit_exit_reason(
             return "REVERSAL_EXIT", lock_record, None
         return None, lock_record, "invalid fresh position notional"
 
-    if reversal:
-        return "REVERSAL_EXIT", fresh_state, None
-    if fresh_estimate.estimated_net_pnl > D("0"):
-        return "POSITIVE_NET_PROFIT_EXIT", fresh_state, None
-    if fresh_decision.action == "EXIT":
-        return fresh_decision.reason, fresh_state, None
-    return None, fresh_state, (
-        f"fresh_net={fresh_estimate.estimated_net_pnl:+.5f} USDT; "
-        "profit exit condition no longer holds"
-    )
+    # Never submit an ordinary bot market-close at a non-positive estimated
+    # net PnL, including a reversal/profit-lock trigger. Exchange-native SL can
+    # still execute as loss protection; no software can guarantee every fill
+    # remains profitable through gaps, fees, or liquidation.
+    if fresh_estimate.estimated_net_pnl <= D("0"):
+        return None, fresh_state, (
+            f"fresh_net={fresh_estimate.estimated_net_pnl:+.5f} USDT is not positive; "
+            "bot market close withheld"
+        )
+    return "POSITIVE_NET_PROFIT_EXIT", fresh_state, None
 
 def manage_fee_aware_profit_exits(
     private: BybitDemoExecutionClient,
@@ -462,8 +462,8 @@ def manage_fee_aware_profit_exits(
         if decision.reason == "PROFIT_LOCK_ARMED":
             print(f"PROFIT LOCK ARMED {symbol}: activation reached; tracking net-profit peak.")
         fixed_target_exit = estimate.estimated_net_pnl > D("0")
-        exit_reason = "POSITIVE_NET_PROFIT_EXIT" if fixed_target_exit else decision.reason
-        if not fixed_target_exit and decision.action != "EXIT":
+        exit_reason = "POSITIVE_NET_PROFIT_EXIT"
+        if not fixed_target_exit:
             print(
                 f"PROFIT EXIT HOLD {symbol}: estimated_net={estimate.estimated_net_pnl:+.5f} USDT "
                 f"is not positive after estimated entry fee, exit fee and slippage; "
@@ -472,9 +472,9 @@ def manage_fee_aware_profit_exits(
                 f"exit_fee={estimate.estimated_exit_fee:.5f} "
                 f"slippage_reserve={estimate.slippage_reserve:.5f}; "
                 f"profit_lock_reason={decision.reason}. "
-                "A gross-price retracement never overrides the positive-net requirement; "
-                "waiting for net-positive recovery or a confirmed reversal. "
-                "No ordinary close submitted."
+                "A gross-price retracement, profit-lock trigger, or reversal signal "
+                "never overrides the positive-net requirement. Exchange-side protective "
+                "stop-loss remains active. No bot market close submitted."
             )
             continue
         print(f"{exit_reason} {symbol}: current_net={decision.current_net_profit:+.5f} "
