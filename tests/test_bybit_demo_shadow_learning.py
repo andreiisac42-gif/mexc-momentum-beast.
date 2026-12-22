@@ -74,7 +74,7 @@ class ShadowLearningTests(unittest.TestCase):
         self.add()
         result = resolve_shadow_candidates(
             self.path, symbol="BTCUSDT",
-            candles=[self.candle(1_060_000, 102, 99, 101)],
+            candles=[self.candle(1_000_000 + 24 * 60 * 60 * 1000, 102, 99, 101)],
             now_ms=1_000_000 + 24 * 60 * 60 * 1000,
         )
         self.assertEqual(result["resolved"], 1)
