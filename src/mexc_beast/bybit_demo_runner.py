@@ -35,7 +35,8 @@ from mexc_beast.bybit_strategy_learning import (
     record_verified_strategy_outcome, verified_trade_id,
 )
 from mexc_beast.bybit_demo_shadow_learning import (
-    DEFAULT_SHADOW_STATE, record_shadow_candidate, resolve_shadow_candidates,
+    DEFAULT_SHADOW_STATE, pending_shadow_symbols, record_shadow_candidate,
+    resolve_shadow_candidates,
 )
 from mexc_beast.bybit_strategy_exit_engine import confirmed_strategy_reversal
 from mexc_beast.market.regime import leverage_cap_for_regime
@@ -1341,7 +1342,9 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
     strategy_context = strategy_context if strategy_context is not None else {}
     scan_diagnostics: dict[str, int] = {}
     rows = scan_bybit(
-        public, limit=40, watch_symbols=set(owned_directions) | set(pending_entries),
+        public, limit=40,
+        watch_symbols=(set(owned_directions) | set(pending_entries)
+                       | pending_shadow_symbols(DEFAULT_SHADOW_STATE)),
         diagnostics=scan_diagnostics,
     )
     for market_row in rows:
