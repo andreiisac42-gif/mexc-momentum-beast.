@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
 from typing import Any, Mapping
 
 from mexc_beast.ai_model import request_json
@@ -87,3 +88,49 @@ def research_market(context: Mapping[str, Any], *, performance: Mapping[str, Any
     ]
     result = model_request(messages, json_mode=True)
     return validate_research_result(result)
+
+
+def build_bybit_research_context(*, limit: int = 10, client=None, scanner=None) -> dict[str, Any]:
+    """Collect a fresh public Bybit Demo market snapshot for AI research."""
+    if not 1 <= limit <= 40:
+        raise ValueError("limit must be between 1 and 40")
+    if client is None:
+        from mexc_beast.exchange.bybit_public import BybitPublicClient
+        client = BybitPublicClient()  # Public market data; Demo host by default.
+    if scanner is None:
+        from mexc_beast.bybit_scan import scan_bybit
+        scanner = scan_bybit
+    rows = scanner(client, limit=limit)
+    markets = []
+    for row in rows:
+        signal = getattr(row, "signal", None)
+        markets.append({
+            "symbol": row.symbol,
+            "last_price": str(row.last_price),
+            "turnover_24h_usdt": str(row.turnover_24h),
+            "spread_bps": str(row.spread_bps),
+            "mark_price": str(row.mark_price) if row.mark_price is not None else None,
+            "signal": None if signal is None else {
+                "direction": signal.direction,
+                "score": signal.score,
+                "volume_ratio": str(signal.volume_ratio),
+                "chart_diagnostics": list(signal.chart_diagnostics),
+            },
+            "rejections": list(row.rejection),
+            "atr_pct": str(row.atr_pct) if row.atr_pct is not None else None,
+            "regime_confidence": str(row.regime_confidence),
+            "chart_alignment": row.chart_alignment,
+        })
+    return {
+        "source": "Bybit Demo public market data",
+        "captured_at": datetime.now(timezone.utc).isoformat(),
+        "execution_enabled": False,
+        "markets": markets,
+    }
+
+
+def research_live_bybit(*, performance: Mapping[str, Any] | None = None,
+                        limit: int = 10, client=None, scanner=None,
+                        model_request=request_json) -> dict[str, Any]:
+    context = build_bybit_research_context(limit=limit, client=client, scanner=scanner)
+    return research_market(context, performance=performance, model_request=model_request)
