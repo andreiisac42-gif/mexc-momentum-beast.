@@ -230,11 +230,16 @@ def resolve_shadow_candidates(
         # Train only the independent shadow model. Verified Demo outcomes
         # continue to use their own journal and model file.
         from mexc_beast.bybit_strategy_learning import (
-            STRATEGIES, record_shadow_strategy_outcome,
+            DEFAULT_SHADOW_STRATEGY_MODEL, STRATEGIES,
+            record_shadow_strategy_outcome,
         )
         if row["strategy_name"] in STRATEGIES:
+            model_path = (
+                DEFAULT_SHADOW_STRATEGY_MODEL if path == DEFAULT_SHADOW_STATE
+                else path.with_name("shadow_strategy_model.json")
+            )
             record_shadow_strategy_outcome(
-                candidate_id=row["candidate_id"],
+                model_path, candidate_id=row["candidate_id"],
                 strategy_name=row["strategy_name"],
                 features=row.get("features", {}),
                 net_return_pct=str(net * Decimal("100")),
