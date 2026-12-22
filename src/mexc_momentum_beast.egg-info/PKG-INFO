@@ -1,6 +1,0 @@
-Metadata-Version: 2.4
-Name: mexc-momentum-beast
-Version: 0.12.0
-Summary: MEXC Futures research and paper-trading foundation
-Requires-Python: >=3.11
-Requires-Dist: websocket-client<2,>=1.8
