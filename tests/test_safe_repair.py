@@ -31,7 +31,7 @@ class SafeRepairTests(unittest.TestCase):
 +++ b/src/mexc_beast/../../secrets.txt
 """
         with self.assertRaises(RepairError):
-            _validate_patch_scope(patch)
+            validate_patch_scope(patch)
 
 
 if __name__ == "__main__":
