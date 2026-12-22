@@ -1798,7 +1798,14 @@ def main() -> int:
             active_protective = private.get_active_protective_orders(
                 symbol=args.history_symbol, limit=args.history_limit)
             positions = private.get_positions(symbol=args.history_symbol)
+            wallet = private.get_wallet_balance()
             protection_faults = audit_position_protection(positions, active_protective)
+            funding_transactions = private.get_funding_transaction_history(
+                limit=args.history_limit)
+            funding_history_error = None
+        except (OSError, ValueError, RuntimeError) as exc:
+            print(f"DEMO HISTORY ERROR: {type(exc).__name__}: {exc}")
+            return 1
         except (OSError, ValueError, RuntimeError) as exc:
             print(f"DEMO HISTORY ERROR: {type(exc).__name__}: {exc}")
             return 1
@@ -1815,6 +1822,25 @@ def main() -> int:
                 f"createdTime={row.get('createdTime', '?')}"
             )
         print(f"Executions returned: {len(executions)}")
+        equity_for_audit = wallet.get("usdt_equity")
+        if equity_for_audit is not None and equity_for_audit > 0:
+            for row in orders:
+                try:
+                    filled = D(str(row.get("cumExecQty") or "0"))
+                    average = D(str(row.get("avgPrice") or "0"))
+                    if filled > 0 and average > 0:
+                        order_notional = filled * average
+                        equity_multiple = order_notional / equity_for_audit
+                        if equity_multiple > D("0.50"):
+                            print(
+                                f"HISTORICAL EXPOSURE WARNING {row.get('symbol', '?')} "
+                                f"orderId={row.get('orderId', '?')} "
+                                f"notional={order_notional:.4f} USDT "
+                                f"equity_multiple={equity_multiple:.2f}x; "
+                                "historical attribution unknown"
+                            )
+                except (ValueError, TypeError, ArithmeticError):
+                    continue
         for row in executions:
             print(
                 f"EXECUTION {row.get('symbol', '?')} {row.get('side', '?')} "
@@ -1834,6 +1860,15 @@ def main() -> int:
                 f"fundingFee={row.get('fundingFee', '?')} "
                 f"createdTime={row.get('createdTime', '?')} "
                 f"updatedTime={row.get('updatedTime', '?')}"
+            )
+        print(f"FUNDING / SETTLEMENT TRANSACTIONS: {len(funding_transactions)}")
+        for row in funding_transactions:
+            print(
+                f"SETTLEMENT {row.get('symbol', '?')} "
+                f"type={row.get('type', '?')} side={row.get('side', '?')} "
+                f"funding={row.get('funding', '?')} fee={row.get('fee', '?')} "
+                f"cashFlow={row.get('cashFlow', '?')} "
+                f"transactionTime={row.get('transactionTime', '?')}"
             )
         print(f"PROTECTIVE TP/SL HISTORY: {len(protective_history)}")
         for row in protective_history:

@@ -281,6 +281,20 @@ class BybitDemoExecutionClient:
             raise BybitDemoExecutionError("Invalid closed-PnL history response")
         return rows
 
+    def get_funding_transaction_history(self, *, limit: int = 50) -> list[dict[str, Any]]:
+        """Read Unified linear settlement transactions (including funding); never mutates state."""
+        self._validate_history_query(None, limit)
+        result = self._request("GET", "/v5/account/transaction-log", {
+            "accountType": "UNIFIED",
+            "category": "linear",
+            "type": "SETTLEMENT",
+            "limit": str(limit),
+        })
+        rows = result.get("list")
+        if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+            raise BybitDemoExecutionError("Invalid funding transaction-log response")
+        return rows
+
     def get_protective_order_history(self, *, symbol: str | None = None,
                                      limit: int = 50) -> list[dict[str, Any]]:
         """Read historical TP/SL conditional orders using both Bybit order filters."""

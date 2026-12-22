@@ -240,6 +240,29 @@ class BybitDemoExecutionClientTests(unittest.TestCase):
         self.assertEqual(request.call_args.args[2],
                          {"category": "linear", "limit": "20", "symbol": "BTCUSDT"})
 
+    def test_funding_transaction_history_reads_unified_linear_settlements(self):
+        expected = [{
+            "type": "SETTLEMENT", "symbol": "BTCUSDT",
+            "funding": "-0.0123", "fee": "0", "cashFlow": "-0.0123",
+        }]
+        with patch.object(self.client, "_request", return_value={"list": expected}) as request:
+            result = self.client.get_funding_transaction_history(limit=25)
+        self.assertEqual(result, expected)
+        self.assertEqual(request.call_args.args[1], "/v5/account/transaction-log")
+        self.assertEqual(request.call_args.args[2], {
+            "accountType": "UNIFIED", "category": "linear",
+            "type": "SETTLEMENT", "limit": "25",
+        })
+
+    def test_funding_transaction_history_rejects_invalid_limit(self):
+        with self.assertRaises(ValueError):
+            self.client.get_funding_transaction_history(limit=0)
+
+    def test_funding_transaction_history_rejects_malformed_response(self):
+        with patch.object(self.client, "_request", return_value={"list": "bad"}):
+            with self.assertRaisesRegex(RuntimeError, "Invalid funding transaction-log"):
+                self.client.get_funding_transaction_history()
+
     def test_protective_history_queries_both_bybit_filters_and_deduplicates(self):
         tpsl = {"orderId": "tp-1", "orderStatus": "Deactivated", "createdTime": "2"}
         stop = {"orderId": "sl-1", "orderStatus": "Filled", "createdTime": "1"}
