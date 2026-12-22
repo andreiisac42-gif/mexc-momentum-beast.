@@ -769,8 +769,11 @@ def run_position_management_cycle(
     profit_lock_state_path: Path,
     *,
     enable_orders: bool,
+    strategy_context: dict[str, dict] | None = None,
+    strategy_context_path: Path = DEFAULT_STRATEGY_CONTEXT,
 ) -> None:
     """Refresh positions and four-timeframe reversal evidence between entry scans."""
+    context_state = strategy_context if strategy_context is not None else {}
     positions = private.get_positions()
     active_protective = private.get_active_protective_orders()
     protection_faults = audit_position_protection(positions, active_protective)
@@ -792,11 +795,13 @@ def run_position_management_cycle(
             direction = owned_directions.pop(symbol)
             trailing_armed.discard(symbol)
             profit_lock_state.pop(f"{symbol}:{direction}", None)
+            context_state.pop(symbol, None)
             changed = True
             print(f"OWNED POSITION RECONCILED FLAT {symbol}: exchange reports no live size.")
     if changed:
         persist_position_state(position_state_path, owned_directions, trailing_armed)
         persist_profit_lock_state(profit_lock_state_path, profit_lock_state)
+        persist_strategy_context(strategy_context_path, context_state)
     unowned = [
         item for item in positions
         if str(item.get("symbol", "")) not in owned_directions
@@ -825,6 +830,8 @@ def run_position_management_cycle(
         profit_lock_state=profit_lock_state,
         profit_lock_state_path=profit_lock_state_path,
         rows=rows,
+        strategy_context=context_state,
+        strategy_context_path=strategy_context_path,
     )
     if faults:
         print("FAST POSITION CHECK FAULT: " + " | ".join(faults))
@@ -1014,7 +1021,9 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
               pending_entries: dict[str, dict[str, str]] | None = None,
               pending_entry_state_path: Path = DEFAULT_PENDING_ENTRY_STATE,
               profit_lock_state: dict[str, dict[str, str]] | None = None,
-              profit_lock_state_path: Path = DEFAULT_PROFIT_LOCK_STATE) -> int:
+              profit_lock_state_path: Path = DEFAULT_PROFIT_LOCK_STATE,
+              strategy_context: dict[str, dict] | None = None,
+              strategy_context_path: Path = DEFAULT_STRATEGY_CONTEXT) -> int:
     if (not max_demo_notional_usdt.is_finite()
             or max_demo_notional_usdt <= D("0")
             or max_demo_notional_usdt > D("1000")):
@@ -1024,6 +1033,7 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
     trailing_armed = trailing_armed if trailing_armed is not None else set()
     pending_entries = pending_entries if pending_entries is not None else {}
     profit_lock_state = profit_lock_state if profit_lock_state is not None else {}
+    strategy_context = strategy_context if strategy_context is not None else {}
     scan_diagnostics: dict[str, int] = {}
     rows = scan_bybit(
         public, limit=40, watch_symbols=set(owned_directions) | set(pending_entries),
@@ -1132,6 +1142,8 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
         profit_lock_state=profit_lock_state,
         profit_lock_state_path=profit_lock_state_path,
         rows=rows,
+        strategy_context=strategy_context,
+        strategy_context_path=strategy_context_path,
     )
     if profit_exit_faults:
         print("PROFIT EXIT FAULT: new entries blocked until close state is reconciled.")
@@ -1438,7 +1450,13 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
                 # Persist ownership immediately after any confirmed execution,
                 # including partial fills, before any follow-up API call can fail.
                 owned_directions[row.symbol] = plan.direction
+                strategy_context[row.symbol] = {
+                    "strategy_name": decision.strategy_name,
+                    "direction": plan.direction,
+                    "features": _strategy_features(row),
+                }
                 persist_position_state(position_state_path, owned_directions, trailing_armed)
+                persist_strategy_context(strategy_context_path, strategy_context)
                 live_positions = private.get_positions(row.symbol)
                 live_protective = private.get_active_protective_orders(symbol=row.symbol)
                 post_fill_faults = audit_position_protection(live_positions, live_protective)
@@ -1645,6 +1663,7 @@ def main() -> int:
     owned_directions, trailing_armed = load_position_state(args.position_state_file)
     pending_entries = load_pending_entry_state(args.pending_entry_state_file)
     profit_lock_state = load_profit_lock_state(args.profit_lock_state_file)
+    strategy_context = load_strategy_context(DEFAULT_STRATEGY_CONTEXT)
     deadline = time.monotonic() + args.duration_seconds if args.duration_seconds > 0 else None
     cycles = 0
     demo_order_attempts = 0
@@ -1670,7 +1689,9 @@ def main() -> int:
                               pending_entries=pending_entries,
                               pending_entry_state_path=args.pending_entry_state_file,
                               profit_lock_state=profit_lock_state,
-                              profit_lock_state_path=args.profit_lock_state_file)
+                              profit_lock_state_path=args.profit_lock_state_file,
+                              strategy_context=strategy_context,
+                              strategy_context_path=DEFAULT_STRATEGY_CONTEXT)
                         demo_order_attempts += attempted
                     except (OSError, ValueError, RuntimeError) as exc:
                         # Fail closed for this cycle; never retry an ambiguous order POST.
@@ -1687,6 +1708,8 @@ def main() -> int:
                         public, private, owned_directions, trailing_armed,
                         args.position_state_file, profit_lock_state,
                         args.profit_lock_state_file, enable_orders=enabled,
+                        strategy_context=strategy_context,
+                        strategy_context_path=DEFAULT_STRATEGY_CONTEXT,
                     )
                 except (OSError, ValueError, RuntimeError) as exc:
                     print(f"POSITION CHECK ERROR (no blind order retry): {type(exc).__name__}: {exc}")
