@@ -40,7 +40,10 @@ history observations are ignored.
 
 The model remains neutral until at least three verified outcomes exist for a
 strategy. It then adjusts that strategy's deterministic setup score by at most
-+/-8 points. The original minimum evidence threshold still applies. If model
++/-8 points. Separately, the loss-only risk brake does not restore full sizing
+on the first win after a loss: it recovers through 0.50x, 0.75x and 1.00x only
+after one, two and three consecutive exchange-verified wins. A new loss resets
+the recovery sequence. The original minimum evidence threshold still applies. If model
 state is malformed, strategy selection fails closed rather than silently
 ignoring the damaged state.
 
