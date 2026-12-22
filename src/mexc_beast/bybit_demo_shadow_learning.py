@@ -227,6 +227,18 @@ def resolve_shadow_candidates(
         gross = ((exit_price - entry) / entry if direction == "LONG"
                  else (entry - exit_price) / entry)
         net = gross - (Decimal("2") * (fee + slippage))
+        # Train only the independent shadow model. Verified Demo outcomes
+        # continue to use their own journal and model file.
+        from mexc_beast.bybit_strategy_learning import (
+            STRATEGIES, record_shadow_strategy_outcome,
+        )
+        if row["strategy_name"] in STRATEGIES:
+            record_shadow_strategy_outcome(
+                candidate_id=row["candidate_id"],
+                strategy_name=row["strategy_name"],
+                features=row.get("features", {}),
+                net_return_pct=str(net * Decimal("100")),
+            )
         row.update({
             "status": "CLOSED", "exit_reason": reason,
             "exit_price": str(exit_price), "closed_at_ms": closed_at,
