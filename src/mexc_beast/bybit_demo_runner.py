@@ -39,6 +39,7 @@ from mexc_beast.bybit_demo_shadow_learning import (
     resolve_shadow_candidates,
 )
 from mexc_beast.bybit_autonomous_optimizer import optimize_shadow_strategies
+from mexc_beast.bybit_strategy_discovery import discover_strategies
 from mexc_beast.bybit_strategy_exit_engine import confirmed_strategy_reversal
 from mexc_beast.market.regime import leverage_cap_for_regime
 from mexc_beast.bybit_scan import scan_bybit
@@ -1364,6 +1365,21 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
                 )
     except (OSError, ValueError, TypeError, ArithmeticError) as exc:
         print(f"AUTONOMOUS OPTIMIZER ERROR: {exc}; existing strategy profile is retained.")
+
+    try:
+        discovery = discover_strategies()
+        if discovery["updated"]:
+            print("AUTONOMOUS STRATEGY DISCOVERY: new parameterized playbook variants validated.")
+            for item in discovery["families"]:
+                print(
+                    f"DISCOVERED {item['variant_id']}: train={item['training_samples']} "
+                    f"holdout={item['holdout_samples']} "
+                    f"avg_net={item['holdout_average_net_return_pct']:.4f}% "
+                    f"PF={item['holdout_profit_factor']:.3f} "
+                    f"genome={item['genome']}"
+                )
+    except (OSError, ValueError, TypeError, ArithmeticError) as exc:
+        print(f"STRATEGY DISCOVERY ERROR: {exc}; previous discovery profile is retained.")
 
     signal_count = sum(row.signal is not None for row in rows)
     print(
