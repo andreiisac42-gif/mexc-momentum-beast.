@@ -21,6 +21,7 @@ from mexc_beast.market.candles import (
     MOMENTUM_INTERVALS,
     assess_candle_quality,
     parse_mexc_klines,
+    Candle,
 )
 from mexc_beast.market.momentum_scanner import scan_momentum_candidates
 from mexc_beast.market.order_book import OrderBook
@@ -34,6 +35,8 @@ from mexc_beast.paper.portfolio import PaperPortfolio, PortfolioConfig
 from mexc_beast.bybit_strategy_learning import build_strategy_learning_report
 from mexc_beast.ai_research import research_market, research_live_bybit
 from mexc_beast.safe_repair import generate_repair_patch, validate_repair_patch
+from mexc_beast.research.backtest import ReplaySignal
+from mexc_beast.strategy_validation import default_replay_candidate_grid, nested_walk_forward_search
 from mexc_beast.market.scanner import (
     build_scan_rows,
     filter_scan_rows,
@@ -521,6 +524,50 @@ def run_strategy_report(args) -> int:
         )
     return 0
 
+def run_strategy_optimize(args) -> int:
+    source = Path(args.replay_data)
+    if source.stat().st_size > 25_000_000:
+        raise ValueError("Historical replay dataset exceeds 25 MB")
+    payload = json.loads(source.read_text(encoding="utf-8"))
+    if not isinstance(payload, dict) or not isinstance(payload.get("candles"), list) or not isinstance(payload.get("signals"), list):
+        raise ValueError("Replay dataset must contain candles and signals arrays")
+    candles = []
+    for row in payload["candles"]:
+        if not isinstance(row, dict):
+            raise ValueError("Invalid candle row")
+        candles.append(Candle(
+            symbol=str(row["symbol"]), interval=str(row["interval"]),
+            timestamp=int(row["timestamp"]),
+            open=Decimal(str(row["open"])), high=Decimal(str(row["high"])),
+            low=Decimal(str(row["low"])), close=Decimal(str(row["close"])),
+            volume=Decimal(str(row["volume"])),
+            amount=Decimal(str(row["amount"])) if row.get("amount") is not None else None,
+        ))
+    signals = []
+    for row in payload["signals"]:
+        if not isinstance(row, dict):
+            raise ValueError("Invalid replay signal row")
+        signals.append(ReplaySignal(
+            timestamp=int(row["timestamp"]),
+            direction=str(row["direction"]).upper(),
+            score=int(row["score"]),
+        ))
+    result = nested_walk_forward_search(
+        candles, signals, default_replay_candidate_grid(),
+        folds=args.replay_folds, minimum_trades=args.minimum_replay_trades,
+    )
+    output = Path(args.optimizer_report)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(result, indent=2, default=str), encoding="utf-8")
+    print("NESTED WALK-FORWARD STRATEGY OPTIMIZATION")
+    print(f"Status: {result['status']}")
+    print(f"Candidate configurations: {result['training_candidates']}")
+    print("Partitions: chronological 60% development / 20% validation / 20% untouched holdout")
+    print(f"Automatic promotion: {result['automatic_promotion']}")
+    print(f"Report: {output}")
+    return 0 if result["status"] == "ELIGIBLE_FOR_REVIEW" else 1
+
+
 def run_paper_reset_breaker(args) -> int:
     state_path = Path(args.paper_state)
     if not state_path.exists():
@@ -577,7 +624,7 @@ def run_ai_repair_validate(args) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(prog="mexc-beast")
     parser.add_argument(
-        "command", choices=("status", "config-check", "market-scan", "momentum-scan", "market-data", "market-replay", "ws-soak", "paper-scan", "paper-loop", "aggressive-paper-loop", "paper-status", "paper-report", "paper-close", "paper-close-all", "paper-reset-breaker", "strategy-report", "ai-research", "ai-repair-generate", "ai-repair-validate")
+        "command", choices=("status", "config-check", "market-scan", "momentum-scan", "market-data", "market-replay", "ws-soak", "paper-scan", "paper-loop", "aggressive-paper-loop", "paper-status", "paper-report", "paper-close", "paper-close-all", "paper-reset-breaker", "strategy-report", "strategy-optimize", "ai-research", "ai-repair-generate", "ai-repair-validate")
     )
     parser.add_argument("--config", default="config/default.toml")
     parser.add_argument("--min-turnover", type=Decimal, default=Decimal("100000"))
@@ -596,6 +643,10 @@ def main() -> int:
     parser.add_argument("--failure-log", default="reports/test_failures.txt")
     parser.add_argument("--ai-output", default="reports/ai_research.json")
     parser.add_argument("--repair-patch", default="reports/ai_repair_candidate.patch")
+    parser.add_argument("--replay-data", default="reports/historical_replay.json")
+    parser.add_argument("--optimizer-report", default="reports/strategy_optimizer.json")
+    parser.add_argument("--replay-folds", type=int, default=4)
+    parser.add_argument("--minimum-replay-trades", type=int, default=20)
     parser.add_argument("--journal-path", default="", help="Optional bounded JSONL order-book journal for paper-loop")
     parser.add_argument("--journal-max-bytes", type=int, default=5_000_000)
     parser.add_argument("--journal-max-files", type=int, default=4)
@@ -621,7 +672,9 @@ def main() -> int:
 
     try:
         config = load_config(Path(args.config))
-        if args.command == "ai-research":
+        if args.command == "strategy-optimize":
+            return run_strategy_optimize(args)
+        elif args.command == "ai-research":
             return run_ai_research(args)
         elif args.command == "ai-repair-generate":
             return run_ai_repair_generate(args)
