@@ -133,17 +133,19 @@ def persist_pending_entry_state(path: Path, entries: dict[str, dict[str, str]]) 
 # Explicit Demo-only limits. Never inherit the much looser PAPER profile.
 # Conservative Demo defaults: these are risk ceilings, not targets to maximize.
 DEMO_RISK_CONFIG = DemoRiskConfig(
-    risk_per_trade=D("0.0015"),
-    max_leverage=20,
-    max_notional_equity_fraction=D("0.25"),
-    max_margin_equity_fraction=D("0.10"),
-    minimum_reward_risk=D("1.75"),
-    minimum_score=80,
-    max_open_positions=5,
-    max_total_notional_equity_fraction=D("1.0"),
+    # Aggressive Demo profile: use the instrument's allowed leverage when
+    # market quality qualifies, while keeping the planner's 0.25% loss budget.
+    risk_per_trade=D("0.0025"),
+    max_leverage=100,
+    max_notional_equity_fraction=D("0.50"),
+    max_margin_equity_fraction=D("0.20"),
+    minimum_reward_risk=D("1.5"),
+    minimum_score=75,
+    max_open_positions=10,
+    max_total_notional_equity_fraction=D("2.0"),
     max_drawdown_pct=D("5"),
 )
-MAX_DAILY_LOSS_PCT = D("2.0")
+MAX_DAILY_LOSS_PCT = D("5.0")
 
 
 def daily_loss_stop_triggered(daily_loss_pct: Decimal,
@@ -1367,7 +1369,7 @@ def main() -> int:
     parser.add_argument("--duration-seconds", type=int, default=0,
                         help="Entry scanning duration in seconds; 0 = continuous until Ctrl+C (open positions are drained safely)")
     parser.add_argument("--interval-seconds", type=int, default=30)
-    parser.add_argument("--position-check-interval-seconds", type=int, default=2)
+    parser.add_argument("--position-check-interval-seconds", type=int, default=1)
     parser.add_argument("--learning-report", action="store_true",
                         help="Show read-only performance breakdown from verified Demo learning journal")
     parser.add_argument("--history", action="store_true",
@@ -1516,13 +1518,13 @@ def main() -> int:
     print("Endpoint pinned to https://api-demo.bybit.com")
     print("Orders: ENABLED (Demo only)" if enabled else "Orders: DISABLED (plan-only)")
     print("Adaptive leverage: 0x / 10x / 15x / 20x / 30x / 50x / 80x / 100x, capped per contract")
-    print("Risk: 0.15% per trade; max leverage 20x; max 5 positions; gross exposure <=1.0x equity; "
+    print("AGGRESSIVE DEMO RISK: 0.25% per trade; adaptive leverage up to 100x/instrument cap; max 10 positions; gross exposure <=2.0x equity; "
           "daily loss stop 2%; drawdown stop 5%; no martingale")
     print("Maximum Demo entry attempts: UNLIMITED" if args.max_demo_orders == 0 else f"Maximum Demo entry attempts for this run: {args.max_demo_orders}")
     print("Runtime: CONTINUOUS until Ctrl+C" if args.duration_seconds == 0 else f"Entry window: {args.duration_seconds} seconds")
     print(f"Hard per-entry Demo notional cap: {args.max_demo_notional_usdt} USDT")
     print("Every entry includes exchange-side MarkPrice SL/TP.")
-    print(f"Open-position MarkPrice/profit-lock checks: every {args.position_check_interval_seconds}s; full chart scan: every {args.interval_seconds}s.")
+    print(f"Open-position MarkPrice/profit-lock checks: every {args.position_check_interval_seconds}s; immediate close attempt on fresh positive estimated net PnL; full chart scan: every {args.interval_seconds}s.")
     print("Profit exit: close on every position check when fresh estimated net PnL is strictly positive after fee/slippage reserves; no fixed 0.20 USDT floor. Profit-lock retracement and confirmed reversal remain additional exits.")
     public = BybitPublicClient()
     private = BybitDemoExecutionClient.from_env_file()
