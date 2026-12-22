@@ -1,0 +1,38 @@
+name: AI market research
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 */4 * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      BEAST_AI_API_KEY: ${{ secrets.BEAST_AI_API_KEY }}
+      BEAST_AI_MODEL: ${{ secrets.BEAST_AI_MODEL }}
+      BEAST_AI_BASE_URL: ${{ secrets.BEAST_AI_BASE_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install project
+        run: python -m pip install -e .
+      - name: Analyze live Bybit Demo public market
+        run: |
+          test -n "$BEAST_AI_API_KEY"
+          test -n "$BEAST_AI_MODEL"
+          python -m mexc_beast ai-research --live-bybit --limit 10 --ai-output reports/ai_research.json
+      - name: Upload research report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai-market-research-${{ github.run_id }}
+          path: reports/ai_research.json
+          if-no-files-found: warn
+          retention-days: 30
