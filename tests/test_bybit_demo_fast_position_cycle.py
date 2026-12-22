@@ -71,7 +71,7 @@ class FastPositionCycleTests(unittest.TestCase):
             "avgPrice": "2000", "positionIdx": 0,
         }
         private = FakePrivate([owned_position, manual_position], owned_orders)
-        with patch("mexc_beast.bybit_demo_runner.scan_bybit", return_value=()) as scan, \\
+        with patch("mexc_beast.bybit_demo_runner.scan_bybit", return_value=()) as scan, \
              patch("mexc_beast.bybit_demo_runner.manage_fee_aware_profit_exits", return_value=[]) as manage:
             run_position_management_cycle(
                 object(), private, {"BTCUSDT": "LONG"}, set(),
