@@ -1121,20 +1121,6 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
             }
             if filled_qty > 0:
                 owned_directions[pending_symbol] = intent["direction"]
-                if intent.get("strategy_name") and intent.get("features"):
-                    recovered_position = next(
-                        (p for p in live if str(p.get("symbol", "")) == pending_symbol),
-                        {},
-                    )
-                    strategy_context[pending_symbol] = {
-                        "strategy_name": intent["strategy_name"],
-                        "direction": intent["direction"],
-                        "features": _strategy_features_from_mapping(intent["features"]),
-                        "entry_price": str(recovered_position.get("avgPrice", "0")),
-                        "entry_quantity": str(recovered_position.get("size", filled_qty)),
-                        "opened_at_ms": int(intent.get("created_at_ms", time.time() * 1000)),
-                    }
-                    persist_strategy_context(strategy_context_path, strategy_context)
                 persist_position_state(position_state_path, owned_directions, trailing_armed)
                 live = [p for p in positions if str(p.get("symbol", "")) == pending_symbol]
                 # Position-list and order-history endpoints can briefly disagree.
@@ -1156,6 +1142,20 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
                     print(f"RECOVERY PENDING {pending_symbol}: execution found but position "
                           "is not visible; fresh entries blocked.")
                     return 0
+                if intent.get("strategy_name") and intent.get("features"):
+                    recovered_position = next(
+                        (p for p in live if str(p.get("symbol", "")) == pending_symbol),
+                        {},
+                    )
+                    strategy_context[pending_symbol] = {
+                        "strategy_name": intent["strategy_name"],
+                        "direction": intent["direction"],
+                        "features": _strategy_features_from_mapping(intent["features"]),
+                        "entry_price": str(recovered_position.get("avgPrice", "0")),
+                        "entry_quantity": str(recovered_position.get("size", filled_qty)),
+                        "opened_at_ms": int(intent.get("created_at_ms", time.time() * 1000)),
+                    }
+                    persist_strategy_context(strategy_context_path, strategy_context)
                 expected_side = "Buy" if intent["direction"] == "LONG" else "Sell"
                 if any(str(position.get("side", "")) != expected_side for position in live):
                     print(f"RECOVERED ENTRY DIRECTION MISMATCH {pending_symbol}: "
