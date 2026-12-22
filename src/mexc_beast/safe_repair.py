@@ -47,6 +47,8 @@ def prepare_repair_candidate(failure_log: str, *, repository: str = ".",
     A passing patch is returned as a review artifact only. It is never copied
     into the user's checkout, committed, merged, or deployed automatically.
     """
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        raise RepairError("AI patch execution is restricted to an ephemeral GitHub Actions runner")
     if not isinstance(failure_log, str) or not failure_log.strip():
         raise RepairError("A non-empty failure log is required")
     if len(failure_log) > 20000:
@@ -83,9 +85,12 @@ def prepare_repair_candidate(failure_log: str, *, repository: str = ".",
             applied = _run(["git", "apply", str(patch_file)], worktree, 60)
             if applied.returncode:
                 raise RepairError("Generated patch could not be applied in sandbox")
-            test_env = os.environ.copy()
-            existing_pythonpath = test_env.get("PYTHONPATH", "")
-            test_env["PYTHONPATH"] = str(worktree / "src") + (os.pathsep + existing_pythonpath if existing_pythonpath else "")
+            isolated_home = Path(folder) / "home"
+            isolated_home.mkdir()
+            # Pass no API keys, GitHub tokens, or caller HOME to code under test.
+            test_env = {"PATH": os.environ.get("PATH", ""), "HOME": str(isolated_home),
+                        "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8",
+                        "PYTHONPATH": str(worktree / "src")}
             compile_result = _run(["python", "-m", "compileall", "-q", "src"], worktree, 180, env=test_env)
             if compile_result.returncode:
                 raise RepairError("Candidate failed compileall")
