@@ -151,5 +151,37 @@ class BybitDecisionRiskTierTests(unittest.TestCase):
         self.assertEqual(decision.reason, "RISK_TIER_DATA_UNAVAILABLE")
 
 
+    def test_long_entry_rejected_when_rsi_and_stochastic_show_overbought_extension(self):
+        self.row.signal.chart_diagnostics = (
+            "REGIME_NAME=TRANSITION", "REGIME_BIAS=SHORT",
+            "REGIME_CONFIDENCE=0.58", "BREAKOUT_UP",
+            "RSI14=88.0", "STOCH14=93.6",
+        )
+        decision = self.decide()
+        self.assertEqual(decision.status, "NO_TRADE")
+        self.assertEqual(decision.reason, "LONG_OVERBOUGHT_EXTENSION")
+
+    def test_short_entry_rejected_when_rsi_and_stochastic_show_oversold_extension(self):
+        self.row.signal.direction = "SHORT"
+        self.row.signal.chart_diagnostics = (
+            "REGIME_NAME=TRANSITION", "REGIME_BIAS=SHORT",
+            "REGIME_CONFIDENCE=0.58",
+            "RSI14=25.2", "STOCH14=22.1",
+        )
+        decision = self.decide()
+        self.assertEqual(decision.status, "NO_TRADE")
+        self.assertEqual(decision.reason, "SHORT_OVERSOLD_EXTENSION")
+
+    def test_normal_indicator_values_do_not_block_directional_entry(self):
+        self.row.signal.chart_diagnostics = (
+            "REGIME_NAME=TREND_UP", "REGIME_BIAS=LONG",
+            "REGIME_CONFIDENCE=0.80",
+            "RSI14=62.0", "STOCH14=68.0",
+        )
+        decision = self.decide()
+        self.assertEqual(decision.status, "PLAN_READY")
+
+
+
 if __name__ == "__main__":
     unittest.main()

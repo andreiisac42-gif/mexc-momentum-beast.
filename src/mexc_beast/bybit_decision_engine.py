@@ -95,6 +95,30 @@ def build_bybit_decision(
             row.symbol, "NO_TRADE", "HIGHER_TIMEFRAME_REGIME_OPPOSES_SIGNAL", None
         )
 
+    # Do not chase a move that is already statistically stretched. The
+    # scanner's score can remain high during late momentum bursts; require both
+    # RSI and Stochastic to confirm exhaustion before rejecting the direction.
+    indicator_values = {}
+    for item in diagnostics:
+        if "=" not in item:
+            continue
+        name, raw = item.split("=", 1)
+        if name in {"RSI14", "STOCH14"}:
+            try:
+                value = Decimal(raw)
+            except Exception:
+                return BybitDecision(row.symbol, "NO_TRADE", "INDICATOR_CONTEXT_INVALID", None)
+            if not value.is_finite() or not ZERO <= value <= Decimal("100"):
+                return BybitDecision(row.symbol, "NO_TRADE", "INDICATOR_CONTEXT_INVALID", None)
+            indicator_values[name] = value
+    rsi = indicator_values.get("RSI14")
+    stochastic = indicator_values.get("STOCH14")
+    if rsi is not None and stochastic is not None:
+        if signal.direction == "LONG" and rsi >= Decimal("80") and stochastic >= Decimal("85"):
+            return BybitDecision(row.symbol, "NO_TRADE", "LONG_OVERBOUGHT_EXTENSION", None)
+        if signal.direction == "SHORT" and rsi <= Decimal("30") and stochastic <= Decimal("25"):
+            return BybitDecision(row.symbol, "NO_TRADE", "SHORT_OVERSOLD_EXTENSION", None)
+
     entry = row.last_price
     atr_distance = entry * row.atr_pct / Decimal("100") * STOP_ATR_MULTIPLIER
     if entry <= ZERO or atr_distance <= ZERO:
