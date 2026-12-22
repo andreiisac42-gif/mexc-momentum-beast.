@@ -31,7 +31,8 @@ from mexc_beast.bybit_demo_learning import (
     queue_pending_close, record_verified_outcome, remove_pending_close, load_pending_closes,
 )
 from mexc_beast.bybit_strategy_learning import (
-    DEFAULT_STRATEGY_MODEL, record_verified_strategy_outcome, verified_trade_id,
+    DEFAULT_STRATEGY_MODEL, build_strategy_learning_report,
+    record_verified_strategy_outcome, verified_trade_id,
 )
 from mexc_beast.bybit_strategy_exit_engine import confirmed_strategy_reversal
 from mexc_beast.bybit_scan import scan_bybit
@@ -1003,45 +1004,95 @@ def remaining_demo_order_budget(max_demo_orders: int, submitted_attempts: int) -
 
 
 
+def _aggregate_closed_pnl_orders(rows: list[dict]) -> list[dict]:
+    """Aggregate Bybit closed-PnL fragments once per close order ID.
+
+    Bybit history can contain multiple rows for one closing order. Exact
+    duplicate rows are ignored; quantities and PnL are summed, while entry
+    and exit prices are quantity-weighted. Invalid fragments are never used.
+    """
+    grouped: dict[str, dict] = {}
+    seen_fragments: set[tuple[str, ...]] = set()
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        try:
+            order_id = str(row.get("orderId", "")).strip()
+            quantity = D(str(row.get("closedSize", "0")))
+            entry = D(str(row.get("avgEntryPrice", "0")))
+            exit_price = D(str(row.get("avgExitPrice", "0")))
+            pnl = D(str(row.get("closedPnl", "")))
+            timestamp = int(row.get("updatedTime") or row.get("createdTime") or 0)
+        except (ValueError, TypeError, ArithmeticError):
+            continue
+        if (not order_id or not all(value.is_finite() for value in
+                (quantity, entry, exit_price, pnl))
+                or quantity <= 0 or entry <= 0 or exit_price <= 0 or timestamp <= 0):
+            continue
+        fingerprint = (
+            order_id, str(quantity), str(entry), str(exit_price),
+            str(pnl), str(timestamp),
+        )
+        if fingerprint in seen_fragments:
+            continue
+        seen_fragments.add(fingerprint)
+        item = grouped.setdefault(order_id, {
+            "order_id": order_id, "quantity": D("0"),
+            "entry_value": D("0"), "exit_value": D("0"),
+            "closed_pnl": D("0"), "updated_time": 0,
+        })
+        item["quantity"] += quantity
+        item["entry_value"] += quantity * entry
+        item["exit_value"] += quantity * exit_price
+        item["closed_pnl"] += pnl
+        item["updated_time"] = max(item["updated_time"], timestamp)
+
+    result = []
+    for item in grouped.values():
+        quantity = item["quantity"]
+        if quantity <= 0:
+            continue
+        result.append({
+            "order_id": item["order_id"],
+            "quantity": quantity,
+            "entry_price": item["entry_value"] / quantity,
+            "exit_price": item["exit_value"] / quantity,
+            "closed_pnl": item["closed_pnl"],
+            "updated_time": item["updated_time"],
+        })
+    return sorted(result, key=lambda item: (item["updated_time"], item["order_id"]))
+
+
 def reconcile_pending_learning_outcomes(private: BybitDemoExecutionClient) -> int:
     """Retry delayed Bybit closed-PnL history by exact close order ID."""
     pending = load_pending_closes(DEFAULT_PENDING_CLOSES)
     for item in list(pending):
         history = private.get_closed_pnl_history(symbol=item["symbol"], limit=50)
-        matches = [
+        matching_rows = [
             row for row in history
             if isinstance(row, dict) and str(row.get("orderId", "")) == item["order_id"]
         ]
-        if not matches:
+        aggregates = _aggregate_closed_pnl_orders(matching_rows)
+        if not aggregates:
             continue
-        latest = max(
-            matches,
-            key=lambda row: str(row.get("updatedTime") or row.get("createdTime") or ""),
-        )
-        fields = (
-            latest.get("closedSize"), latest.get("avgEntryPrice"),
-            latest.get("avgExitPrice"), latest.get("updatedTime") or latest.get("createdTime"),
-            latest.get("closedPnl"),
-        )
-        if any(value in (None, "") for value in fields):
-            continue
+        outcome = aggregates[0]
         result = record_verified_outcome(
             DEFAULT_LEARNING_STATE,
             symbol=item["symbol"], direction=item["direction"],
-            quantity=str(fields[0]), entry_price=str(fields[1]),
-            exit_price=str(fields[2]), updated_time=str(fields[3]),
-            closed_pnl=str(fields[4]), exit_reason=item["exit_reason"],
+            quantity=str(outcome["quantity"]), entry_price=str(outcome["entry_price"]),
+            exit_price=str(outcome["exit_price"]), updated_time=str(outcome["updated_time"]),
+            closed_pnl=str(outcome["closed_pnl"]), exit_reason=item["exit_reason"],
             close_order_id=item["order_id"],
         )
         model_result = None
         if item.get("strategy_name") and item.get("features"):
-            entry_notional = D(str(fields[0])) * D(str(fields[1]))
+            entry_notional = outcome["quantity"] * outcome["entry_price"]
             model_result = record_verified_strategy_outcome(
                 DEFAULT_STRATEGY_MODEL,
                 trade_id=verified_trade_id(item["order_id"], item["symbol"]),
                 strategy_name=item["strategy_name"],
                 features=item["features"],
-                closed_pnl=str(fields[4]),
+                closed_pnl=str(outcome["closed_pnl"]),
                 entry_notional=str(entry_notional),
             )
         remove_pending_close(DEFAULT_PENDING_CLOSES, item["order_id"])
@@ -1090,37 +1141,28 @@ def reconcile_flat_strategy_context(
         except (OSError, ValueError, RuntimeError, TypeError) as exc:
             print(f"ONLINE LEARNING PENDING {symbol}: closed-PnL history unavailable: {exc}")
             continue
-        matches = []
+        matching_rows = []
         tolerance = max(entry_price * D("0.000001"), D("0.00000001"))
         for row in history:
             if not isinstance(row, dict) or str(row.get("side", "")) != expected_close_side:
                 continue
             try:
-                order_id = str(row.get("orderId", ""))
-                closed_size = D(str(row.get("closedSize", "0")))
-                row_entry = D(str(row.get("avgEntryPrice", "0")))
-                row_exit = D(str(row.get("avgExitPrice", "0")))
-                pnl = D(str(row.get("closedPnl", "")))
                 timestamp = int(row.get("updatedTime") or row.get("createdTime") or 0)
+                row_entry = D(str(row.get("avgEntryPrice", "0")))
             except (ValueError, TypeError, ArithmeticError):
                 continue
-            if (not order_id or closed_size <= 0 or row_entry <= 0 or row_exit <= 0
-                    or not all(x.is_finite() for x in (closed_size, row_entry, row_exit, pnl))
-                    or timestamp < opened_at or abs(row_entry - entry_price) > tolerance):
+            if (timestamp < opened_at or not row_entry.is_finite()
+                    or row_entry <= 0 or abs(row_entry - entry_price) > tolerance):
                 continue
-            matches.append({
-                "order_id": order_id, "quantity": closed_size,
-                "entry_price": row_entry, "exit_price": row_exit,
-                "closed_pnl": pnl, "updated_time": timestamp,
-            })
-        if not matches:
+            matching_rows.append(row)
+        unique = _aggregate_closed_pnl_orders(matching_rows)
+        if not unique:
             continue
-        unique = {item["order_id"]: item for item in matches}
-        total_closed = sum((item["quantity"] for item in unique.values()), D("0"))
+        total_closed = sum((item["quantity"] for item in unique), D("0"))
         if total_closed < entry_quantity - max(entry_quantity * D("0.005"), D("0.00000001")):
             continue
         try:
-            for item in sorted(unique.values(), key=lambda value: value["updated_time"]):
+            for item in unique:
                 record_verified_outcome(
                     learning_path, symbol=symbol, direction=context["direction"],
                     quantity=str(item["quantity"]), entry_price=str(item["entry_price"]),
@@ -1693,6 +1735,7 @@ def main() -> int:
             parser.error("--learning-report cannot be combined with history or order-execution flags")
         try:
             report = build_learning_report(DEFAULT_LEARNING_STATE)
+            strategy_report = build_strategy_learning_report(DEFAULT_STRATEGY_MODEL)
         except (OSError, ValueError, TypeError) as exc:
             print(f"LEARNING REPORT ERROR: {exc}")
             return 1
@@ -1715,6 +1758,19 @@ def main() -> int:
                 f"win_rate={item['win_rate_pct']}% "
                 f"net_closed_pnl={item['net_closed_pnl']} USDT"
             )
+        print(
+            f"VERIFIED STRATEGY MODEL: samples={strategy_report['sample_size']} "
+            "(legacy trades without saved strategy context are excluded)"
+        )
+        for item in strategy_report["strategies"]:
+            print(
+                f"STRATEGY {item['strategy']}: n={item['samples']} "
+                f"wins={item['wins']} losses={item['losses']} "
+                f"win_rate={item['win_rate_pct']}% "
+                f"normalized_net_reward={item['normalized_net_reward']:.8f}"
+            )
+        if not strategy_report["sample_size"]:
+            print("No strategy-labelled verified closes yet; new labelled closes will train the model.")
         return 0
     if args.history:
         if args.enable_demo_orders or args.confirm_demo_only:

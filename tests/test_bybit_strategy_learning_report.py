@@ -1,0 +1,47 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from mexc_beast.bybit_strategy_learning import (
+    build_strategy_learning_report,
+    record_verified_strategy_outcome,
+)
+
+
+class StrategyLearningReportTests(unittest.TestCase):
+    def test_report_counts_only_verified_strategy_samples(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "model.json"
+            features = {
+                "signal_score": 90, "regime_confidence": 0.6,
+                "volume_ratio": 2, "spread_bps": 3,
+                "atr_pct": 1, "chart_alignment": 2,
+            }
+            record_verified_strategy_outcome(
+                path, trade_id="win-1", strategy_name="BREAKOUT",
+                features=features, closed_pnl="2", entry_notional="100",
+            )
+            record_verified_strategy_outcome(
+                path, trade_id="loss-1", strategy_name="BREAKOUT",
+                features=features, closed_pnl="-1", entry_notional="100",
+            )
+
+            report = build_strategy_learning_report(path)
+
+        self.assertEqual(report["sample_size"], 2)
+        self.assertEqual(len(report["strategies"]), 1)
+        self.assertEqual(report["strategies"][0]["strategy"], "BREAKOUT")
+        self.assertEqual(report["strategies"][0]["samples"], 2)
+        self.assertEqual(report["strategies"][0]["wins"], 1)
+        self.assertEqual(report["strategies"][0]["losses"], 1)
+        self.assertEqual(report["strategies"][0]["win_rate_pct"], 50.0)
+
+    def test_missing_model_is_a_clean_empty_report(self):
+        with tempfile.TemporaryDirectory() as directory:
+            report = build_strategy_learning_report(Path(directory) / "missing.json")
+
+        self.assertEqual(report, {"sample_size": 0, "strategies": []})
+
+
+if __name__ == "__main__":
+    unittest.main()

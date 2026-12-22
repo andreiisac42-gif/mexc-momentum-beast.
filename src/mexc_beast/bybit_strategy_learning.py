@@ -187,6 +187,31 @@ def predict_strategy_probability(
     return {"probability": probability, "samples": samples, "adjustment": adjustment}
 
 
+
+def build_strategy_learning_report(path: Path = DEFAULT_STRATEGY_MODEL) -> dict[str, Any]:
+    """Return read-only per-strategy metrics from exchange-verified model samples."""
+    data = _load(path)
+    strategies = []
+    for name, model in sorted(data["models"].items()):
+        samples = int(model["samples"])
+        wins = int(model.get("wins", 0))
+        if wins < 0 or wins > samples:
+            raise ValueError("Strategy model win counter is invalid")
+        reward = float(model.get("net_reward", 0.0))
+        if not math.isfinite(reward):
+            raise ValueError("Strategy model reward counter is invalid")
+        strategies.append({
+            "strategy": name,
+            "samples": samples,
+            "wins": wins,
+            "losses": samples - wins,
+            "win_rate_pct": round((wins / samples) * 100.0, 2) if samples else 0.0,
+            "normalized_net_reward": reward,
+        })
+    return {"sample_size": sum(item["samples"] for item in strategies),
+            "strategies": strategies}
+
+
 def verified_trade_id(close_order_id: str, symbol: str) -> str:
     """Create a stable opaque id for one exchange close execution."""
     if not isinstance(close_order_id, str) or not close_order_id.strip():
