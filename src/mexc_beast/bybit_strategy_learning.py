@@ -205,7 +205,7 @@ def predict_strategy_probability(
     regime_model = data["models"].get(f"{strategy_name}@{regime_name}")
     model = regime_model if regime_model is not None and int(regime_model["samples"]) >= 3 else global_model
     if model is None:
-        return {"probability": 0.5, "samples": 0, "adjustment": 0, "scope": "UNTRAINED"}
+        return {"probability": 0.5, "samples": 0, "adjustment": 0}
     x = [1.0] + vector
     probability = _sigmoid(sum(float(w) * value for w, value in zip(model["weights"], x)))
     samples = int(model["samples"])

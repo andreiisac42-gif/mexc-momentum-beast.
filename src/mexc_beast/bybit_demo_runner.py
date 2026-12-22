@@ -170,7 +170,7 @@ def _strategy_features_from_mapping(values: dict) -> dict[str, float]:
     regime_name = str(values.get("regime_name", "UNKNOWN")).upper()
     if regime_name not in {"TREND_UP", "TREND_DOWN", "HIGH_VOLATILITY", "RANGE", "TRANSITION", "UNKNOWN"}:
         raise ValueError("Invalid strategy regime name")
-    clean = {"regime_name": regime_name}
+    clean = {"regime_name": regime_name} if "regime_name" in values else {}
     for key, (low, high) in expected.items():
         number = float(values[key])
         if not __import__("math").isfinite(number) or not low <= number <= high:
