@@ -74,6 +74,13 @@ class AdaptiveLeverageTests(unittest.TestCase):
         # The live Demo runner must never increase risk after a loss.
         self.assertEqual(DEMO_RISK_CONFIG.recovery_multiplier, D("1"))
 
+    def test_demo_runner_uses_aggressive_but_bounded_profile(self):
+        self.assertEqual(DEMO_RISK_CONFIG.risk_per_trade, D("0.0025"))
+        self.assertEqual(DEMO_RISK_CONFIG.max_leverage, 100)
+        self.assertEqual(DEMO_RISK_CONFIG.max_open_positions, 10)
+        self.assertEqual(DEMO_RISK_CONFIG.max_total_notional_equity_fraction, D("2.0"))
+        self.assertEqual(DEMO_RISK_CONFIG.max_margin_equity_fraction, D("0.20"))
+
 
 if __name__ == "__main__":
     unittest.main()

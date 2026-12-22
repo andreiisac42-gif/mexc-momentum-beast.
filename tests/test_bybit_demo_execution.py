@@ -2,7 +2,7 @@ import unittest
 from decimal import Decimal as D
 from unittest.mock import patch
 
-from mexc_beast.bybit_demo_execution import BybitDemoExecutionClient
+from mexc_beast.bybit_demo_execution import BybitDemoExecutionClient, BybitDemoExecutionError
 
 
 class BybitDemoExecutionClientTests(unittest.TestCase):
@@ -13,10 +13,77 @@ class BybitDemoExecutionClientTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             BybitDemoExecutionClient("key", "secret", base_url="https://api.bybit.com")
 
-    def test_demo_fee_rate_uses_documented_conservative_fallback_without_unsupported_api(self):
-        with patch.object(self.client, "_request",
-                          side_effect=AssertionError("Demo fee endpoint must not be called")):
+    def test_taker_fee_rate_reads_account_specific_rate_from_bybit(self):
+        with patch.object(self.client, "_request", return_value={
+            "list": [{"symbol": "BTCUSDT", "takerFeeRate": "0.00042"}],
+        }) as request:
+            self.assertEqual(self.client.get_taker_fee_rate("BTCUSDT"), D("0.00042"))
+        self.assertEqual(request.call_args.args[1], "/v5/account/fee-rate")
+        self.assertEqual(request.call_args.args[2], {
+            "category": "linear", "symbol": "BTCUSDT",
+        })
+        self.assertEqual(
+            self.client.get_taker_fee_rate_source("BTCUSDT"),
+            "Bybit account fee-rate endpoint",
+        )
+
+    def test_taker_fee_rate_falls_back_to_exchange_execution_fees_when_demo_endpoint_fails(self):
+        with patch.object(
+            self.client, "_request",
+            side_effect=[
+                BybitDemoExecutionError("Bybit retCode=10001"),
+                {"list": [
+                    {"execFee": "0.005", "execValue": "10"},
+                    {"execFee": "0.010", "execValue": "20"},
+                ]},
+            ],
+        ) as request:
+            self.assertEqual(self.client.get_taker_fee_rate("ETHUSDT"), D("0.0005"))
+        self.assertEqual(request.call_count, 2)
+        self.assertEqual(request.call_args_list[1].args[1], "/v5/execution/list")
+        self.assertEqual(
+            self.client.get_taker_fee_rate_source("ETHUSDT"),
+            "Bybit execution history weighted effective fee",
+        )
+
+    def test_taker_fee_rate_ignores_incomplete_execution_fee_rows(self):
+        with patch.object(
+            self.client, "_request",
+            side_effect=[
+                BybitDemoExecutionError("unsupported"),
+                {"list": [
+                    {"execValue": "100"},
+                    {"execFee": "0.001"},
+                ]},
+            ],
+        ):
+            self.assertEqual(self.client.get_taker_fee_rate("SOLUSDT"), D("0.0006"))
+        self.assertIn(
+            "fallback",
+            self.client.get_taker_fee_rate_source("SOLUSDT"),
+        )
+
+    def test_taker_fee_rate_uses_standard_fallback_only_when_exchange_data_unavailable(self):
+        with patch.object(
+            self.client, "_request",
+            side_effect=[
+                BybitDemoExecutionError("unsupported"),
+                BybitDemoExecutionError("execution history unavailable"),
+            ],
+        ):
             self.assertEqual(self.client.get_taker_fee_rate("NEARUSDT"), D("0.0006"))
+        self.assertIn(
+            "fallback",
+            self.client.get_taker_fee_rate_source("NEARUSDT"),
+        )
+
+    def test_taker_fee_rate_is_cached_for_position_management_ticks(self):
+        with patch.object(self.client, "_request", return_value={
+            "list": [{"symbol": "BTCUSDT", "takerFeeRate": "0.0004"}],
+        }) as request:
+            self.assertEqual(self.client.get_taker_fee_rate("BTCUSDT"), D("0.0004"))
+            self.assertEqual(self.client.get_taker_fee_rate("BTCUSDT"), D("0.0004"))
+        request.assert_called_once()
 
     def test_set_leverage_obeys_contract_maximum(self):
         with patch.object(self.client, "_request", return_value={}) as request:

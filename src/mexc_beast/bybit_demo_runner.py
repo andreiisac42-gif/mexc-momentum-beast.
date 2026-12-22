@@ -133,17 +133,19 @@ def persist_pending_entry_state(path: Path, entries: dict[str, dict[str, str]]) 
 # Explicit Demo-only limits. Never inherit the much looser PAPER profile.
 # Conservative Demo defaults: these are risk ceilings, not targets to maximize.
 DEMO_RISK_CONFIG = DemoRiskConfig(
-    risk_per_trade=D("0.0015"),
-    max_leverage=20,
-    max_notional_equity_fraction=D("0.25"),
-    max_margin_equity_fraction=D("0.10"),
-    minimum_reward_risk=D("1.75"),
-    minimum_score=80,
-    max_open_positions=5,
-    max_total_notional_equity_fraction=D("1.0"),
+    # Aggressive Demo profile: use the instrument's allowed leverage when
+    # market quality qualifies, while keeping the planner's 0.25% loss budget.
+    risk_per_trade=D("0.0025"),
+    max_leverage=100,
+    max_notional_equity_fraction=D("0.50"),
+    max_margin_equity_fraction=D("0.20"),
+    minimum_reward_risk=D("1.5"),
+    minimum_score=75,
+    max_open_positions=10,
+    max_total_notional_equity_fraction=D("2.0"),
     max_drawdown_pct=D("5"),
 )
-MAX_DAILY_LOSS_PCT = D("2.0")
+MAX_DAILY_LOSS_PCT = D("5.0")
 
 
 def daily_loss_stop_triggered(daily_loss_pct: Decimal,
@@ -319,9 +321,7 @@ def _fresh_profit_exit_reason(
         min_net_profit_usdt=DEFAULT_MIN_NET_PROFIT_USDT,
     )
     if fresh_estimate is None:
-        if reversal:
-            return "REVERSAL_EXIT", lock_record, None
-        return None, lock_record, "invalid fresh PnL data"
+        return None, lock_record, "invalid fresh PnL data; positive net cannot be verified"
 
     try:
         fresh_size = D(str(position.get("size", "0")))
@@ -343,20 +343,18 @@ def _fresh_profit_exit_reason(
             reversal_confirmed=reversal,
         )
     except (ValueError, ArithmeticError):
-        if reversal:
-            return "REVERSAL_EXIT", lock_record, None
-        return None, lock_record, "invalid fresh position notional"
+        return None, lock_record, "invalid fresh position notional; positive net cannot be verified"
 
-    if reversal:
-        return "REVERSAL_EXIT", fresh_state, None
-    if fresh_estimate.estimated_net_pnl > D("0"):
-        return "POSITIVE_NET_PROFIT_EXIT", fresh_state, None
-    if fresh_decision.action == "EXIT":
-        return fresh_decision.reason, fresh_state, None
-    return None, fresh_state, (
-        f"fresh_net={fresh_estimate.estimated_net_pnl:+.5f} USDT; "
-        "profit exit condition no longer holds"
-    )
+    # Never submit an ordinary bot market-close at a non-positive estimated
+    # net PnL, including a reversal/profit-lock trigger. Exchange-native SL can
+    # still execute as loss protection; no software can guarantee every fill
+    # remains profitable through gaps, fees, or liquidation.
+    if fresh_estimate.estimated_net_pnl <= D("0"):
+        return None, fresh_state, (
+            f"fresh_net={fresh_estimate.estimated_net_pnl:+.5f} USDT is not positive; "
+            "bot market close withheld"
+        )
+    return "POSITIVE_NET_PROFIT_EXIT", fresh_state, None
 
 def manage_fee_aware_profit_exits(
     private: BybitDemoExecutionClient,
@@ -406,10 +404,14 @@ def manage_fee_aware_profit_exits(
         fee_lookup = getattr(private, "get_taker_fee_rate", None)
         try:
             fee_rate = fee_lookup(symbol) if callable(fee_lookup) else FALLBACK_TAKER_FEE_RATE
-            fee_source = "Bybit Demo standard taker estimate 0.0006"
-        except (OSError, ValueError, RuntimeError):
+            source_lookup = getattr(private, "get_taker_fee_rate_source", None)
+            fee_source = (
+                source_lookup(symbol) if callable(source_lookup)
+                else "standard taker fallback; exchange fee source unavailable"
+            )
+        except (OSError, ValueError, RuntimeError, ArithmeticError):
             fee_rate = FALLBACK_TAKER_FEE_RATE
-            fee_source = "Bybit Demo standard taker estimate 0.0006"
+            fee_source = "standard taker fallback; exchange fee lookup failed"
         estimate = estimate_net_profit(
             position, taker_fee_rate=fee_rate,
             slippage_rate=DEFAULT_SLIPPAGE_RATE,
@@ -456,8 +458,8 @@ def manage_fee_aware_profit_exits(
         if decision.reason == "PROFIT_LOCK_ARMED":
             print(f"PROFIT LOCK ARMED {symbol}: activation reached; tracking net-profit peak.")
         fixed_target_exit = estimate.estimated_net_pnl > D("0")
-        exit_reason = "POSITIVE_NET_PROFIT_EXIT" if fixed_target_exit else decision.reason
-        if not fixed_target_exit and decision.action != "EXIT":
+        exit_reason = "POSITIVE_NET_PROFIT_EXIT"
+        if not fixed_target_exit:
             print(
                 f"PROFIT EXIT HOLD {symbol}: estimated_net={estimate.estimated_net_pnl:+.5f} USDT "
                 f"is not positive after estimated entry fee, exit fee and slippage; "
@@ -466,9 +468,9 @@ def manage_fee_aware_profit_exits(
                 f"exit_fee={estimate.estimated_exit_fee:.5f} "
                 f"slippage_reserve={estimate.slippage_reserve:.5f}; "
                 f"profit_lock_reason={decision.reason}. "
-                "A gross-price retracement never overrides the positive-net requirement; "
-                "waiting for net-positive recovery or a confirmed reversal. "
-                "No ordinary close submitted."
+                "A gross-price retracement, profit-lock trigger, or reversal signal "
+                "never overrides the positive-net requirement. Exchange-side protective "
+                "stop-loss remains active. No bot market close submitted."
             )
             continue
         print(f"{exit_reason} {symbol}: current_net={decision.current_net_profit:+.5f} "
@@ -1049,8 +1051,14 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
     )
     # Risk is fixed below the hard ceiling; losses never trigger risk increases.
     config = replace(DEMO_RISK_CONFIG, recovery_multiplier=D("1"))
-    print("POSITION RISK: base 0.15% per trade; max leverage 20x; max 5 positions; "
-          "aggregate gross exposure <= 1.0x USDT equity; no martingale.")
+    print(
+        f"POSITION RISK: base {config.risk_per_trade * D('100'):.2f}% per trade; "
+        f"configured max leverage {config.max_leverage}x (learning/instrument capped); "
+        f"max {config.max_open_positions} positions; "
+        f"aggregate gross exposure <= {config.max_total_notional_equity_fraction:.2f}x USDT equity; "
+        f"daily loss stop {MAX_DAILY_LOSS_PCT:.1f}%; drawdown stop {config.max_drawdown_pct:.1f}%; "
+        "no martingale."
+    )
     session_start = ledger.session_start_equity or usdt_equity
     session_pnl = usdt_equity - session_start
     session_pct = session_pnl / session_start * D("100")
@@ -1061,7 +1069,7 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
         f"USDT equity={wallet['usdt_equity']} USDT "
         f"wallet={wallet['usdt_wallet_balance']} USDT "
         f"unrealised_pnl={wallet['usdt_unrealised_pnl']} USDT | "
-        f"positions={len(positions)} daily_loss={daily_loss:.3f}% (no daily stop) "
+        f"positions={len(positions)} daily_loss={daily_loss:.3f}% (stop={MAX_DAILY_LOSS_PCT:.1f}%) "
         f"drawdown={drawdown:.3f}% "
         f"session_pnl={session_pnl:+.4f} USDT ({session_pct:+.3f}%)"
     )
@@ -1367,7 +1375,7 @@ def main() -> int:
     parser.add_argument("--duration-seconds", type=int, default=0,
                         help="Entry scanning duration in seconds; 0 = continuous until Ctrl+C (open positions are drained safely)")
     parser.add_argument("--interval-seconds", type=int, default=30)
-    parser.add_argument("--position-check-interval-seconds", type=int, default=2)
+    parser.add_argument("--position-check-interval-seconds", type=int, default=1)
     parser.add_argument("--learning-report", action="store_true",
                         help="Show read-only performance breakdown from verified Demo learning journal")
     parser.add_argument("--history", action="store_true",
@@ -1516,13 +1524,13 @@ def main() -> int:
     print("Endpoint pinned to https://api-demo.bybit.com")
     print("Orders: ENABLED (Demo only)" if enabled else "Orders: DISABLED (plan-only)")
     print("Adaptive leverage: 0x / 10x / 15x / 20x / 30x / 50x / 80x / 100x, capped per contract")
-    print("Risk: 0.15% per trade; max leverage 20x; max 5 positions; gross exposure <=1.0x equity; "
-          "daily loss stop 2%; drawdown stop 5%; no martingale")
+    print("AGGRESSIVE DEMO RISK: 0.25% per trade; adaptive leverage up to 100x/instrument cap; max 10 positions; gross exposure <=2.0x equity; "
+          "daily loss stop 5%; drawdown stop 5%; no martingale")
     print("Maximum Demo entry attempts: UNLIMITED" if args.max_demo_orders == 0 else f"Maximum Demo entry attempts for this run: {args.max_demo_orders}")
     print("Runtime: CONTINUOUS until Ctrl+C" if args.duration_seconds == 0 else f"Entry window: {args.duration_seconds} seconds")
     print(f"Hard per-entry Demo notional cap: {args.max_demo_notional_usdt} USDT")
     print("Every entry includes exchange-side MarkPrice SL/TP.")
-    print(f"Open-position MarkPrice/profit-lock checks: every {args.position_check_interval_seconds}s; full chart scan: every {args.interval_seconds}s.")
+    print(f"Open-position MarkPrice/profit-lock checks: every {args.position_check_interval_seconds}s; immediate close attempt on fresh positive estimated net PnL; full chart scan: every {args.interval_seconds}s.")
     print("Profit exit: close on every position check when fresh estimated net PnL is strictly positive after fee/slippage reserves; no fixed 0.20 USDT floor. Profit-lock retracement and confirmed reversal remain additional exits.")
     public = BybitPublicClient()
     private = BybitDemoExecutionClient.from_env_file()

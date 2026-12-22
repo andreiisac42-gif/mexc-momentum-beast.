@@ -15,10 +15,10 @@ from mexc_beast.bybit_demo_learning import build_learning_report
 
 
 class DailyRiskGuardTests(unittest.TestCase):
-    def test_daily_loss_stop_blocks_at_two_percent(self):
-        self.assertFalse(daily_loss_stop_triggered(Decimal("1.99")))
-        self.assertTrue(daily_loss_stop_triggered(Decimal("2.00")))
-        self.assertTrue(daily_loss_stop_triggered(Decimal("3.5")))
+    def test_daily_loss_stop_blocks_at_five_percent(self):
+        self.assertFalse(daily_loss_stop_triggered(Decimal("4.99")))
+        self.assertTrue(daily_loss_stop_triggered(Decimal("5.00")))
+        self.assertTrue(daily_loss_stop_triggered(Decimal("6.5")))
 
     def test_daily_loss_stop_rejects_invalid_metrics(self):
         for value in (Decimal("-0.1"), Decimal("NaN"), Decimal("Infinity")):
@@ -26,12 +26,14 @@ class DailyRiskGuardTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     daily_loss_stop_triggered(value)
 
-    def test_demo_defaults_are_conservative(self):
-        self.assertEqual(DEMO_RISK_CONFIG.risk_per_trade, Decimal("0.0015"))
-        self.assertEqual(DEMO_RISK_CONFIG.max_leverage, 20)
-        self.assertEqual(DEMO_RISK_CONFIG.max_open_positions, 5)
-        self.assertEqual(DEMO_RISK_CONFIG.max_total_notional_equity_fraction, Decimal("1.0"))
-        self.assertEqual(DEMO_RISK_CONFIG.minimum_reward_risk, Decimal("1.75"))
+    def test_demo_defaults_use_aggressive_bounded_profile(self):
+        self.assertEqual(DEMO_RISK_CONFIG.risk_per_trade, Decimal("0.0025"))
+        self.assertEqual(DEMO_RISK_CONFIG.max_leverage, 100)
+        self.assertEqual(DEMO_RISK_CONFIG.max_open_positions, 10)
+        self.assertEqual(DEMO_RISK_CONFIG.max_total_notional_equity_fraction, Decimal("2.0"))
+        self.assertEqual(DEMO_RISK_CONFIG.max_margin_equity_fraction, Decimal("0.20"))
+        self.assertEqual(DEMO_RISK_CONFIG.minimum_reward_risk, Decimal("1.5"))
+        self.assertEqual(DEMO_RISK_CONFIG.minimum_score, 75)
 
 
 def exit_decision(*args, **kwargs):
@@ -39,7 +41,7 @@ def exit_decision(*args, **kwargs):
         {"peak_net_profit": "1", "armed": "true"},
         SimpleNamespace(
             action="EXIT", reason="REVERSAL_EXIT",
-            current_net_profit=-1, peak_net_profit=1,
+            current_net_profit=0.8, peak_net_profit=0.8,
             exit_floor=0, armed=True,
         ),
     )
@@ -74,16 +76,16 @@ class CloseReconciliationTests(unittest.TestCase):
         self.snapshot = {
             "symbol": "BTCUSDT", "side": "Buy", "size": "0.20",
             "markPrice": "101", "avgPrice": "100", "positionIdx": 0,
-            "unrealisedPnl": "-0.5",
+            "unrealisedPnl": "1.0",
         }
 
     def run_exit(self, private, owned, directory):
         path = Path(directory)
         with patch("mexc_beast.bybit_demo_runner.DEFAULT_PENDING_CLOSES", path / "pending-learning.json"), \
              patch("mexc_beast.bybit_demo_runner.estimate_net_profit", return_value=SimpleNamespace(
-            estimated_net_pnl=-1, gross_unrealised_pnl=-0.5,
-            estimated_entry_fee=0.1, estimated_exit_fee=0.1,
-            slippage_reserve=0.1, close_threshold=0.20,
+            estimated_net_pnl=0.8, gross_unrealised_pnl=1.0,
+            estimated_entry_fee=0.05, estimated_exit_fee=0.05,
+            slippage_reserve=0.10, close_threshold=0.20,
         )), patch("mexc_beast.bybit_demo_runner.evaluate_profit_lock", side_effect=exit_decision):
             return manage_fee_aware_profit_exits(
                 private, [self.snapshot], owned, set(),
@@ -118,14 +120,14 @@ class CloseReconciliationTests(unittest.TestCase):
                 self.assertEqual(reconcile_pending_learning_outcomes(private), 1)
                 private.closed_pnl_history = [{
                     "orderId": "close-1", "closedSize": "0.07",
-                    "avgEntryPrice": "100", "avgExitPrice": "99",
-                    "updatedTime": "123456", "closedPnl": "-0.10",
+                    "avgEntryPrice": "100", "avgExitPrice": "101", 
+                    "updatedTime": "123456", "closedPnl": "0.10", 
                 }]
                 self.assertEqual(reconcile_pending_learning_outcomes(private), 0)
                 self.assertEqual(reconcile_pending_learning_outcomes(private), 0)
                 report = build_learning_report(learning_path)
                 self.assertEqual(report["sample_size"], 1)
-                self.assertEqual(report["groups"][0]["losses"], 1)
+                self.assertEqual(report["groups"][0]["wins"], 1)
 
     def test_does_not_close_other_hedge_leg_when_owned_leg_is_already_flat(self):
         other_leg = {**self.snapshot, "side": "Sell", "positionIdx": 2, "size": "0.03"}
