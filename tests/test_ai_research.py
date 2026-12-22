@@ -2,7 +2,7 @@ import unittest
 from types import SimpleNamespace
 from decimal import Decimal
 
-from mexc_beast.ai_research import research_market, validate_research_result
+from mexc_beast.ai_research import research_market, validate_research_result, build_bybit_research_context
 from mexc_beast.strategy_validation import evaluate_walk_forward, compare_candidate_to_baseline
 
 
@@ -22,6 +22,22 @@ class AIResearchTests(unittest.TestCase):
             validate_research_result({"summary": "x", "risks": [],
                 "proposals": [{"strategy": "BREAKOUT", "reason": "x",
                                "parameters": {"leverage": 20}}]})
+
+    def test_live_bybit_context_contains_only_public_market_evidence(self):
+        signal = SimpleNamespace(direction="LONG", score=88, volume_ratio=Decimal("2.1"),
+                                 chart_diagnostics=("REGIME_NAME=TREND_UP",))
+        row = SimpleNamespace(
+            symbol="BTCUSDT", last_price=Decimal("100"), turnover_24h=Decimal("1000000"),
+            spread_bps=Decimal("2"), mark_price=Decimal("100.1"), signal=signal,
+            rejection=(), atr_pct=Decimal("1"), regime_confidence=Decimal("0.8"),
+            chart_alignment=3,
+        )
+        context = build_bybit_research_context(
+            limit=1, client=object(), scanner=lambda client, limit: (row,),
+        )
+        self.assertFalse(context["execution_enabled"])
+        self.assertEqual(context["source"], "Bybit Demo public market data")
+        self.assertEqual(context["markets"][0]["signal"]["score"], 88)
 
     def test_research_rejects_unknown_strategy(self):
         with self.assertRaises(ValueError):
