@@ -92,7 +92,7 @@ class BybitDecisionRiskTierTests(unittest.TestCase):
         self.row.signal.chart_diagnostics = (
             "REGIME_NAME=TREND_DOWN",
             "REGIME_BIAS=SHORT",
-            "REGIME_CONFIDENCE=0.60",
+            "REGIME_CONFIDENCE=0.70",
         )
         decision = self.decide()
         self.assertEqual(decision.status, "NO_TRADE")
