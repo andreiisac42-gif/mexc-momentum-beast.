@@ -201,6 +201,7 @@ def choose_strategy(row) -> StrategyChoice | None:
     # three verified closes for that strategy. The adjustment is bounded to
     # +/-8 points and never bypasses the deterministic minimum evidence gate.
     features = {
+        "regime_name": regime if regime in {"TREND_UP", "TREND_DOWN", "HIGH_VOLATILITY", "RANGE", "TRANSITION"} else "UNKNOWN",
         "signal_score": max(0.0, min(100.0, float(getattr(signal, "score", 0) or 0))),
         "regime_confidence": max(0.0, min(1.0, float(regime_conf if regime_conf is not None else D("0.5")))),
         "volume_ratio": max(0.0, min(5.0, float(volume))),

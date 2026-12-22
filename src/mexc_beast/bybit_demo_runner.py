@@ -100,7 +100,11 @@ def _strategy_features(row) -> dict[str, float]:
         if not math.isfinite(number):
             raise ValueError("Non-finite strategy context feature")
         return max(low, min(high, number))
+    regime_name = values.get("REGIME_NAME", "UNKNOWN").upper()
+    if regime_name not in {"TREND_UP", "TREND_DOWN", "HIGH_VOLATILITY", "RANGE", "TRANSITION"}:
+        regime_name = "UNKNOWN"
     return {
+        "regime_name": regime_name,
         "signal_score": bounded(getattr(row.signal, "score", 0), 0.0, 100.0),
         "regime_confidence": bounded(values.get("REGIME_CONFIDENCE", 0.5), 0.0, 1.0),
         "volume_ratio": bounded(row.signal.volume_ratio, 0.0, 5.0),
@@ -161,9 +165,12 @@ def _strategy_features_from_mapping(values: dict) -> dict[str, float]:
         "volume_ratio": (0.0, 5.0), "spread_bps": (0.0, 50.0),
         "atr_pct": (0.0, 5.0), "chart_alignment": (0.0, 3.0),
     }
-    if set(values) != set(expected):
+    if set(values) not in (set(expected), set(expected) | {"regime_name"}):
         raise ValueError("Invalid strategy feature keys")
-    clean = {}
+    regime_name = str(values.get("regime_name", "UNKNOWN")).upper()
+    if regime_name not in {"TREND_UP", "TREND_DOWN", "HIGH_VOLATILITY", "RANGE", "TRANSITION", "UNKNOWN"}:
+        raise ValueError("Invalid strategy regime name")
+    clean = {"regime_name": regime_name}
     for key, (low, high) in expected.items():
         number = float(values[key])
         if not __import__("math").isfinite(number) or not low <= number <= high:

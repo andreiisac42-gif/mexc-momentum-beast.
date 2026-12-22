@@ -85,7 +85,12 @@ def _load(path: Path) -> dict[str, Any]:
                 or len(set(seen)) != len(seen)):
             raise ValueError("Invalid strategy-model idempotency journal")
         for name, model in models.items():
-            if name not in STRATEGIES or not isinstance(model, dict):
+            parts = name.split("@", 1)
+            if (parts[0] not in STRATEGIES or not isinstance(model, dict)
+                    or (len(parts) == 2 and parts[1] not in {
+                        "TREND_UP", "TREND_DOWN", "HIGH_VOLATILITY",
+                        "RANGE", "TRANSITION", "UNKNOWN",
+                    })):
                 raise ValueError("Invalid strategy-model key")
             weights = model.get("weights")
             if (not isinstance(weights, list) or len(weights) != len(FEATURE_KEYS) + 1
@@ -138,6 +143,9 @@ def record_verified_strategy_outcome(
     if strategy_name not in STRATEGIES:
         raise ValueError("Unknown strategy name")
     vector = _features(features)
+    regime_name = str(features.get("regime_name", "UNKNOWN")).upper()
+    if regime_name not in {"TREND_UP", "TREND_DOWN", "HIGH_VOLATILITY", "RANGE", "TRANSITION", "UNKNOWN"}:
+        regime_name = "UNKNOWN"
     try:
         pnl = float(closed_pnl)
         notional = float(entry_notional)
@@ -153,26 +161,28 @@ def record_verified_strategy_outcome(
                 "samples": int(model.get("samples", 0)), "strategy": strategy_name}
 
     models = data["models"]
-    model = models.setdefault(strategy_name, {
-        "weights": [0.0] * (len(FEATURE_KEYS) + 1),
-        "samples": 0, "wins": 0, "breakeven": 0, "net_reward": 0.0,
-    })
-    weights = [float(x) for x in model["weights"]]
     x = [1.0] + vector
-    probability = _sigmoid(sum(w * v for w, v in zip(weights, x)))
-    # A verified breakeven is neutral, not a negative training label.
-    if pnl != 0:
-        label = 1.0 if pnl > 0 else 0.0
-        for index, value in enumerate(x):
-            weights[index] = weights[index] * (1.0 - L2) + LEARNING_RATE * (label - probability) * value
-            weights[index] = max(-8.0, min(8.0, weights[index]))
-
     reward = pnl / notional
-    model["weights"] = weights
-    model["samples"] += 1
-    model["wins"] += int(pnl > 0)
-    model["breakeven"] = int(model.get("breakeven", 0)) + int(pnl == 0)
-    model["net_reward"] = float(model.get("net_reward", 0.0)) + reward
+    # Train a global baseline and a separate regime model from the same
+    # exchange-verified close. The regime model is used only after 3 samples.
+    for model_key in (strategy_name, f"{strategy_name}@{regime_name}"):
+        model = models.setdefault(model_key, {
+            "weights": [0.0] * (len(FEATURE_KEYS) + 1),
+            "samples": 0, "wins": 0, "breakeven": 0, "net_reward": 0.0,
+        })
+        weights = [float(x) for x in model["weights"]]
+        probability = _sigmoid(sum(w * v for w, v in zip(weights, x)))
+        # A verified breakeven is neutral, not a negative training label.
+        if pnl != 0:
+            label = 1.0 if pnl > 0 else 0.0
+            for index, value in enumerate(x):
+                weights[index] = weights[index] * (1.0 - L2) + LEARNING_RATE * (label - probability) * value
+                weights[index] = max(-8.0, min(8.0, weights[index]))
+        model["weights"] = weights
+        model["samples"] += 1
+        model["wins"] += int(pnl > 0)
+        model["breakeven"] = int(model.get("breakeven", 0)) + int(pnl == 0)
+        model["net_reward"] = float(model.get("net_reward", 0.0)) + reward
     data["seen_trade_ids"] = (data["seen_trade_ids"] + [trade_id])[-MAX_ROWS:]
     _save(path, data)
     return {"recorded": True, "duplicate": False,
@@ -188,9 +198,14 @@ def predict_strategy_probability(
         raise ValueError("Unknown strategy name")
     vector = _features(features)
     data = _load(path)
-    model = data["models"].get(strategy_name)
+    regime_name = str(features.get("regime_name", "UNKNOWN")).upper()
+    if regime_name not in {"TREND_UP", "TREND_DOWN", "HIGH_VOLATILITY", "RANGE", "TRANSITION", "UNKNOWN"}:
+        regime_name = "UNKNOWN"
+    global_model = data["models"].get(strategy_name)
+    regime_model = data["models"].get(f"{strategy_name}@{regime_name}")
+    model = regime_model if regime_model is not None and int(regime_model["samples"]) >= 3 else global_model
     if model is None:
-        return {"probability": 0.5, "samples": 0, "adjustment": 0}
+        return {"probability": 0.5, "samples": 0, "adjustment": 0, "scope": "UNTRAINED"}
     x = [1.0] + vector
     probability = _sigmoid(sum(float(w) * value for w, value in zip(model["weights"], x)))
     samples = int(model["samples"])
@@ -199,7 +214,7 @@ def predict_strategy_probability(
     else:
         confidence = min(1.0, samples / 12.0)
         adjustment = int(round(max(-8.0, min(8.0, (probability - 0.5) * 24.0 * confidence))))
-    return {"probability": probability, "samples": samples, "adjustment": adjustment}
+    return {"probability": probability, "samples": samples, "adjustment": adjustment, "scope": "REGIME" if model is regime_model and regime_model is not None and samples >= 3 else "GLOBAL"}
 
 
 
@@ -208,6 +223,8 @@ def build_strategy_learning_report(path: Path = DEFAULT_STRATEGY_MODEL) -> dict[
     data = _load(path)
     strategies = []
     for name, model in sorted(data["models"].items()):
+        if "@" in name:
+            continue
         samples = int(model["samples"])
         wins = int(model.get("wins", 0))
         breakeven = int(model.get("breakeven", 0))

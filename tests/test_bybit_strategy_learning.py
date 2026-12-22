@@ -64,6 +64,28 @@ class OnlineStrategyLearningTests(unittest.TestCase):
             self.assertEqual(after["models"]["BREAKOUT"]["wins"], 1)
             self.assertEqual(after["models"]["BREAKOUT"]["breakeven"], 1)
 
+    def test_regime_models_are_trained_and_used_after_three_verified_samples(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "model.json"
+            features = dict(FEATURES, regime_name="TREND_UP")
+            for index, pnl in enumerate(("-1", "-1", "-1")):
+                record_verified_strategy_outcome(
+                    path, trade_id=f"trend-loss-{index}", strategy_name="BREAKOUT",
+                    features=features, closed_pnl=pnl, entry_notional="100",
+                )
+            trained = predict_strategy_probability(
+                path, strategy_name="BREAKOUT", features=features,
+            )
+            other_regime = predict_strategy_probability(
+                path, strategy_name="BREAKOUT",
+                features=dict(FEATURES, regime_name="RANGE"),
+            )
+            self.assertEqual(trained["scope"], "REGIME")
+            self.assertEqual(trained["samples"], 3)
+            self.assertEqual(other_regime["scope"], "GLOBAL")
+            self.assertEqual(other_regime["samples"], 3)
+            self.assertLess(trained["probability"], 0.5)
+
     def test_duplicate_verified_close_is_not_trained_twice(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "model.json"

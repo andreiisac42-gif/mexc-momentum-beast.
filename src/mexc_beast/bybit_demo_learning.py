@@ -159,9 +159,14 @@ def _load_pending_closes(path: Path) -> list[dict[str, str]]:
                     "spread_bps", "atr_pct", "chart_alignment",
                 }
                 if (strategy_name not in allowed or not isinstance(features, dict)
-                        or set(features) != expected):
+                        or set(features) not in (expected, expected | {"regime_name"})):
                     raise ValueError("Invalid pending-close strategy context")
+                regime_name = str(features.get("regime_name", "UNKNOWN")).upper()
+                if regime_name not in {"TREND_UP", "TREND_DOWN", "HIGH_VOLATILITY", "RANGE", "TRANSITION", "UNKNOWN"}:
+                    raise ValueError("Invalid pending-close regime")
                 for key, value in features.items():
+                    if key == "regime_name":
+                        continue
                     if (not isinstance(value, (int, float)) or isinstance(value, bool)
                             or not math.isfinite(float(value))):
                         raise ValueError("Invalid pending-close strategy feature")
@@ -208,9 +213,15 @@ def queue_pending_close(
             "signal_score", "regime_confidence", "volume_ratio",
             "spread_bps", "atr_pct", "chart_alignment",
         }
-        if strategy_name not in allowed or not isinstance(features, dict) or set(features) != expected:
+        if (strategy_name not in allowed or not isinstance(features, dict)
+                or set(features) not in (expected, expected | {"regime_name"})):
             raise ValueError("Invalid pending-close strategy context")
+        regime_name = str(features.get("regime_name", "UNKNOWN")).upper()
+        if regime_name not in {"TREND_UP", "TREND_DOWN", "HIGH_VOLATILITY", "RANGE", "TRANSITION", "UNKNOWN"}:
+            raise ValueError("Invalid pending-close regime")
         for key, value in features.items():
+            if key == "regime_name":
+                continue
             if (not isinstance(value, (int, float)) or isinstance(value, bool)
                     or not math.isfinite(float(value))):
                 raise ValueError(f"Invalid pending-close strategy feature: {key}")
