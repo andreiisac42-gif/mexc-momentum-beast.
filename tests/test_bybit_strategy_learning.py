@@ -44,6 +44,26 @@ class OnlineStrategyLearningTests(unittest.TestCase):
             self.assertLessEqual(result["adjustment"], 8)
             self.assertGreater(result["probability"], 0.5)
 
+    def test_breakeven_is_counted_but_does_not_train_as_a_loss(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "model.json"
+            record_verified_strategy_outcome(
+                path, trade_id="win", strategy_name="BREAKOUT",
+                features=FEATURES, closed_pnl="1", entry_notional="100",
+            )
+            before = __import__("json").loads(path.read_text(encoding="utf-8"))
+            result = record_verified_strategy_outcome(
+                path, trade_id="flat", strategy_name="BREAKOUT",
+                features=FEATURES, closed_pnl="0", entry_notional="100",
+            )
+            after = __import__("json").loads(path.read_text(encoding="utf-8"))
+            self.assertTrue(result["recorded"])
+            self.assertEqual(after["models"]["BREAKOUT"]["weights"],
+                             before["models"]["BREAKOUT"]["weights"])
+            self.assertEqual(after["models"]["BREAKOUT"]["samples"], 2)
+            self.assertEqual(after["models"]["BREAKOUT"]["wins"], 1)
+            self.assertEqual(after["models"]["BREAKOUT"]["breakeven"], 1)
+
     def test_duplicate_verified_close_is_not_trained_twice(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "model.json"

@@ -94,10 +94,13 @@ def _load(path: Path) -> dict[str, Any]:
                 raise ValueError("Invalid strategy-model weights")
             samples = model.get("samples")
             wins = model.get("wins")
+            breakeven = model.get("breakeven", 0)
             reward = model.get("net_reward")
             if (not isinstance(samples, int) or isinstance(samples, bool) or samples < 0
                     or not isinstance(wins, int) or isinstance(wins, bool)
                     or wins < 0 or wins > samples
+                    or not isinstance(breakeven, int) or isinstance(breakeven, bool)
+                    or breakeven < 0 or wins + breakeven > samples
                     or not isinstance(reward, (int, float)) or isinstance(reward, bool)
                     or not math.isfinite(reward)):
                 raise ValueError("Invalid strategy-model performance counters")
@@ -152,20 +155,23 @@ def record_verified_strategy_outcome(
     models = data["models"]
     model = models.setdefault(strategy_name, {
         "weights": [0.0] * (len(FEATURE_KEYS) + 1),
-        "samples": 0, "wins": 0, "net_reward": 0.0,
+        "samples": 0, "wins": 0, "breakeven": 0, "net_reward": 0.0,
     })
     weights = [float(x) for x in model["weights"]]
     x = [1.0] + vector
     probability = _sigmoid(sum(w * v for w, v in zip(weights, x)))
-    label = 1.0 if pnl > 0 else 0.0
-    for index, value in enumerate(x):
-        weights[index] = weights[index] * (1.0 - L2) + LEARNING_RATE * (label - probability) * value
-        weights[index] = max(-8.0, min(8.0, weights[index]))
+    # A verified breakeven is neutral, not a negative training label.
+    if pnl != 0:
+        label = 1.0 if pnl > 0 else 0.0
+        for index, value in enumerate(x):
+            weights[index] = weights[index] * (1.0 - L2) + LEARNING_RATE * (label - probability) * value
+            weights[index] = max(-8.0, min(8.0, weights[index]))
 
     reward = pnl / notional
     model["weights"] = weights
     model["samples"] += 1
-    model["wins"] += int(label == 1.0)
+    model["wins"] += int(pnl > 0)
+    model["breakeven"] = int(model.get("breakeven", 0)) + int(pnl == 0)
     model["net_reward"] = float(model.get("net_reward", 0.0)) + reward
     data["seen_trade_ids"] = (data["seen_trade_ids"] + [trade_id])[-MAX_ROWS:]
     _save(path, data)
@@ -204,8 +210,9 @@ def build_strategy_learning_report(path: Path = DEFAULT_STRATEGY_MODEL) -> dict[
     for name, model in sorted(data["models"].items()):
         samples = int(model["samples"])
         wins = int(model.get("wins", 0))
-        if wins < 0 or wins > samples:
-            raise ValueError("Strategy model win counter is invalid")
+        breakeven = int(model.get("breakeven", 0))
+        if wins < 0 or breakeven < 0 or wins + breakeven > samples:
+            raise ValueError("Strategy model outcome counters are invalid")
         reward = float(model.get("net_reward", 0.0))
         if not math.isfinite(reward):
             raise ValueError("Strategy model reward counter is invalid")
@@ -213,7 +220,8 @@ def build_strategy_learning_report(path: Path = DEFAULT_STRATEGY_MODEL) -> dict[
             "strategy": name,
             "samples": samples,
             "wins": wins,
-            "losses": samples - wins,
+            "losses": samples - wins - breakeven,
+            "breakeven": breakeven,
             "win_rate_pct": round((wins / samples) * 100.0, 2) if samples else 0.0,
             "normalized_net_reward": reward,
         })

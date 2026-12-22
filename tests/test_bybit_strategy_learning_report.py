@@ -34,6 +34,7 @@ class StrategyLearningReportTests(unittest.TestCase):
         self.assertEqual(report["strategies"][0]["samples"], 2)
         self.assertEqual(report["strategies"][0]["wins"], 1)
         self.assertEqual(report["strategies"][0]["losses"], 1)
+        self.assertEqual(report["strategies"][0]["breakeven"], 0)
         self.assertEqual(report["strategies"][0]["win_rate_pct"], 50.0)
 
     def test_missing_model_is_a_clean_empty_report(self):
