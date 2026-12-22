@@ -844,11 +844,39 @@ def run_position_management_cycle(
     ]
     for fault in unowned_protection_faults:
         print(f"UNOWNED POSITION PROTECTION WARNING: {fault}")
-    if owned_protection_faults:
-        print("FAST POSITION CHECK: bot-owned protection audit failed; no managed close submitted.")
-        for fault in owned_protection_faults:
-            print(f"UNPROTECTED BOT-OWNED POSITION: {fault}")
-        return
+    for fault in owned_protection_faults:
+        symbol = fault.split(" ", 1)[0]
+        owned_direction = owned_directions.get(symbol)
+        expected_side = "Buy" if owned_direction == "LONG" else "Sell"
+        matching = [
+            position for position in positions
+            if str(position.get("symbol", "")) == symbol
+            and str(position.get("side", "")) == expected_side
+            and D(str(position.get("size", "0"))).is_finite()
+            and D(str(position.get("size", "0"))) > 0
+        ]
+        context = context_state.get(symbol, {})
+        try:
+            if len(matching) != 1:
+                raise ValueError("live position ownership is ambiguous")
+            position = matching[0]
+            stop_loss = D(str(context.get("stop_loss", "0")))
+            take_profit = D(str(context.get("take_profit", "0")))
+            entry_price = D(str(position.get("avgPrice") or position.get("entryPrice") or "0"))
+            private.set_position_protection(
+                symbol=symbol, side=expected_side,
+                position_idx=int(position.get("positionIdx", 0)),
+                stop_loss=stop_loss, take_profit=take_profit,
+                entry_price=entry_price,
+            )
+            refreshed_orders = private.get_active_protective_orders(symbol=symbol)
+            remaining = audit_position_protection([position], refreshed_orders)
+            if remaining:
+                raise RuntimeError("; ".join(remaining))
+            print(f"BOT-OWNED PROTECTION REPAIRED {symbol}: MarkPrice SL/TP re-audit PASS.")
+        except (OSError, ValueError, RuntimeError, TypeError, ArithmeticError) as exc:
+            print(f"BOT-OWNED PROTECTION REPAIR FAILED {symbol}: {exc}; entries and managed exits remain blocked.")
+            return
 
     # Reconcile bot ownership against the exchange on every position tick. This
     # is essential during shutdown draining: exchange-side SL/TP may flatten a
@@ -1308,6 +1336,8 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
                         "features": _strategy_features_from_mapping(intent["features"]),
                         "entry_price": str(recovered_position.get("avgPrice", intent.get("entry_price", "0"))),
                         "entry_quantity": str(recovered_position.get("size", intent.get("entry_quantity", filled_qty))),
+                        "stop_loss": str(intent.get("stop_loss", "0")),
+                        "take_profit": str(intent.get("take_profit", "0")),
                         "opened_at_ms": int(intent.get("created_at_ms", time.time() * 1000)),
                     }
                     persist_strategy_context(strategy_context_path, strategy_context)
@@ -1631,6 +1661,8 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
                 "created_at_ms": entry_created_at_ms,
                 "entry_price": str(plan.entry_price),
                 "entry_quantity": str(plan.quantity),
+                "stop_loss": str(plan.stop_loss),
+                "take_profit": str(plan.take_profit),
             }
             # Save the unique link before POST so a lost response is reconcilable.
             persist_pending_entry_state(pending_entry_state_path, pending_entries)
@@ -1678,6 +1710,8 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
                     "features": entry_features,
                     "entry_price": str(plan.entry_price),
                     "entry_quantity": str(filled_qty),
+                    "stop_loss": str(plan.stop_loss),
+                    "take_profit": str(plan.take_profit),
                     "opened_at_ms": int(time.time() * 1000),
                 }
                 persist_position_state(position_state_path, owned_directions, trailing_armed)

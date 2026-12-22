@@ -464,6 +464,33 @@ class BybitDemoExecutionClient:
             "tpslMode": "Full", "tpOrderType": "Market", "slOrderType": "Market",
         })
 
+    def set_position_protection(
+        self, *, symbol: str, side: str, position_idx: int,
+        stop_loss: Decimal, take_profit: Decimal, entry_price: Decimal,
+    ) -> dict[str, Any]:
+        """Repair full-position MarkPrice SL/TP without changing position size."""
+        if not symbol.endswith("USDT") or side not in {"Buy", "Sell"}:
+            raise ValueError("Invalid symbol or position side")
+        if position_idx not in {0, 1, 2}:
+            raise ValueError("Invalid position index")
+        if any(not value.is_finite() or value <= 0
+               for value in (stop_loss, take_profit, entry_price)):
+            raise ValueError("Protection prices must be positive and finite")
+        if side == "Buy":
+            valid = stop_loss < entry_price < take_profit
+        else:
+            valid = take_profit < entry_price < stop_loss
+        if not valid:
+            raise ValueError("Protection levels are invalid for the live position direction")
+        return self._request("POST", "/v5/position/trading-stop", {
+            "category": "linear", "symbol": symbol, "tpslMode": "Full",
+            "positionIdx": str(position_idx),
+            "stopLoss": format(stop_loss, "f"),
+            "takeProfit": format(take_profit, "f"),
+            "slTriggerBy": "MarkPrice", "tpTriggerBy": "MarkPrice",
+            "slOrderType": "Market", "tpOrderType": "Market",
+        })
+
     def set_trailing_stop(self, *, symbol: str, position_idx: int,
                           trailing_distance: Decimal, active_price: Decimal | None = None) -> dict[str, Any]:
         if not symbol.endswith("USDT") or position_idx not in {0, 1, 2}:

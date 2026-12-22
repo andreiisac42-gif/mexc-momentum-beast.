@@ -107,6 +107,32 @@ class BybitDemoExecutionClientTests(unittest.TestCase):
         self.assertEqual(body["tpslMode"], "Full")
         self.assertEqual(body["slTriggerBy"], "MarkPrice")
 
+    def test_set_position_protection_repairs_full_mark_price_sl_tp(self):
+        with patch.object(self.client, "_request", return_value={"retCode": 0}) as request:
+            result = self.client.set_position_protection(
+                symbol="BTCUSDT", side="Buy", position_idx=0,
+                stop_loss=D("95"), take_profit=D("110"), entry_price=D("100"),
+            )
+        self.assertEqual(result["retCode"], 0)
+        self.assertEqual(request.call_args.args[1], "/v5/position/trading-stop")
+        self.assertEqual(request.call_args.args[2]["tpslMode"], "Full")
+        self.assertEqual(request.call_args.args[2]["slTriggerBy"], "MarkPrice")
+        self.assertEqual(request.call_args.args[2]["tpTriggerBy"], "MarkPrice")
+        self.assertEqual(request.call_args.args[2]["stopLoss"], "95")
+        self.assertEqual(request.call_args.args[2]["takeProfit"], "110")
+
+    def test_set_position_protection_rejects_levels_on_wrong_side(self):
+        with self.assertRaises(ValueError):
+            self.client.set_position_protection(
+                symbol="BTCUSDT", side="Buy", position_idx=0,
+                stop_loss=D("101"), take_profit=D("110"), entry_price=D("100"),
+            )
+        with self.assertRaises(ValueError):
+            self.client.set_position_protection(
+                symbol="BTCUSDT", side="Sell", position_idx=0,
+                stop_loss=D("90"), take_profit=D("95"), entry_price=D("100"),
+            )
+
     def test_market_entry_rejects_invalid_link_id(self):
         with self.assertRaises(ValueError):
             self.client.place_market_entry(
