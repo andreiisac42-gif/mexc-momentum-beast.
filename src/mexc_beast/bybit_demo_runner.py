@@ -29,6 +29,9 @@ from mexc_beast.bybit_demo_learning import (
     DEFAULT_LEARNING_STATE, DEFAULT_PENDING_CLOSES, adaptive_risk_profile, build_learning_report,
     queue_pending_close, record_verified_outcome, remove_pending_close, load_pending_closes,
 )
+from mexc_beast.bybit_strategy_learning import (
+    DEFAULT_STRATEGY_MODEL, record_verified_strategy_outcome, verified_trade_id,
+)
 from mexc_beast.bybit_strategy_exit_engine import confirmed_strategy_reversal
 from mexc_beast.bybit_scan import scan_bybit
 from mexc_beast.exchange.bybit_public import BybitPublicClient
@@ -39,6 +42,103 @@ DEFAULT_STATE = Path("reports/bybit_demo_risk_state.json")
 DEFAULT_POSITION_STATE = Path("reports/bybit_demo_position_state.json")
 DEFAULT_PENDING_ENTRY_STATE = Path("reports/bybit_demo_pending_entries.json")
 DEFAULT_PROFIT_LOCK_STATE = Path("reports/bybit_demo_profit_lock_state.json")
+DEFAULT_STRATEGY_CONTEXT = Path("reports/bybit_demo_strategy_context.json")
+
+
+def _strategy_features(row) -> dict[str, float]:
+    values = {}
+    for item in (getattr(getattr(row, "signal", None), "chart_diagnostics", ()) or ()):
+        raw = str(item)
+        if "=" in raw:
+            key, value = raw.split("=", 1)
+            values[key.strip().upper()] = value.strip()
+    def bounded(value, low, high):
+        number = float(value)
+        if not __import__("math").isfinite(number):
+            raise ValueError("Non-finite strategy context feature")
+        return max(low, min(high, number))
+    return {
+        "signal_score": bounded(getattr(row.signal, "score", 0), 0.0, 100.0),
+        "regime_confidence": bounded(values.get("REGIME_CONFIDENCE", 0.5), 0.0, 1.0),
+        "volume_ratio": bounded(row.signal.volume_ratio, 0.0, 5.0),
+        "spread_bps": bounded(row.spread_bps, 0.0, 50.0),
+        "atr_pct": bounded(row.atr_pct or 0, 0.0, 5.0),
+        "chart_alignment": bounded(row.chart_alignment, 0.0, 3.0),
+    }
+
+
+def load_strategy_context(path: Path) -> dict[str, dict]:
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        contexts = data.get("positions") if isinstance(data, dict) else None
+        if data.get("schema_version") != 1 or not isinstance(contexts, dict):
+            raise ValueError("Unsupported strategy-context schema")
+        allowed = {
+            "TREND_FOLLOWING", "BREAKOUT", "PULLBACK_CONTINUATION",
+            "MEAN_REVERSION", "MULTITIMEFRAME_MOMENTUM",
+        }
+        clean = {}
+        for symbol, item in contexts.items():
+            if (not isinstance(symbol, str) or not symbol.endswith("USDT")
+                    or not isinstance(item, dict) or item.get("strategy_name") not in allowed
+                    or item.get("direction") not in {"LONG", "SHORT"}
+                    or not isinstance(item.get("features"), dict)):
+                raise ValueError("Invalid strategy context record")
+            clean[symbol] = {
+                "strategy_name": item["strategy_name"],
+                "direction": item["direction"],
+                "features": _strategy_features_from_mapping(item["features"]),
+            }
+        return clean
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        raise ValueError("Demo strategy context is corrupt; refusing to trade") from exc
+
+
+def _strategy_features_from_mapping(values: dict) -> dict[str, float]:
+    expected = {
+        "signal_score": (0.0, 100.0), "regime_confidence": (0.0, 1.0),
+        "volume_ratio": (0.0, 5.0), "spread_bps": (0.0, 50.0),
+        "atr_pct": (0.0, 5.0), "chart_alignment": (0.0, 3.0),
+    }
+    if set(values) != set(expected):
+        raise ValueError("Invalid strategy feature keys")
+    clean = {}
+    for key, (low, high) in expected.items():
+        number = float(values[key])
+        if not __import__("math").isfinite(number) or not low <= number <= high:
+            raise ValueError(f"Invalid strategy feature: {key}")
+        clean[key] = number
+    return clean
+
+
+def persist_strategy_context(path: Path, contexts: dict[str, dict]) -> None:
+    clean = {}
+    for symbol, item in contexts.items():
+        if (not isinstance(symbol, str) or not symbol.endswith("USDT")
+                or not isinstance(item, dict)
+                or item.get("strategy_name") not in {
+                    "TREND_FOLLOWING", "BREAKOUT", "PULLBACK_CONTINUATION",
+                    "MEAN_REVERSION", "MULTITIMEFRAME_MOMENTUM",
+                }
+                or item.get("direction") not in {"LONG", "SHORT"}):
+            raise ValueError("Invalid strategy context state")
+        clean[symbol] = {
+            "strategy_name": item["strategy_name"], "direction": item["direction"],
+            "features": _strategy_features_from_mapping(item["features"]),
+        }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temp_name = tempfile.mkstemp(prefix=path.name + ".", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            json.dump({"schema_version": 1, "positions": clean}, stream, sort_keys=True)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp_name, path)
+    finally:
+        if os.path.exists(temp_name):
+            os.unlink(temp_name)
 
 
 def load_position_state(path: Path) -> tuple[dict[str, str], set[str]]:
