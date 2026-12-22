@@ -4,7 +4,8 @@ import unittest
 from pathlib import Path
 
 from mexc_beast.bybit_demo_shadow_learning import (
-    pending_shadow_symbols, record_shadow_candidate, resolve_shadow_candidates,
+    MAX_AGE_MS, pending_shadow_symbols, record_shadow_candidate,
+    resolve_shadow_candidates,
 )
 
 
@@ -74,8 +75,8 @@ class ShadowLearningTests(unittest.TestCase):
         self.add()
         result = resolve_shadow_candidates(
             self.path, symbol="BTCUSDT",
-            candles=[self.candle(1_000_000 + 24 * 60 * 60 * 1000, 102, 99, 101)],
-            now_ms=1_000_000 + 24 * 60 * 60 * 1000,
+            candles=[self.candle(1_000_000 + MAX_AGE_MS, 102, 99, 101)],
+            now_ms=1_000_000 + MAX_AGE_MS,
         )
         self.assertEqual(result["resolved"], 1)
         self.assertEqual(self.rows()[0]["exit_reason"], "TIMEOUT")
@@ -92,7 +93,7 @@ class ShadowLearningTests(unittest.TestCase):
 
     def test_timeout_waits_for_a_closed_candle_at_or_after_expiry(self):
         self.add()
-        expiry = 1_000_000 + 24 * 60 * 60 * 1000
+        expiry = 1_000_000 + MAX_AGE_MS
         result = resolve_shadow_candidates(
             self.path, symbol="BTCUSDT",
             candles=[self.candle(expiry - 60_000, 102, 99, 101)],
