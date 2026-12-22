@@ -328,7 +328,7 @@ class MultiTimeframeMomentumTests(unittest.TestCase):
         self.assertIsNone(result.signal)
         self.assertEqual(
             result.rejection_reasons,
-            ("BALANCED_EXPLORATION_CONFIRMATION_REQUIRED",),
+            ("CHART_CONTEXT_CONFLICT",),
         )
 
 
