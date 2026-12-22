@@ -31,6 +31,7 @@ from mexc_beast.paper.market_data_journal import MarketDataJournal
 from mexc_beast.paper.allocation import equity_scaled_portfolio_config
 from mexc_beast.paper.exits import ExitPolicy
 from mexc_beast.paper.portfolio import PaperPortfolio, PortfolioConfig
+from mexc_beast.bybit_strategy_learning import build_strategy_learning_report
 from mexc_beast.market.scanner import (
     build_scan_rows,
     filter_scan_rows,
@@ -489,6 +490,35 @@ def run_paper_close(config, args) -> int:
 
 
 
+
+def run_strategy_report(args) -> int:
+    report = build_strategy_learning_report(Path(args.strategy_model))
+    print("BYBIT DEMO ONLINE STRATEGY LEARNING REPORT")
+    print("Source: exchange-verified closed Demo trades only")
+    print(f"Global samples: {report['sample_size']}")
+    print(f"Regime-specific samples: {report['regime_sample_size']}")
+    print("STRATEGY SUMMARY")
+    if not report["strategies"]:
+        print("No verified strategy outcomes recorded yet.")
+    for item in report["strategies"]:
+        print(
+            f"{item['strategy']}: samples={item['samples']} wins={item['wins']} "
+            f"losses={item['losses']} flat={item['breakeven']} "
+            f"win_rate={item['win_rate_pct']:.2f}% "
+            f"normalized_net_reward={item['normalized_net_reward']:.6f}"
+        )
+    print("STRATEGY BY MARKET REGIME")
+    if not report["regimes"]:
+        print("No regime-specific outcomes recorded yet.")
+    for item in report["regimes"]:
+        print(
+            f"{item['strategy']} @ {item['regime']}: samples={item['samples']} "
+            f"wins={item['wins']} losses={item['losses']} flat={item['breakeven']} "
+            f"win_rate={item['win_rate_pct']:.2f}% "
+            f"normalized_net_reward={item['normalized_net_reward']:.6f}"
+        )
+    return 0
+
 def run_paper_reset_breaker(args) -> int:
     state_path = Path(args.paper_state)
     if not state_path.exists():
@@ -503,7 +533,7 @@ def run_paper_reset_breaker(args) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(prog="mexc-beast")
     parser.add_argument(
-        "command", choices=("status", "config-check", "market-scan", "momentum-scan", "market-data", "market-replay", "ws-soak", "paper-scan", "paper-loop", "aggressive-paper-loop", "paper-status", "paper-report", "paper-close", "paper-close-all", "paper-reset-breaker")
+        "command", choices=("status", "config-check", "market-scan", "momentum-scan", "market-data", "market-replay", "ws-soak", "paper-scan", "paper-loop", "aggressive-paper-loop", "paper-status", "paper-report", "paper-close", "paper-close-all", "paper-reset-breaker", "strategy-report")
     )
     parser.add_argument("--config", default="config/default.toml")
     parser.add_argument("--min-turnover", type=Decimal, default=Decimal("100000"))
@@ -516,6 +546,7 @@ def main() -> int:
     parser.add_argument("--interval-seconds", type=float, default=15.0)
     parser.add_argument("--max-reconnects", type=int, default=5)
     parser.add_argument("--paper-state", default="reports/paper_portfolio.json")
+    parser.add_argument("--strategy-model", default="reports/bybit_strategy_model.json")
     parser.add_argument("--journal-path", default="", help="Optional bounded JSONL order-book journal for paper-loop")
     parser.add_argument("--journal-max-bytes", type=int, default=5_000_000)
     parser.add_argument("--journal-max-files", type=int, default=4)
@@ -575,6 +606,8 @@ def main() -> int:
             return run_paper_status(config, args)
         elif args.command == "paper-report":
             return run_paper_report(args)
+        elif args.command == "strategy-report":
+            return run_strategy_report(args)
         elif args.command in {"paper-close", "paper-close-all"}:
             return run_paper_close(config, args)
         elif args.command == "paper-reset-breaker":
