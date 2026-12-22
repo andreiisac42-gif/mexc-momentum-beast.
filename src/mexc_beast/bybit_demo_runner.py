@@ -29,6 +29,7 @@ from mexc_beast.bybit_demo_learning import (
     DEFAULT_LEARNING_STATE, DEFAULT_PENDING_CLOSES, adaptive_risk_profile, build_learning_report,
     queue_pending_close, record_verified_outcome, remove_pending_close, load_pending_closes,
 )
+from mexc_beast.bybit_strategy_exit_engine import confirmed_strategy_reversal
 from mexc_beast.bybit_scan import scan_bybit
 from mexc_beast.exchange.bybit_public import BybitPublicClient
 
@@ -345,14 +346,15 @@ def _fresh_profit_exit_reason(
     except (ValueError, ArithmeticError):
         return None, lock_record, "invalid fresh position notional; positive net cannot be verified"
 
-    # Never submit an ordinary bot market-close at a non-positive estimated
-    # net PnL, including a reversal/profit-lock trigger. Exchange-native SL can
-    # still execute as loss protection; no software can guarantee every fill
-    # remains profitable through gaps, fees, or liquidation.
+    # A fresh, confirmed thesis reversal is allowed to cut a losing position.
+    # Otherwise ordinary profit-taking still requires positive estimated net PnL.
+    # Exchange-side SL/liquidation remain independent execution risks.
+    if reversal:
+        return "CONFIRMED_REVERSAL_EXIT", fresh_state, None
     if fresh_estimate.estimated_net_pnl <= D("0"):
         return None, fresh_state, (
             f"fresh_net={fresh_estimate.estimated_net_pnl:+.5f} USDT is not positive; "
-            "bot market close withheld"
+            "ordinary profit close withheld"
         )
     return "POSITIVE_NET_PROFIT_EXIT", fresh_state, None
 
@@ -457,9 +459,13 @@ def manage_fee_aware_profit_exits(
         )
         if decision.reason == "PROFIT_LOCK_ARMED":
             print(f"PROFIT LOCK ARMED {symbol}: activation reached; tracking net-profit peak.")
+        reversal_exit = reversal and decision.action == "EXIT"
         fixed_target_exit = estimate.estimated_net_pnl > D("0")
-        exit_reason = "POSITIVE_NET_PROFIT_EXIT"
-        if not fixed_target_exit:
+        exit_reason = (
+            "CONFIRMED_REVERSAL_EXIT" if reversal_exit
+            else "POSITIVE_NET_PROFIT_EXIT"
+        )
+        if not (reversal_exit or fixed_target_exit):
             print(
                 f"PROFIT EXIT HOLD {symbol}: estimated_net={estimate.estimated_net_pnl:+.5f} USDT "
                 f"is not positive after estimated entry fee, exit fee and slippage; "
@@ -468,8 +474,7 @@ def manage_fee_aware_profit_exits(
                 f"exit_fee={estimate.estimated_exit_fee:.5f} "
                 f"slippage_reserve={estimate.slippage_reserve:.5f}; "
                 f"profit_lock_reason={decision.reason}. "
-                "A gross-price retracement, profit-lock trigger, or reversal signal "
-                "never overrides the positive-net requirement. Exchange-side protective "
+                "No confirmed thesis reversal is active. Exchange-side protective "
                 "stop-loss remains active. No bot market close submitted."
             )
             continue
@@ -636,34 +641,11 @@ def persist_profit_lock_state(path: Path, records: dict[str, dict[str, str]]) ->
 
 
 def _confirmed_position_reversal(row, direction: str) -> bool:
-    """Require Min1 and Min5 plus at least one more of four TFs to oppose."""
-    if row is None or direction not in {"LONG", "SHORT"}:
-        return False
-    opposite = "SHORT" if direction == "LONG" else "LONG"
-    directions: dict[str, str] = {}
-    signal = getattr(row, "signal", None)
-    if signal is not None:
-        for item in getattr(signal, "timeframe_returns", ()):
-            directions[str(getattr(item, "interval", ""))] = str(
-                getattr(item, "direction", "")
-            )
-    if not directions:
-        for reason in getattr(row, "rejection", ()):
-            prefix = "TIMEFRAME_DIVERGENCE_DETAIL:"
-            if not str(reason).startswith(prefix):
-                continue
-            for item in str(reason)[len(prefix):].split(";"):
-                if "=" not in item:
-                    continue
-                interval, value = item.split("=", 1)
-                directions[interval] = value.split(":", 1)[0]
-    required = {"Min1", "Min5", "Min15", "Min60"}
-    return (
-        required.issubset(directions)
-        and directions["Min1"] == opposite
-        and directions["Min5"] == opposite
-        and sum(directions[item] == opposite for item in required) >= 3
-    )
+    """Require a qualified opposite playbook and multi-timeframe confirmation."""
+    confirmed, reason = confirmed_strategy_reversal(row, direction)
+    if confirmed:
+        print(f"POSITION THESIS INVALIDATED {getattr(row, 'symbol', 'UNKNOWN')}: {reason}")
+    return confirmed
 
 
 def run_position_management_cycle(
@@ -1268,8 +1250,10 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
             f"{item.interval}:{item.percent_return:+.3f}%"
             for item in row.signal.timeframe_returns
         )
-        print(f"PLAN {row.symbol} {plan.direction} quality_points={row.signal.score} "
-              f"(not win_probability) TF=[{tf}] volume={row.signal.volume_ratio:.2f}x "
+        print(f"PLAN {row.symbol} {plan.direction} strategy={decision.strategy_name} "
+              f"strategy_score={decision.strategy_score}/100 "
+              f"quality_points={row.signal.score} (not win_probability) "
+              f"TF=[{tf}] volume={row.signal.volume_ratio:.2f}x "
               f"chart={row.chart_alignment}/3 regime_conf={row.regime_confidence:.2f} "
               f"reasons={','.join(row.signal.reasons)}")
         print(f"RISK {row.symbol} lev={plan.leverage}x qty={plan.quantity} "
