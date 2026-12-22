@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 from mexc_beast.bybit_demo_shadow_learning import (
-    record_shadow_candidate, resolve_shadow_candidates,
+    pending_shadow_symbols, record_shadow_candidate, resolve_shadow_candidates,
 )
 
 
@@ -100,6 +100,16 @@ class ShadowLearningTests(unittest.TestCase):
         )
         self.assertEqual(result["resolved"], 0)
         self.assertEqual(self.rows()[0]["status"], "PENDING")
+
+    def test_pending_symbols_are_exposed_for_future_market_scans(self):
+        self.add()
+        self.assertEqual(pending_shadow_symbols(self.path), {"BTCUSDT"})
+        resolve_shadow_candidates(
+            self.path, symbol="BTCUSDT",
+            candles=[self.candle(1_060_000, 105, 97, 101)],
+            now_ms=1_060_000,
+        )
+        self.assertEqual(pending_shadow_symbols(self.path), set())
 
     def test_invalid_levels_are_rejected(self):
         with self.assertRaises(ValueError):
