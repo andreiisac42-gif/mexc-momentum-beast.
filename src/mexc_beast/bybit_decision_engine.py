@@ -90,7 +90,7 @@ def build_bybit_decision(
     )
     if (regime_bias in {"LONG", "SHORT"}
             and regime_bias != signal.direction
-            and row.regime_confidence >= Decimal("0.60")
+            and row.regime_confidence >= Decimal("0.70")
             and not breakout_in_direction):
         return BybitDecision(
             row.symbol, "NO_TRADE", "HIGHER_TIMEFRAME_REGIME_OPPOSES_SIGNAL", None
