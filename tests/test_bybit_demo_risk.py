@@ -112,8 +112,10 @@ class BybitDemoRiskPlannerTests(unittest.TestCase):
         config = DemoRiskConfig()
         self.assertFalse(hasattr(config, "max_daily_loss_pct"))
 
-    def test_drawdown_gate(self):
-        self.assertEqual(self.make(drawdown_pct=D("5")).reason, "DRAWDOWN_LIMIT_REACHED")
+    def test_account_drawdown_is_monitored_but_does_not_gate_entries(self):
+        plan = self.make(drawdown_pct=D("75"))
+        self.assertTrue(plan.accepted)
+        self.assertFalse(hasattr(DemoRiskConfig(), "max_drawdown_pct"))
 
     def test_contract_risk_tier_notional_cap_is_enforced(self):
         plan = self.make(max_notional_override=D("100"))
@@ -153,7 +155,6 @@ class BybitDemoRiskPlannerTests(unittest.TestCase):
         self.assertEqual(config.max_open_positions, 10)
         self.assertEqual(config.max_total_notional_equity_fraction, D("2.0"))
         self.assertFalse(hasattr(config, "enforce_daily_loss_stop"))
-        self.assertEqual(config.max_drawdown_pct, D("5"))
         self.assertEqual(config.taker_fee_rate, D("0.0006"))
         self.assertEqual(config.slippage_rate, D("0.0002"))
 
