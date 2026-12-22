@@ -33,7 +33,7 @@ from mexc_beast.paper.exits import ExitPolicy
 from mexc_beast.paper.portfolio import PaperPortfolio, PortfolioConfig
 from mexc_beast.bybit_strategy_learning import build_strategy_learning_report
 from mexc_beast.ai_research import research_market, research_live_bybit
-from mexc_beast.safe_repair import prepare_repair_candidate
+from mexc_beast.safe_repair import generate_repair_patch, validate_repair_patch
 from mexc_beast.market.scanner import (
     build_scan_rows,
     filter_scan_rows,
@@ -554,15 +554,22 @@ def run_ai_research(args) -> int:
     return 0
 
 
-def run_ai_repair(args) -> int:
+def run_ai_repair_generate(args) -> int:
     failure_log = Path(args.failure_log).read_text(encoding="utf-8")
-    result = prepare_repair_candidate(failure_log)
+    patch = generate_repair_patch(failure_log)
     patch_path = Path(args.repair_patch)
     patch_path.parent.mkdir(parents=True, exist_ok=True)
-    patch_path.write_text(result.pop("patch"), encoding="utf-8")
-    print("AI REPAIR CANDIDATE — ISOLATED TESTS PASSED")
+    patch_path.write_text(patch, encoding="utf-8")
+    print(f"AI repair patch generated for isolated validation: {patch_path}")
+    print("No code was executed or applied in this generation job.")
+    return 0
+
+
+def run_ai_repair_validate(args) -> int:
+    patch = Path(args.repair_patch).read_text(encoding="utf-8")
+    result = validate_repair_patch(patch)
+    print("AI REPAIR CANDIDATE — SECRET-FREE ISOLATED CI VALIDATION PASSED")
     print(json.dumps(result, indent=2))
-    print(f"Review patch: {patch_path}")
     print("The active checkout was not modified or deployed.")
     return 0
 
@@ -570,7 +577,7 @@ def run_ai_repair(args) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(prog="mexc-beast")
     parser.add_argument(
-        "command", choices=("status", "config-check", "market-scan", "momentum-scan", "market-data", "market-replay", "ws-soak", "paper-scan", "paper-loop", "aggressive-paper-loop", "paper-status", "paper-report", "paper-close", "paper-close-all", "paper-reset-breaker", "strategy-report", "ai-research", "ai-repair")
+        "command", choices=("status", "config-check", "market-scan", "momentum-scan", "market-data", "market-replay", "ws-soak", "paper-scan", "paper-loop", "aggressive-paper-loop", "paper-status", "paper-report", "paper-close", "paper-close-all", "paper-reset-breaker", "strategy-report", "ai-research", "ai-repair-generate", "ai-repair-validate")
     )
     parser.add_argument("--config", default="config/default.toml")
     parser.add_argument("--min-turnover", type=Decimal, default=Decimal("100000"))
@@ -616,8 +623,10 @@ def main() -> int:
         config = load_config(Path(args.config))
         if args.command == "ai-research":
             return run_ai_research(args)
-        elif args.command == "ai-repair":
-            return run_ai_repair(args)
+        elif args.command == "ai-repair-generate":
+            return run_ai_repair_generate(args)
+        elif args.command == "ai-repair-validate":
+            return run_ai_repair_validate(args)
         elif args.command == "status":
             print(f"{config.app_name} v{__version__}")
             print(f"Mode: {config.mode}")
