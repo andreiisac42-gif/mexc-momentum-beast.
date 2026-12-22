@@ -181,7 +181,7 @@ class MultiTimeframeMomentumTests(unittest.TestCase):
 
     def test_bybit_can_accept_chart_confirmed_strong_min1_pullback(self):
         rows = dataset()
-        rows["Min1"] = make_rows("Min1", "down")
+        rows["Min1"] = make_rows("Min1", "down", volume_spike=True)
         with patch(
             "mexc_beast.strategies.multitimeframe._chart_context",
             return_value=(("CHART_ALIGNMENT_2_OF_3",
