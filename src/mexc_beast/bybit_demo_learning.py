@@ -360,16 +360,24 @@ def adaptive_risk_profile(
             else:
                 break
         # A single winning close must not immediately restore full risk after
-        # a loss. Count verified wins since the most recent loss and recover
-        # in three bounded steps. A journal with no losses remains at baseline.
-        has_loss_history = any(
-            Decimal(str(item["closed_pnl"])) < 0 for item in matching
+        # a loss. Recover in three bounded steps; a breakeven/non-positive close
+        # resets the win counter but preserves the last loss-based risk brake.
+        last_loss_index = next(
+            (index for index in range(len(matching) - 1, -1, -1)
+             if Decimal(str(matching[index]["closed_pnl"])) < 0),
+            None,
         )
+        has_loss_history = last_loss_index is not None
+        loss_streak_at_last_loss = 0
         wins_since_last_loss = 0
-        if streak == 0 and has_loss_history:
-            for item in reversed(matching):
-                pnl = Decimal(str(item["closed_pnl"]))
-                if pnl <= 0:
+        if last_loss_index is not None:
+            for item in reversed(matching[:last_loss_index + 1]):
+                if Decimal(str(item["closed_pnl"])) < 0:
+                    loss_streak_at_last_loss += 1
+                else:
+                    break
+            for item in reversed(matching[last_loss_index + 1:]):
+                if Decimal(str(item["closed_pnl"])) <= 0:
                     break
                 wins_since_last_loss += 1
     except (OSError, ValueError, TypeError, KeyError, InvalidOperation) as exc:
@@ -377,15 +385,21 @@ def adaptive_risk_profile(
 
     entry_blocked = False
     cooldown_minutes = None
-    if streak == 0:
-        if wins_since_last_loss == 0:
-            multiplier, leverage, reason = Decimal("1"), 100, "NO_LOSS_STREAK"
-        elif wins_since_last_loss == 1:
-            multiplier, leverage, reason = Decimal("0.50"), 30, "RECOVERY_AFTER_ONE_VERIFIED_WIN"
-        elif wins_since_last_loss == 2:
-            multiplier, leverage, reason = Decimal("0.75"), 50, "RECOVERY_AFTER_TWO_VERIFIED_WINS"
+    if streak == 0 and not has_loss_history:
+        multiplier, leverage, reason = Decimal("1"), 100, "NO_LOSS_STREAK"
+    elif streak == 0 and wins_since_last_loss == 1:
+        multiplier, leverage, reason = Decimal("0.50"), 30, "RECOVERY_AFTER_ONE_VERIFIED_WIN"
+    elif streak == 0 and wins_since_last_loss == 2:
+        multiplier, leverage, reason = Decimal("0.75"), 50, "RECOVERY_AFTER_TWO_VERIFIED_WINS"
+    elif streak == 0 and wins_since_last_loss >= 3:
+        multiplier, leverage, reason = Decimal("1"), 100, "RECOVERY_CONFIRMED_THREE_VERIFIED_WINS"
+    elif streak == 0:
+        if loss_streak_at_last_loss == 1:
+            multiplier, leverage, reason = Decimal("0.75"), 50, "LOSS_BRAKE_RETAINED_AFTER_NON_WIN"
+        elif loss_streak_at_last_loss == 2:
+            multiplier, leverage, reason = Decimal("0.50"), 30, "LOSS_BRAKE_RETAINED_AFTER_NON_WIN"
         else:
-            multiplier, leverage, reason = Decimal("1"), 100, "RECOVERY_CONFIRMED_THREE_VERIFIED_WINS"
+            multiplier, leverage, reason = Decimal("0.25"), 15, "LOSS_BRAKE_RETAINED_AFTER_NON_WIN"
     elif streak == 1:
         multiplier, leverage, reason = Decimal("0.75"), 50, "ONE_CONSECUTIVE_LOSS"
     elif streak == 2:

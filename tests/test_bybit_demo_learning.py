@@ -134,9 +134,9 @@ class BybitDemoLearningJournalTests(unittest.TestCase):
             profile = adaptive_risk_profile(
                 path, symbol="HYPEUSDT", direction="LONG"
             )
-            self.assertEqual(profile["risk_multiplier"], "1")
-            self.assertEqual(profile["max_leverage"], 100)
-            self.assertEqual(profile["reason"], "NO_LOSS_STREAK")
+            self.assertEqual(profile["risk_multiplier"], "0.75")
+            self.assertEqual(profile["max_leverage"], 50)
+            self.assertEqual(profile["reason"], "LOSS_BRAKE_RETAINED_AFTER_NON_WIN")
 
     def test_three_recent_losses_trigger_thirty_minute_cooldown(self):
         with tempfile.TemporaryDirectory() as directory:
