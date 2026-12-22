@@ -469,10 +469,13 @@ def manage_fee_aware_profit_exits(
     profit_lock_state: dict[str, dict[str, str]] | None = None,
     profit_lock_state_path: Path = DEFAULT_PROFIT_LOCK_STATE,
     rows: tuple = (),
+    strategy_context: dict[str, dict] | None = None,
+    strategy_context_path: Path = DEFAULT_STRATEGY_CONTEXT,
 ) -> list[str]:
     """Track peak net PnL and close bot-owned positions on giveback or confirmed reversal."""
     faults: list[str] = []
     lock_state = profit_lock_state if profit_lock_state is not None else {}
+    context_state = strategy_context if strategy_context is not None else {}
     row_by_symbol = {row.symbol: row for row in rows}
     live_keys = set()
     for position in list(positions):
@@ -600,8 +603,10 @@ def manage_fee_aware_profit_exits(
                 owned_directions.pop(symbol, None)
                 trailing_armed.discard(symbol)
                 lock_state.pop(key, None)
+                context_state.pop(symbol, None)
                 persist_position_state(position_state_path, owned_directions, trailing_armed)
                 persist_profit_lock_state(profit_lock_state_path, lock_state)
+                persist_strategy_context(strategy_context_path, context_state)
                 continue
             fresh_position = matching[0]
             fresh_exit_reason, fresh_lock_state, block_reason = _fresh_profit_exit_reason(
@@ -624,9 +629,11 @@ def manage_fee_aware_profit_exits(
                 # the identifier. Persist a non-reconcilable sentinel lock so
                 # the runner cannot blindly submit another close next cycle.
                 unresolved_id = f"UNRESOLVED-{symbol}-{position_idx}"
+                context = context_state.get(symbol, {})
                 queue_pending_close(
                     DEFAULT_PENDING_CLOSES, order_id=unresolved_id, symbol=symbol,
                     direction=direction, exit_reason="UNRESOLVED_CLOSE_SUBMISSION",
+                    strategy_name=context.get("strategy_name"), features=context.get("features"),
                 )
                 raise ValueError(
                     "Bybit close response omitted orderId; position is locked for manual reconciliation"
@@ -635,9 +642,11 @@ def manage_fee_aware_profit_exits(
             # Persist the accepted exchange identity before any further network
             # request. If get_positions() fails or the process restarts, the
             # next cycle sees this lock and cannot blindly resubmit the close.
+            context = context_state.get(symbol, {})
             queue_pending_close(
                 DEFAULT_PENDING_CLOSES, order_id=order_id, symbol=symbol,
                 direction=direction, exit_reason=exit_reason,
+                strategy_name=context.get("strategy_name"), features=context.get("features"),
             )
             remaining = private.get_positions(symbol)
             matching_remaining = [
@@ -658,8 +667,10 @@ def manage_fee_aware_profit_exits(
         owned_directions.pop(symbol, None)
         trailing_armed.discard(symbol)
         lock_state.pop(key, None)
+        context_state.pop(symbol, None)
         persist_position_state(position_state_path, owned_directions, trailing_armed)
         persist_profit_lock_state(profit_lock_state_path, lock_state)
+        persist_strategy_context(strategy_context_path, context_state)
         try:
             reconcile_pending_learning_outcomes(private)
             print(f"CLOSE VERIFIED {symbol}: reduce-only close confirmed; learning reconciliation queued.")
@@ -970,12 +981,24 @@ def reconcile_pending_learning_outcomes(private: BybitDemoExecutionClient) -> in
             closed_pnl=str(fields[4]), exit_reason=item["exit_reason"],
             close_order_id=item["order_id"],
         )
+        model_result = None
+        if item.get("strategy_name") and item.get("features"):
+            entry_notional = D(str(fields[0])) * D(str(fields[1]))
+            model_result = record_verified_strategy_outcome(
+                DEFAULT_STRATEGY_MODEL,
+                trade_id=verified_trade_id(item["order_id"], item["symbol"]),
+                strategy_name=item["strategy_name"],
+                features=item["features"],
+                closed_pnl=str(fields[4]),
+                entry_notional=str(entry_notional),
+            )
         remove_pending_close(DEFAULT_PENDING_CLOSES, item["order_id"])
         print(
             f"LEARNING OUTCOME {item['symbol']} {item['direction']}: "
             f"recorded={result['recorded']} duplicate={result['duplicate']} "
             f"net_closed_pnl={result['net_closed_pnl']} "
             f"consecutive_losses={result['consecutive_losses']} "
+            f"strategy_model={model_result if model_result is not None else 'NO_STRATEGY_CONTEXT'} "
             f"close_order_id={item['order_id']}"
         )
     return len(load_pending_closes(DEFAULT_PENDING_CLOSES))
