@@ -46,7 +46,7 @@ class FeeAwareProfitExitTests(unittest.TestCase):
         )
         self.assertIsNotNone(estimate)
         self.assertEqual(estimate.close_threshold, D("0.00"))
-        self.assertEqual(estimate.estimated_net_pnl, D("0.2000"))
+        self.assertEqual(estimate.estimated_net_pnl, D("0.2200"))
         self.assertTrue(should_take_profit(estimate))
 
 
@@ -56,7 +56,7 @@ class FeeAwareProfitExitTests(unittest.TestCase):
             taker_fee_rate=D("0.0006"),
         )
         self.assertIsNotNone(estimate)
-        self.assertEqual(estimate.estimated_net_pnl, D("0.1101"))
+        self.assertEqual(estimate.estimated_net_pnl, D("0.1301"))
         self.assertEqual(estimate.close_threshold, D("0.00"))
         self.assertTrue(should_take_profit(estimate))
 
@@ -70,6 +70,14 @@ class FeeAwareProfitExitTests(unittest.TestCase):
             taker_fee_rate=D("0.0006"), slippage_rate=D("0.002"),
         )
         self.assertGreater(base.estimated_net_pnl, buffered.estimated_net_pnl)
+
+    def test_slippage_reserve_covers_exit_only_not_already_filled_entry(self):
+        estimate = estimate_net_profit(
+            self.position(gross="0.50", mark="100.50", size="1", entry="100"),
+            taker_fee_rate=D("0.0006"), slippage_rate=D("0.002"),
+        )
+        self.assertIsNotNone(estimate)
+        self.assertEqual(estimate.slippage_reserve, D("0.201000"))
 
     def test_supplied_open_fee_is_used(self):
         position = self.position(gross="1.00", mark="101")
@@ -127,7 +135,7 @@ class FeeAwareProfitExitTests(unittest.TestCase):
         )
         self.assertEqual(stale_decision.action, "HOLD")
 
-        fresh_position = self.position(gross="1.50", mark="100", size="10", entry="100")
+        fresh_position = self.position(gross="1.00", mark="100", size="10", entry="100")
         reason, updated_lock, blocked = _fresh_profit_exit_reason(
             fresh_position,
             fee_rate=D("0.0006"),

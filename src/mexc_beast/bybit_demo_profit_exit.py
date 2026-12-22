@@ -72,8 +72,9 @@ def estimate_net_profit(
     if not entry_fee.is_finite() or entry_fee < ZERO:
         return None
     exit_fee = exit_notional * taker_fee_rate
-    # Reserve slippage on both entry and exit; exchange unrealised PnL excludes both.
-    slippage = (entry_notional + exit_notional) * slippage_rate
+    # Entry execution price is already reflected in avgPrice and unrealised PnL.
+    # Reserve only for the still-unknown exit execution slippage.
+    slippage = exit_notional * slippage_rate
     threshold = min_net_profit_usdt
     net = gross - entry_fee - exit_fee - slippage
     return NetProfitEstimate(gross, entry_fee, exit_fee, slippage, net, threshold)
