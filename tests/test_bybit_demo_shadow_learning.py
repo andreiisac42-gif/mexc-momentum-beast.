@@ -90,6 +90,17 @@ class ShadowLearningTests(unittest.TestCase):
         self.assertEqual(result["resolved"], 0)
         self.assertEqual(self.rows()[0]["status"], "PENDING")
 
+    def test_timeout_waits_for_a_closed_candle_at_or_after_expiry(self):
+        self.add()
+        expiry = 1_000_000 + 24 * 60 * 60 * 1000
+        result = resolve_shadow_candidates(
+            self.path, symbol="BTCUSDT",
+            candles=[self.candle(expiry - 60_000, 102, 99, 101)],
+            now_ms=expiry + 60_000,
+        )
+        self.assertEqual(result["resolved"], 0)
+        self.assertEqual(self.rows()[0]["status"], "PENDING")
+
     def test_invalid_levels_are_rejected(self):
         with self.assertRaises(ValueError):
             self.add(stop_loss="101")
