@@ -76,7 +76,7 @@ class ShadowLearningTests(unittest.TestCase):
         result = resolve_shadow_candidates(
             self.path, symbol="BTCUSDT",
             candles=[self.candle(1_000_000 + MAX_AGE_MS, 102, 99, 101)],
-            now_ms=1_000_000 + MAX_AGE_MS,
+            now_ms=1_000_000 + MAX_AGE_MS + 60_000,
         )
         self.assertEqual(result["resolved"], 1)
         self.assertEqual(self.rows()[0]["exit_reason"], "TIMEOUT")
