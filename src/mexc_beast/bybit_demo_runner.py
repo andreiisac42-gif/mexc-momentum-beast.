@@ -303,6 +303,60 @@ def manage_owned_demo_positions(
     return faults
 
 
+
+def _fresh_profit_exit_reason(
+    position: dict,
+    *,
+    fee_rate: Decimal,
+    lock_record: dict[str, str] | None,
+    reversal: bool,
+) -> tuple[str | None, dict[str, str] | None, str | None]:
+    """Revalidate an ordinary profit exit against the latest exchange position."""
+    fresh_estimate = estimate_net_profit(
+        position,
+        taker_fee_rate=fee_rate,
+        slippage_rate=DEFAULT_SLIPPAGE_RATE,
+        min_net_profit_usdt=DEFAULT_MIN_NET_PROFIT_USDT,
+    )
+    if fresh_estimate is None:
+        if reversal:
+            return "REVERSAL_EXIT", lock_record, None
+        return None, lock_record, "invalid fresh PnL data"
+
+    try:
+        fresh_size = D(str(position.get("size", "0")))
+        fresh_mark = D(str(
+            position.get("markPrice") or position.get("mark_price") or "0"
+        ))
+        fresh_notional = fresh_size * fresh_mark
+        if (
+            not fresh_size.is_finite() or fresh_size <= 0
+            or not fresh_mark.is_finite() or fresh_mark <= 0
+            or not fresh_notional.is_finite() or fresh_notional <= 0
+        ):
+            raise ValueError("invalid fresh position notional")
+        fresh_state, fresh_decision = evaluate_profit_lock(
+            lock_record,
+            current_net_profit=fresh_estimate.estimated_net_pnl,
+            notional_usdt=fresh_notional,
+            reversal_confirmed=reversal,
+        )
+    except (ValueError, ArithmeticError):
+        if reversal:
+            return "REVERSAL_EXIT", lock_record, None
+        return None, lock_record, "invalid fresh position notional"
+
+    if reversal:
+        return "REVERSAL_EXIT", fresh_state, None
+    if fresh_estimate.estimated_net_pnl >= fresh_estimate.close_threshold:
+        return "FIXED_NET_PROFIT_TARGET", fresh_state, None
+    if fresh_decision.action == "EXIT":
+        return fresh_decision.reason, fresh_state, None
+    return None, fresh_state, (
+        f"fresh_net={fresh_estimate.estimated_net_pnl:+.5f} USDT; "
+        "profit exit condition no longer holds"
+    )
+
 def manage_fee_aware_profit_exits(
     private: BybitDemoExecutionClient,
     positions: list[dict],
@@ -425,7 +479,21 @@ def manage_fee_aware_profit_exits(
                 persist_position_state(position_state_path, owned_directions, trailing_armed)
                 persist_profit_lock_state(profit_lock_state_path, lock_state)
                 continue
-            response = private.close_position_market(matching[0])
+            fresh_position = matching[0]
+            fresh_exit_reason, fresh_lock_state, block_reason = _fresh_profit_exit_reason(
+                fresh_position,
+                fee_rate=fee_rate,
+                lock_record=lock_state.get(key),
+                reversal=reversal,
+            )
+            if fresh_lock_state is not None:
+                lock_state[key] = fresh_lock_state
+                persist_profit_lock_state(profit_lock_state_path, lock_state)
+            if fresh_exit_reason is None:
+                print(f"CLOSE CANCELLED {symbol}: {block_reason}.")
+                continue
+            exit_reason = fresh_exit_reason
+            response = private.close_position_market(fresh_position)
             order_id = str(response.get("orderId", ""))
             if not order_id:
                 # The POST may have reached Bybit even when its response omitted
