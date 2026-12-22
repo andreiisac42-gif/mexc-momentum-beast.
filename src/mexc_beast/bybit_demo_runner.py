@@ -648,10 +648,8 @@ def manage_fee_aware_profit_exits(
                 owned_directions.pop(symbol, None)
                 trailing_armed.discard(symbol)
                 lock_state.pop(key, None)
-                context_state.pop(symbol, None)
                 persist_position_state(position_state_path, owned_directions, trailing_armed)
                 persist_profit_lock_state(profit_lock_state_path, lock_state)
-                persist_strategy_context(strategy_context_path, context_state)
                 continue
             fresh_position = matching[0]
             fresh_exit_reason, fresh_lock_state, block_reason = _fresh_profit_exit_reason(
@@ -1235,8 +1233,8 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
                         "strategy_name": intent["strategy_name"],
                         "direction": intent["direction"],
                         "features": _strategy_features_from_mapping(intent["features"]),
-                        "entry_price": str(recovered_position.get("avgPrice", "0")),
-                        "entry_quantity": str(recovered_position.get("size", filled_qty)),
+                        "entry_price": str(recovered_position.get("avgPrice", intent.get("entry_price", "0"))),
+                        "entry_quantity": str(recovered_position.get("size", intent.get("entry_quantity", filled_qty))),
                         "opened_at_ms": int(intent.get("created_at_ms", time.time() * 1000)),
                     }
                     persist_strategy_context(strategy_context_path, strategy_context)
@@ -1557,6 +1555,8 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
                 "strategy_name": decision.strategy_name,
                 "features": entry_features,
                 "created_at_ms": entry_created_at_ms,
+                "entry_price": str(plan.entry_price),
+                "entry_quantity": str(plan.quantity),
             }
             # Save the unique link before POST so a lost response is reconcilable.
             persist_pending_entry_state(pending_entry_state_path, pending_entries)
