@@ -23,7 +23,7 @@ class ProfitLockStateMachineTests(unittest.TestCase):
         self.assertEqual(decision.reason, "PROFIT_LOCK_ARMED")
         self.assertTrue(decision.armed)
         self.assertEqual(state["peak_net_profit"], "0.06")
-        self.assertEqual(decision.exit_floor, D("0.05"))
+        self.assertEqual(decision.exit_floor, D("0.10"))
 
     def test_peak_is_persisted_and_updated(self):
         state, _ = self.evaluate(None, "10")
@@ -44,6 +44,20 @@ class ProfitLockStateMachineTests(unittest.TestCase):
         self.assertEqual(decision.action, "EXIT")
         self.assertEqual(decision.reason, "PROFIT_RETRACEMENT")
         self.assertEqual(decision.exit_floor, D("8.00"))
+
+    def test_price_gap_below_floor_does_not_force_loss_exit(self):
+        state, _ = self.evaluate(None, "0.50", notional="100")
+        updated, decision = self.evaluate(state, "-0.02", notional="100")
+        self.assertEqual(decision.action, "HOLD")
+        self.assertEqual(decision.reason, "PROFIT_FLOOR_BREACHED_WAIT_FOR_RECOVERY")
+        self.assertEqual(updated["peak_net_profit"], "0.50")
+        self.assertEqual(decision.exit_floor, D("0.40"))
+
+    def test_recovery_to_positive_floor_allows_profit_exit(self):
+        state, _ = self.evaluate(None, "0.50", notional="100")
+        _, decision = self.evaluate(state, "0.40", notional="100")
+        self.assertEqual(decision.action, "EXIT")
+        self.assertEqual(decision.reason, "PROFIT_RETRACEMENT")
 
     def test_peak_40_exits_after_20_percent_giveback(self):
         state, _ = self.evaluate(None, "40")
