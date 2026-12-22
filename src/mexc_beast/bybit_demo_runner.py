@@ -1484,7 +1484,7 @@ def main() -> int:
     print(f"Hard per-entry Demo notional cap: {args.max_demo_notional_usdt} USDT")
     print("Every entry includes exchange-side MarkPrice SL/TP.")
     print(f"Open-position MarkPrice/profit-lock checks: every {args.position_check_interval_seconds}s; full chart scan: every {args.interval_seconds}s.")
-    print("Profit lock: arm at max(0.05 USDT, 5 bps of notional); close on 20% peak giveback (min 0.03 USDT), preserving at least 0.05 USDT estimated net, or confirmed reversal.")
+    print("Profit lock: arm at max(0.02 USDT, 1 bp of notional); close on 15% peak giveback (min 0.01 USDT) when fresh estimated net PnL remains positive; confirmed reversal remains a risk exit.")
     public = BybitPublicClient()
     private = BybitDemoExecutionClient.from_env_file()
     ledger = DemoRiskLedger(args.state_file)
