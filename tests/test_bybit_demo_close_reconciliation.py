@@ -15,10 +15,10 @@ from mexc_beast.bybit_demo_learning import build_learning_report
 
 
 class DailyRiskGuardTests(unittest.TestCase):
-    def test_daily_loss_stop_blocks_at_two_percent(self):
-        self.assertFalse(daily_loss_stop_triggered(Decimal("1.99")))
-        self.assertTrue(daily_loss_stop_triggered(Decimal("2.00")))
-        self.assertTrue(daily_loss_stop_triggered(Decimal("3.5")))
+    def test_daily_loss_stop_blocks_at_five_percent(self):
+        self.assertFalse(daily_loss_stop_triggered(Decimal("4.99")))
+        self.assertTrue(daily_loss_stop_triggered(Decimal("5.00")))
+        self.assertTrue(daily_loss_stop_triggered(Decimal("6.5")))
 
     def test_daily_loss_stop_rejects_invalid_metrics(self):
         for value in (Decimal("-0.1"), Decimal("NaN"), Decimal("Infinity")):
@@ -26,12 +26,14 @@ class DailyRiskGuardTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     daily_loss_stop_triggered(value)
 
-    def test_demo_defaults_are_conservative(self):
-        self.assertEqual(DEMO_RISK_CONFIG.risk_per_trade, Decimal("0.0015"))
-        self.assertEqual(DEMO_RISK_CONFIG.max_leverage, 20)
-        self.assertEqual(DEMO_RISK_CONFIG.max_open_positions, 5)
-        self.assertEqual(DEMO_RISK_CONFIG.max_total_notional_equity_fraction, Decimal("1.0"))
-        self.assertEqual(DEMO_RISK_CONFIG.minimum_reward_risk, Decimal("1.75"))
+    def test_demo_defaults_use_aggressive_bounded_profile(self):
+        self.assertEqual(DEMO_RISK_CONFIG.risk_per_trade, Decimal("0.0025"))
+        self.assertEqual(DEMO_RISK_CONFIG.max_leverage, 100)
+        self.assertEqual(DEMO_RISK_CONFIG.max_open_positions, 10)
+        self.assertEqual(DEMO_RISK_CONFIG.max_total_notional_equity_fraction, Decimal("2.0"))
+        self.assertEqual(DEMO_RISK_CONFIG.max_margin_equity_fraction, Decimal("0.20"))
+        self.assertEqual(DEMO_RISK_CONFIG.minimum_reward_risk, Decimal("1.5"))
+        self.assertEqual(DEMO_RISK_CONFIG.minimum_score, 75)
 
 
 def exit_decision(*args, **kwargs):
