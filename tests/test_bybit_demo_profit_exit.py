@@ -146,13 +146,24 @@ class FeeAwareProfitExitTests(unittest.TestCase):
         self.assertIsNotNone(updated_lock)
         self.assertIn("not positive", blocked)
 
-    def test_fresh_negative_pnl_blocks_even_confirmed_reversal_market_close(self):
+    def test_fresh_negative_pnl_allows_confirmed_reversal_exit(self):
         fresh_position = self.position(gross="-0.20", mark="99.98", size="10", entry="100")
         reason, _, blocked = _fresh_profit_exit_reason(
             fresh_position,
             fee_rate=D("0.0006"),
             lock_record=None,
             reversal=True,
+        )
+        self.assertEqual(reason, "CONFIRMED_REVERSAL_EXIT")
+        self.assertIsNone(blocked)
+
+    def test_fresh_negative_pnl_without_reversal_still_blocks_ordinary_close(self):
+        fresh_position = self.position(gross="-0.20", mark="99.98", size="10", entry="100")
+        reason, _, blocked = _fresh_profit_exit_reason(
+            fresh_position,
+            fee_rate=D("0.0006"),
+            lock_record=None,
+            reversal=False,
         )
         self.assertIsNone(reason)
         self.assertIn("is not positive", blocked)
