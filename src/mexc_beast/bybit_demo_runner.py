@@ -370,17 +370,6 @@ DEMO_RISK_CONFIG = DemoRiskConfig(
     max_total_notional_equity_fraction=D("2.0"),
     max_drawdown_pct=D("5"),
 )
-MAX_DAILY_LOSS_PCT = D("5.0")
-
-
-def daily_loss_stop_triggered(daily_loss_pct: Decimal,
-                              maximum_daily_loss_pct: Decimal = MAX_DAILY_LOSS_PCT) -> bool:
-    """Block new entries after a verified UTC-day equity loss threshold."""
-    if (not daily_loss_pct.is_finite() or not maximum_daily_loss_pct.is_finite()
-            or daily_loss_pct < D('0') or maximum_daily_loss_pct <= D('0')
-            or maximum_daily_loss_pct > D("5")):
-        raise ValueError("Invalid daily-loss stop input")
-    return daily_loss_pct >= maximum_daily_loss_pct
 def audit_position_protection(positions: list[dict], protective_orders: list[dict]) -> list[str]:
     """Return fail-closed diagnostics for live positions lacking full MarkPrice TP/SL."""
     faults: list[str] = []
@@ -1509,7 +1498,7 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
         f"configured max leverage {config.max_leverage}x (learning/instrument capped); "
         f"max {config.max_open_positions} positions; "
         f"aggregate gross exposure <= {config.max_total_notional_equity_fraction:.2f}x USDT equity; "
-        f"daily loss stop {MAX_DAILY_LOSS_PCT:.1f}%; drawdown stop {config.max_drawdown_pct:.1f}%; "
+        f"daily loss is monitored but does not stop Demo entries; drawdown stop {config.max_drawdown_pct:.1f}%; "
         "no martingale."
     )
     session_start = ledger.session_start_equity or usdt_equity
@@ -1522,20 +1511,16 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
         f"USDT equity={wallet['usdt_equity']} USDT "
         f"wallet={wallet['usdt_wallet_balance']} USDT "
         f"unrealised_pnl={wallet['usdt_unrealised_pnl']} USDT | "
-        f"positions={len(positions)} daily_loss={daily_loss:.3f}% (stop={MAX_DAILY_LOSS_PCT:.1f}%) "
+        f"positions={len(positions)} daily_loss={daily_loss:.3f}% (monitor-only) "
         f"drawdown={drawdown:.3f}% "
         f"session_pnl={session_pnl:+.4f} USDT ({session_pct:+.3f}%)"
     )
 
-    # Account-level loss guards block fresh orders, not the learning loop.
-    # Continue scanning and resolving shadow candidates so ordinary losses do
-    # not switch off experience collection for the rest of the session.
+    # Daily PnL is measured for learning/diagnostics only: there is no UTC-day
+    # entry shutdown. The separate account drawdown guard remains active as a
+    # catastrophic circuit breaker; scanning and shadow learning continue.
     account_entry_stop_reason = None
-    if daily_loss_stop_triggered(daily_loss):
-        account_entry_stop_reason = "DAILY_LOSS_STOP"
-        print(f"DAILY LOSS STOP: {daily_loss:.3f}% >= {MAX_DAILY_LOSS_PCT}% UTC-day limit; "
-              "new entries disabled until the next UTC day; scanning/learning continues.")
-    elif drawdown >= config.max_drawdown_pct:
+    if drawdown >= config.max_drawdown_pct:
         account_entry_stop_reason = "DRAWDOWN_STOP"
         print("DRAWDOWN STOP: new entries disabled; scanning/learning and position management continue.")
 
@@ -2162,7 +2147,7 @@ def main() -> int:
     print("Orders: ENABLED (Demo only)" if enabled else "Orders: DISABLED (plan-only)")
     print("Adaptive leverage: 0x / 10x / 15x / 20x / 30x / 50x / 80x / 100x, capped per contract")
     print("AGGRESSIVE DEMO RISK: 0.25% per trade; adaptive leverage up to 100x/instrument cap; max 10 positions; gross exposure <=2.0x equity; "
-          "daily loss stop 5%; drawdown stop 5%; no martingale")
+          "no daily loss stop; drawdown stop 5%; no martingale")
     print("Maximum Demo entry attempts: UNLIMITED" if args.max_demo_orders == 0 else f"Maximum Demo entry attempts for this run: {args.max_demo_orders}")
     print("Runtime: CONTINUOUS until Ctrl+C" if args.duration_seconds == 0 else f"Entry window: {args.duration_seconds} seconds")
     print(f"Hard per-entry Demo notional cap: {args.max_demo_notional_usdt} USDT")
