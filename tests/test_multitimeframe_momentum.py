@@ -246,5 +246,48 @@ class MultiTimeframeMomentumTests(unittest.TestCase):
             evaluate_momentum(SYMBOL, dataset(), now_seconds=NOW, minimum_score=0)
 
 
+    def test_bybit_accepts_confirmed_three_lower_timeframe_majority(self):
+        rows = dataset()
+        rows["Min60"] = make_rows("Min60", "down", volume_spike=True)
+        with patch(
+            "mexc_beast.strategies.multitimeframe._chart_context",
+            return_value=((
+                "CHART_ALIGNMENT_3_OF_3", "INDICATOR_ALIGNMENT_5_OF_6",
+                "BREAKOUT_UP",
+            ), 3),
+        ):
+            result = evaluate_momentum(
+                SYMBOL, rows, now_seconds=NOW, minimum_score=75,
+                allow_three_timeframe_alignment=True,
+                allow_strong_min1_pullback=True,
+                allow_majority_countertrend=True,
+            )
+        self.assertIsNotNone(result.signal)
+        self.assertEqual(result.signal.direction, "LONG")
+        self.assertIn("THREE_LOWER_TIMEFRAMES_COUNTERTREND", result.signal.reasons)
+        self.assertIn("MIN60_OPPOSITION_ACCEPTED_WITH_CONFIRMATION", result.signal.reasons)
+
+    def test_bybit_majority_countertrend_requires_breakout(self):
+        rows = dataset()
+        rows["Min60"] = make_rows("Min60", "down", volume_spike=True)
+        with patch(
+            "mexc_beast.strategies.multitimeframe._chart_context",
+            return_value=((
+                "CHART_ALIGNMENT_3_OF_3", "INDICATOR_ALIGNMENT_5_OF_6",
+            ), 3),
+        ):
+            result = evaluate_momentum(
+                SYMBOL, rows, now_seconds=NOW, minimum_score=75,
+                allow_three_timeframe_alignment=True,
+                allow_strong_min1_pullback=True,
+                allow_majority_countertrend=True,
+            )
+        self.assertIsNone(result.signal)
+        self.assertEqual(
+            result.rejection_reasons,
+            ("COUNTERTREND_CONFIRMATION_REQUIRED",),
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
