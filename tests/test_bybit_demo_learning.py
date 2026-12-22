@@ -98,6 +98,17 @@ class BybitDemoLearningJournalTests(unittest.TestCase):
 
             self.outcome(path, pnl="0.25", updated="4000")
             profile = adaptive_risk_profile(path, symbol="HYPEUSDT", direction="LONG")
+            self.assertEqual(profile["risk_multiplier"], "0.50")
+            self.assertEqual(profile["max_leverage"], 30)
+            self.assertEqual(profile["reason"], "RECOVERY_AFTER_ONE_VERIFIED_WIN")
+
+            self.outcome(path, pnl="0.25", updated="5000")
+            profile = adaptive_risk_profile(path, symbol="HYPEUSDT", direction="LONG")
+            self.assertEqual(profile["risk_multiplier"], "0.75")
+            self.assertEqual(profile["max_leverage"], 50)
+
+            self.outcome(path, pnl="0.25", updated="6000")
+            profile = adaptive_risk_profile(path, symbol="HYPEUSDT", direction="LONG")
             self.assertEqual(profile["risk_multiplier"], "1")
             self.assertEqual(profile["max_leverage"], 100)
 

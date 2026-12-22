@@ -359,13 +359,31 @@ def adaptive_risk_profile(
                 streak += 1
             else:
                 break
+        # A single winning close must not immediately restore full risk after
+        # a loss. Count verified wins since the most recent loss and recover
+        # in three bounded steps. A journal with no losses remains at baseline.
+        wins_since_last_loss = 0
+        if streak == 0:
+            for item in reversed(matching):
+                pnl = Decimal(str(item["closed_pnl"]))
+                if pnl < 0:
+                    break
+                if pnl > 0:
+                    wins_since_last_loss += 1
     except (OSError, ValueError, TypeError, KeyError, InvalidOperation) as exc:
         raise ValueError("Learning state invalid; refusing adaptive entry sizing") from exc
 
     entry_blocked = False
     cooldown_minutes = None
     if streak == 0:
-        multiplier, leverage, reason = Decimal("1"), 100, "NO_LOSS_STREAK"
+        if wins_since_last_loss == 0:
+            multiplier, leverage, reason = Decimal("1"), 100, "NO_LOSS_STREAK"
+        elif wins_since_last_loss == 1:
+            multiplier, leverage, reason = Decimal("0.50"), 30, "RECOVERY_AFTER_ONE_VERIFIED_WIN"
+        elif wins_since_last_loss == 2:
+            multiplier, leverage, reason = Decimal("0.75"), 50, "RECOVERY_AFTER_TWO_VERIFIED_WINS"
+        else:
+            multiplier, leverage, reason = Decimal("1"), 100, "RECOVERY_CONFIRMED_THREE_VERIFIED_WINS"
     elif streak == 1:
         multiplier, leverage, reason = Decimal("0.75"), 50, "ONE_CONSECUTIVE_LOSS"
     elif streak == 2:
