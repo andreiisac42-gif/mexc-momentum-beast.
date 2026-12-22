@@ -4,7 +4,10 @@ from decimal import Decimal
 from unittest.mock import patch
 
 from mexc_beast.ai_research import research_market, validate_research_result, build_bybit_research_context
-from mexc_beast.strategy_validation import (evaluate_walk_forward, compare_candidate_to_baseline,\n    default_replay_candidate_grid, nested_walk_forward_search)\nfrom mexc_beast.research.backtest import ReplayConfig\n
+from mexc_beast.strategy_validation import (evaluate_walk_forward, compare_candidate_to_baseline,
+    default_replay_candidate_grid, nested_walk_forward_search)
+from mexc_beast.research.backtest import ReplayConfig
+
 
 class AIResearchTests(unittest.TestCase):
     def test_research_calls_model_and_returns_non_executable_proposal(self):
