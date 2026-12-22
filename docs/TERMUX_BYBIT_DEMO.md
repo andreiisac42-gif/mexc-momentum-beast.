@@ -11,8 +11,8 @@ Use a current Termux installation and Python 3.11 or newer:
 pkg update
 pkg install -y python git
 cd "$HOME"
-git clone https://github.com/andreiisac42-gif/mexc-momentum-beast.git
-cd mexc-momentum-beast
+git clone https://github.com/andreiisac42-gif/mexc-momentum-beast..git
+cd 'mexc-momentum-beast.'
 python -m pip install --upgrade pip
 python -m pip install -e .
 python -m compileall -q src
