@@ -362,14 +362,16 @@ def adaptive_risk_profile(
         # A single winning close must not immediately restore full risk after
         # a loss. Count verified wins since the most recent loss and recover
         # in three bounded steps. A journal with no losses remains at baseline.
+        has_loss_history = any(
+            Decimal(str(item["closed_pnl"])) < 0 for item in matching
+        )
         wins_since_last_loss = 0
-        if streak == 0:
+        if streak == 0 and has_loss_history:
             for item in reversed(matching):
                 pnl = Decimal(str(item["closed_pnl"]))
-                if pnl < 0:
+                if pnl <= 0:
                     break
-                if pnl > 0:
-                    wins_since_last_loss += 1
+                wins_since_last_loss += 1
     except (OSError, ValueError, TypeError, KeyError, InvalidOperation) as exc:
         raise ValueError("Learning state invalid; refusing adaptive entry sizing") from exc
 

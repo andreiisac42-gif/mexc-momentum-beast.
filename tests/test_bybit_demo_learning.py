@@ -113,6 +113,31 @@ class BybitDemoLearningJournalTests(unittest.TestCase):
             self.assertEqual(profile["max_leverage"], 100)
 
 
+    def test_profitable_history_without_any_loss_keeps_baseline_risk(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "learning.json"
+            self.outcome(path, pnl="0.20", updated="1000")
+            self.outcome(path, pnl="0.15", updated="2000")
+            profile = adaptive_risk_profile(
+                path, symbol="HYPEUSDT", direction="LONG"
+            )
+            self.assertEqual(profile["risk_multiplier"], "1")
+            self.assertEqual(profile["max_leverage"], 100)
+            self.assertEqual(profile["reason"], "NO_LOSS_STREAK")
+
+    def test_breakeven_close_breaks_consecutive_win_recovery(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "learning.json"
+            self.outcome(path, pnl="-0.10", updated="1000")
+            self.outcome(path, pnl="0.20", updated="2000")
+            self.outcome(path, pnl="0", updated="3000")
+            profile = adaptive_risk_profile(
+                path, symbol="HYPEUSDT", direction="LONG"
+            )
+            self.assertEqual(profile["risk_multiplier"], "1")
+            self.assertEqual(profile["max_leverage"], 100)
+            self.assertEqual(profile["reason"], "NO_LOSS_STREAK")
+
     def test_three_recent_losses_trigger_thirty_minute_cooldown(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "learning.json"

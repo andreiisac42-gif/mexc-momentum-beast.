@@ -1,6 +1,6 @@
 # MEXC MOMENTUM BEAST
 
-Исследовательская и Paper Futures система для MEXC плюс отдельный исполнитель Bybit Demo. Эти режимы независимы: MEXC Paper не отправляет ордера; Bybit Demo может отправлять ордера только в Demo API после двух явных CLI-флагов. Подключения к Bybit Mainnet в исполнительном клиенте нет.
+Агрессивная исследовательская и Paper Futures система для MEXC. Сейчас система использует только публичные данные; реальные ордера не реализованы и отключены.
 
 ## Реализовано
 
@@ -121,33 +121,18 @@ The portfolio state defaults to `reports/paper_portfolio.json`; override it with
 - Исследовательский сигнал не является торговым приказом и не доказывает прибыльность.
 
 
-## Bybit Demo autonomous runner (separate from MEXC Paper)
+## Bybit Demo risk-planning foundation (plan-only)
 
-The `mexc_beast.bybit_demo_runner` is an order-capable Demo-only runner. It is
-pinned to `https://api-demo.bybit.com`; execution requires BOTH
-`--enable-demo-orders` and `--confirm-demo-only`. Without both flags it is
-plan-only. Do not put API keys or secrets in GitHub or chat.
+The separate `mexc_beast.bybit_demo_risk` module builds a bounded order proposal
+from an already-approved LONG/SHORT signal. It does not connect to the network
+and cannot submit, amend, or cancel orders. Defaults cap leverage at 3x, risk
+per trade at 0.25% of equity, notional at 50% of equity, margin at 20% of
+equity, and require at least 1.5:1 reward-to-risk. It also blocks low-score
+signals, exhausted daily-loss/drawdown limits, invalid stop placement, and
+position-count overflow. Quantity is rounded down to the exchange step.
 
-Implemented safeguards include:
-- deterministic strategy routing across trend-following, breakout, pullback,
-  mean-reversion and multi-timeframe momentum; no qualifying setup means abstain;
-- sizing from verified USDT equity, stop distance, estimated fees/slippage,
-  exchange quantity steps and Bybit risk tiers;
-- Demo risk ceilings: 0.25% baseline risk per trade, 50% equity notional cap
-  per position, 20% equity margin cap, 10-position cap, 2.0x aggregate gross
-  exposure cap, 5% daily-loss and 5% drawdown entry stops; configured leverage
-  ceiling is 100x but is further constrained by instrument and exchange risk
-  tiers. These are ceilings, not targets;
-- exchange-side MarkPrice stop-loss and take-profit checks, reduce-only closes,
-  durable entry/close intents, restart reconciliation, and exchange-verified
-  closed-PnL learning;
-- online strategy ranking from verified closes and gradual risk recovery after
-  verified wins. Learning cannot override the hard risk gates.
-
-Important limitations: strategy selection is deterministic evidence scoring
-with a small local online ranking model, not a general-purpose AI agent.
-Partial exits and autonomous source-code self-modification are not implemented.
-The runner cannot guarantee uninterrupted operation if Android/Termux kills the
-process. A successful unit-test/CI run is not evidence of profitability or a
-substitute for a sustained Demo soak. Do not use Mainnet credentials or enable
-live trading based on these tests.
+This is a calculation/test foundation only. Bybit Demo order submission,
+exchange instrument metadata, attached stop-loss/take-profit verification,
+reconciliation after disconnect, and a monitored demo soak are not yet
+implemented. No order should be sent until those safeguards are completed
+and a separate operator confirmation is given.
