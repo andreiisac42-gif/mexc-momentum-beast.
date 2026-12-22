@@ -31,8 +31,20 @@ class FakePrivate:
     def get_positions(self):
         return self.positions
 
-    def get_active_protective_orders(self):
+    def get_active_protective_orders(self, symbol=None):
         return self.orders
+
+    def set_position_protection(self, **kwargs):
+        self.orders = [
+            {"symbol": kwargs["symbol"], "side": "Sell", "positionIdx": kwargs["position_idx"],
+             "orderStatus": "New", "triggerBy": "MarkPrice", "reduceOnly": True,
+             "closeOnTrigger": True, "qty": "0.01", "orderType": "StopLoss",
+             "triggerPrice": str(kwargs["stop_loss"])},
+            {"symbol": kwargs["symbol"], "side": "Sell", "positionIdx": kwargs["position_idx"],
+             "orderStatus": "New", "triggerBy": "MarkPrice", "reduceOnly": True,
+             "closeOnTrigger": True, "qty": "0.01", "orderType": "TakeProfit",
+             "triggerPrice": str(kwargs["take_profit"])},
+        ]
 
 
 class FastPositionCycleTests(unittest.TestCase):
@@ -80,6 +92,22 @@ class FastPositionCycleTests(unittest.TestCase):
         scan.assert_called_once()
         manage.assert_called_once()
         self.assertEqual(manage.call_args.args[1], [owned_position, manual_position])
+
+    def test_repairs_only_owned_position_from_persisted_protection_levels(self):
+        position, _ = protected_position()
+        private = FakePrivate([position], [])
+        context = {"BTCUSDT": {
+            "direction": "LONG", "stop_loss": "95", "take_profit": "110",
+        }}
+        with patch("mexc_beast.bybit_demo_runner.scan_bybit", return_value=()) as scan, \\
+             patch("mexc_beast.bybit_demo_runner.manage_fee_aware_profit_exits", return_value=[]) as manage:
+            run_position_management_cycle(
+                object(), private, {"BTCUSDT": "LONG"}, set(),
+                Path("position.json"), {}, Path("profit.json"), enable_orders=True,
+                strategy_context=context,
+            )
+        scan.assert_called_once()
+        manage.assert_called_once()
 
     def test_exchange_flat_position_clears_owned_and_profit_lock_state(self):
         private = FakePrivate([], [])
