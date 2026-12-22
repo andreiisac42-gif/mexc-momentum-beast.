@@ -237,7 +237,9 @@ def evaluate_momentum(
 
     By default all four intervals must agree. The Bybit Demo entry profile may
     accept a weak Min1 pullback only when Min5, Min15 and Min60 all agree.
-    A strong Min1 counter-move or any higher-timeframe disagreement remains a veto.
+    The Bybit Demo exploration profile may also test a balanced 2:2 split,
+    but only with full Min1 chart alignment, sufficient volume, and no strong
+    opposing regime unless a directional breakout is present.
     Incomplete current candles are never used.
     This is a research signal, not an order instruction or profitability claim.
     """
@@ -404,6 +406,7 @@ def evaluate_momentum(
         balanced_timeframe_exploration
         and chart_alignment == 3
         and volume_ratio >= Decimal("1.0")
+        and (regime_confidence < Decimal("0.70") or breakout_in_direction)
     )
     # Countertrend entries are a separate, deliberately narrow Demo playbook:
     # all three lower frames must agree, the Min1 chart must fully align,
@@ -450,6 +453,7 @@ def evaluate_momentum(
     # deterministic scoring, not a calibrated win probability.
     score = 50
     reasons = (["ALL_TIMEFRAMES_ALIGNED"] if aligned_count == 4
+               else ["TWO_OF_FOUR_TIMEFRAMES_ALIGNED"] if balanced_timeframe_exploration
                else ["THREE_OF_FOUR_TIMEFRAMES_ALIGNED"])
     if majority_countertrend:
         reasons.append("THREE_LOWER_TIMEFRAMES_COUNTERTREND")
