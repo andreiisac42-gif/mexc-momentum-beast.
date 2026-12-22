@@ -41,6 +41,9 @@ class BybitDemoExecutionClient:
         self._secret = api_secret.encode("utf-8")
         self._timeout = timeout
         self.base_url = DEMO_BASE_URL
+        # Fee-rate lookups run in the position loop; cache exchange data to avoid
+        # hammering private endpoints while still refreshing account-specific rates.
+        self._fee_rate_cache: dict[str, tuple[float, Decimal, str]] = {}
 
     @classmethod
     def from_env_file(cls, path=DEFAULT_ENV_FILE):
@@ -324,17 +327,70 @@ class BybitDemoExecutionClient:
         return list(rows_by_id.values())[:limit]
 
     def get_taker_fee_rate(self, symbol: str) -> Decimal:
-        """Return the conservative Demo taker fee estimate.
+        """Read this account's Bybit linear taker rate, with exchange-fill fallback.
 
-        Bybit Demo currently rejects /v5/account/fee-rate with retCode=10001,
-        even though the same endpoint is documented for authenticated accounts.
-        Keep Demo position management deterministic and fee-aware by using the
-        documented standard linear taker estimate; never retry the unsupported
-        private endpoint on every scanner cycle.
+        Demo environments may reject /v5/account/fee-rate. In that case derive
+        the effective rate from Bybit's own recent executions before using the
+        documented standard rate as a last-resort conservative fallback.
+        Results are cached briefly because position management runs every second.
         """
         if not re.fullmatch(r"[A-Z0-9]{2,30}USDT", symbol):
             raise ValueError("A valid USDT linear symbol is required")
-        return Decimal("0.0006")
+        cached = self._fee_rate_cache.get(symbol)
+        if cached and time.monotonic() - cached[0] < 300:
+            return cached[1]
+
+        rate: Decimal | None = None
+        source = ""
+        try:
+            result = self._request("GET", "/v5/account/fee-rate", {
+                "category": "linear", "symbol": symbol,
+            })
+            rows = result.get("list")
+            if not isinstance(rows, list):
+                raise BybitDemoExecutionError("Invalid Bybit fee-rate list")
+            row = next((item for item in rows
+                        if isinstance(item, dict)
+                        and str(item.get("symbol", "")) == symbol), None)
+            if row is None:
+                raise BybitDemoExecutionError("Bybit fee-rate response omitted requested symbol")
+            candidate = Decimal(str(row.get("takerFeeRate", "")))
+            if not candidate.is_finite() or candidate < 0 or candidate > Decimal("0.01"):
+                raise BybitDemoExecutionError("Bybit returned an invalid taker fee rate")
+            rate = candidate
+            source = "Bybit account fee-rate endpoint"
+        except (BybitDemoExecutionError, ValueError, TypeError, ArithmeticError):
+            # Demo keys may not be permitted to call this account endpoint.
+            # Exchange execution records still expose the actual fee paid.
+            try:
+                executions = self.get_execution_history(symbol=symbol, limit=50)
+                total_fee = Decimal("0")
+                total_value = Decimal("0")
+                for execution in executions:
+                    fee = Decimal(str(execution.get("execFee", "0")))
+                    value = Decimal(str(execution.get("execValue", "0")))
+                    if (fee.is_finite() and value.is_finite()
+                            and fee >= 0 and value > 0):
+                        total_fee += fee
+                        total_value += value
+                if total_value > 0:
+                    candidate = total_fee / total_value
+                    if candidate.is_finite() and Decimal("0") <= candidate <= Decimal("0.01"):
+                        rate = candidate
+                        source = "Bybit execution history weighted effective fee"
+            except (BybitDemoExecutionError, ValueError, TypeError, ArithmeticError):
+                pass
+
+        if rate is None:
+            rate = Decimal("0.0006")
+            source = "standard taker fallback; exchange rate/history unavailable"
+        self._fee_rate_cache[symbol] = (time.monotonic(), rate, source)
+        return rate
+
+    def get_taker_fee_rate_source(self, symbol: str) -> str:
+        """Describe which exchange-backed or fallback source supplied the rate."""
+        self.get_taker_fee_rate(symbol)
+        return self._fee_rate_cache[symbol][2]
 
     def set_leverage(self, symbol: str, leverage: int, instrument_max_leverage: Decimal) -> None:
         maximum = min(Decimal("100"), instrument_max_leverage)
