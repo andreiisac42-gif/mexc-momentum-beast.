@@ -144,14 +144,14 @@ class BybitDemoRiskPlannerTests(unittest.TestCase):
 
     def test_runner_pins_demo_limits_independently_of_paper_profile(self):
         config = DEMO_RISK_CONFIG
-        self.assertEqual(config.risk_per_trade, D("0.0015"))
-        self.assertEqual(config.max_leverage, 20)
-        self.assertEqual(config.max_notional_equity_fraction, D("0.25"))
-        self.assertEqual(config.max_margin_equity_fraction, D("0.10"))
-        self.assertEqual(config.minimum_reward_risk, D("1.75"))
-        self.assertEqual(config.minimum_score, 80)
-        self.assertEqual(config.max_open_positions, 5)
-        self.assertEqual(config.max_total_notional_equity_fraction, D("1.0"))
+        self.assertEqual(config.risk_per_trade, D("0.0025"))
+        self.assertEqual(config.max_leverage, 100)
+        self.assertEqual(config.max_notional_equity_fraction, D("0.50"))
+        self.assertEqual(config.max_margin_equity_fraction, D("0.20"))
+        self.assertEqual(config.minimum_reward_risk, D("1.5"))
+        self.assertEqual(config.minimum_score, 75)
+        self.assertEqual(config.max_open_positions, 10)
+        self.assertEqual(config.max_total_notional_equity_fraction, D("2.0"))
         self.assertFalse(hasattr(config, "enforce_daily_loss_stop"))
         self.assertEqual(config.max_drawdown_pct, D("5"))
         self.assertEqual(config.taker_fee_rate, D("0.0006"))
