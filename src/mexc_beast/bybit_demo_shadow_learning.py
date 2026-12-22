@@ -16,7 +16,7 @@ from typing import Any, Iterable
 
 DEFAULT_SHADOW_STATE = Path("reports/bybit_demo_shadow_learning.json")
 MAX_CANDIDATES = 2000
-MAX_AGE_MS = 24 * 60 * 60 * 1000
+MAX_AGE_MS = 90 * 60 * 1000  # Keep candidate lifetime inside the scanner's 120-minute candle window.
 ALLOWED_STRATEGIES = {
     "TREND_FOLLOWING", "BREAKOUT", "PULLBACK_CONTINUATION",
     "MEAN_REVERSION", "MULTITIMEFRAME_MOMENTUM", "UNCLASSIFIED",
