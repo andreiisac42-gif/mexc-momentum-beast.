@@ -1373,7 +1373,7 @@ def reconcile_flat_strategy_context(
                     model_path,
                     trade_id=verified_trade_id(item["order_id"], symbol),
                     strategy_name=context["strategy_name"],
-                    features=context["features"],
+                    features=dict(context["features"], direction=context["direction"]),
                     closed_pnl=str(item["closed_pnl"]),
                     entry_notional=str(item["quantity"] * item["entry_price"]),
                 )
