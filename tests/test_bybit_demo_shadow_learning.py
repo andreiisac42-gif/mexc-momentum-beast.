@@ -39,6 +39,22 @@ class ShadowLearningTests(unittest.TestCase):
     def rows(self):
         return json.loads(self.path.read_text(encoding="utf-8"))["candidates"]
 
+    def test_categorical_context_is_preserved_as_text(self):
+        self.add(features={
+            "signal_score": 88.0,
+            "regime_confidence": 0.8,
+            "regime_name": "TRANSITION",
+            "direction": "LONG",
+        })
+        features = self.rows()[0]["features"]
+        self.assertEqual(features["regime_name"], "TRANSITION")
+        self.assertEqual(features["direction"], "LONG")
+        self.assertEqual(features["signal_score"], 88.0)
+
+    def test_invalid_categorical_context_is_rejected(self):
+        with self.assertRaises(ValueError):
+            self.add(features={"regime_name": "not-a-regime"})
+
     def test_candidate_is_durable_and_idempotent(self):
         first = self.add()
         second = self.add()
