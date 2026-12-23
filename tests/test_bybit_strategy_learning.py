@@ -27,7 +27,10 @@ class OnlineStrategyLearningTests(unittest.TestCase):
                 Path(directory) / "model.json",
                 strategy_name="BREAKOUT", features=FEATURES,
             )
-            self.assertEqual(result, {"probability": 0.5, "samples": 0, "adjustment": 0})
+            self.assertEqual(result["probability"], 0.5)
+            self.assertEqual(result["samples"], 0)
+            self.assertEqual(result["adjustment"], 0)
+            self.assertEqual(result["reward_adjustment"], 0)
 
     def test_verified_outcomes_update_strategy_model_and_bound_adjustment(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -75,6 +78,35 @@ class OnlineStrategyLearningTests(unittest.TestCase):
             )
             self.assertEqual(result["reward_adjustment"], 0)
             self.assertEqual(result["reward_samples"], 9)
+
+    def test_long_and_short_models_are_independent(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "model.json"
+            for index in range(12):
+                record_verified_strategy_outcome(
+                    path, trade_id=f"long-{index}", strategy_name="TREND_FOLLOWING",
+                    features=dict(FEATURES, direction="LONG"),
+                    closed_pnl="-2", entry_notional="100",
+                )
+                record_verified_strategy_outcome(
+                    path, trade_id=f"short-{index}", strategy_name="TREND_FOLLOWING",
+                    features=dict(FEATURES, direction="SHORT"),
+                    closed_pnl="1", entry_notional="100",
+                )
+            long = predict_strategy_probability(
+                path, strategy_name="TREND_FOLLOWING",
+                features=dict(FEATURES, direction="LONG"),
+            )
+            short = predict_strategy_probability(
+                path, strategy_name="TREND_FOLLOWING",
+                features=dict(FEATURES, direction="SHORT"),
+            )
+            self.assertEqual(long["direction"], "LONG")
+            self.assertEqual(short["direction"], "SHORT")
+            self.assertLess(long["reward_adjustment"], 0)
+            self.assertGreater(short["reward_adjustment"], 0)
+            self.assertLess(long["probability"], 0.5)
+            self.assertGreater(short["probability"], 0.5)
 
     def test_shadow_outcomes_train_an_independent_model(self):
         with tempfile.TemporaryDirectory() as directory:
