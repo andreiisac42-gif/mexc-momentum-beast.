@@ -237,7 +237,10 @@ def predict_strategy_probability(
     regime_model = data["models"].get(f"{strategy_name}@{regime_name}")
     model = regime_model if regime_model is not None and int(regime_model["samples"]) >= 3 else global_model
     if model is None:
-        return {"probability": 0.5, "samples": 0, "adjustment": 0}
+        return {
+            "probability": 0.5, "samples": 0, "adjustment": 0,
+            "average_normalized_reward": 0.0, "reward_adjustment": 0,
+        }
     x = [1.0] + vector
     probability = _sigmoid(sum(float(w) * value for w, value in zip(model["weights"], x)))
     samples = int(model["samples"])
@@ -246,7 +249,37 @@ def predict_strategy_probability(
     else:
         confidence = min(1.0, samples / 12.0)
         adjustment = int(round(max(-8.0, min(8.0, (probability - 0.5) * 24.0 * confidence))))
-    return {"probability": probability, "samples": samples, "adjustment": adjustment, "scope": "REGIME" if model is regime_model and regime_model is not None and samples >= 3 else "GLOBAL"}
+
+    # Win/loss classification alone ignores payoff size. Add a separate,
+    # sample-qualified reward signal from verified net PnL / entry notional.
+    # Prefer a mature regime sample; otherwise fall back to the global strategy
+    # history so a young regime bucket cannot hide a well-established loss trend.
+    reward_model = (
+        regime_model if regime_model is not None
+        and int(regime_model["samples"]) >= 10 else global_model
+    )
+    reward_samples = int(reward_model["samples"]) if reward_model is not None else 0
+    average_reward = (
+        float(reward_model["net_reward"]) / reward_samples
+        if reward_model is not None and reward_samples else 0.0
+    )
+    if not math.isfinite(average_reward):
+        raise ValueError("Invalid average strategy reward")
+    if reward_samples < 10:
+        reward_adjustment = 0
+    else:
+        reward_confidence = min(1.0, reward_samples / 30.0)
+        reward_adjustment = int(round(max(
+            -8.0, min(8.0, average_reward * 2000.0 * reward_confidence)
+        )))
+    return {
+        "probability": probability, "samples": samples,
+        "adjustment": adjustment,
+        "average_normalized_reward": average_reward,
+        "reward_adjustment": reward_adjustment,
+        "reward_samples": reward_samples,
+        "scope": "REGIME" if model is regime_model and regime_model is not None and samples >= 3 else "GLOBAL",
+    }
 
 
 
