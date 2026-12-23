@@ -97,7 +97,7 @@ def _load(path: Path) -> dict[str, Any]:
                 if direction not in {"LONG", "SHORT"}:
                     raise ValueError("Invalid strategy-model direction")
             else:
-                regime_suffix = suffix if "@" in name else ""
+                regime_suffix = name.split("@", 1)[1] if "@" in name else ""
                 base = name.split("@", 1)[0]
             if (base not in STRATEGIES or not isinstance(model, dict)
                     or (regime_suffix and regime_suffix not in {
