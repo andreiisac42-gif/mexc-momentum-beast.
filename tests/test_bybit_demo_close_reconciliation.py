@@ -103,9 +103,7 @@ class CloseReconciliationTests(unittest.TestCase):
             root = Path(directory)
             pending_path = root / "pending-learning.json"
             learning_path = root / "learning.json"
-            with patch("mexc_beast.bybit_demo_runner.DEFAULT_PENDING_CLOSES", pending_path), \
-                 patch("mexc_beast.bybit_demo_runner.DEFAULT_LEARNING_STATE", learning_path):
-                faults = self.run_exit(private, owned, directory)
+            with patch("mexc_beast.bybit_demo_runner.DEFAULT_PENDING_CLOSES", pending_path), patch("mexc_beast.bybit_demo_runner.DEFAULT_LEARNING_STATE", learning_path), patch("mexc_beast.bybit_demo_runner.DEFAULT_STRATEGY_MODEL", model_path):
                 self.assertEqual(faults, [])
                 self.assertEqual(reconcile_pending_learning_outcomes(private), 1)
                 private.closed_pnl_history = [{
