@@ -5,6 +5,7 @@ from pathlib import Path
 
 from mexc_beast.bybit_demo_learning import (
     adaptive_risk_profile, build_learning_report, record_verified_outcome,
+    queue_pending_close, load_pending_closes,
 )
 
 
@@ -16,6 +17,24 @@ class BybitDemoLearningJournalTests(unittest.TestCase):
             entry_price="65.0", exit_price="65.2", closed_pnl=pnl,
             updated_time=updated, exit_reason="FIXED_NET_PROFIT_TARGET",
         )
+
+    def test_pending_strategy_context_accepts_and_preserves_direction(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "pending.json"
+            features = {
+                "signal_score": 88.0, "regime_confidence": 0.75,
+                "volume_ratio": 2.1, "spread_bps": 3.0,
+                "atr_pct": 0.8, "chart_alignment": 3.0,
+                "regime_name": "TREND_DOWN", "direction": "SHORT",
+            }
+            queue_pending_close(
+                path, order_id="close-short", symbol="BTCUSDT",
+                direction="SHORT", exit_reason="EXCHANGE_REPORTED_CLOSE",
+                strategy_name="TREND_FOLLOWING", features=features,
+            )
+            rows = load_pending_closes(path)
+            self.assertEqual(rows[0]["features"]["direction"], "SHORT")
+            self.assertEqual(rows[0]["features"]["regime_name"], "TREND_DOWN")
 
     def test_records_exchange_verified_close_and_summary(self):
         with tempfile.TemporaryDirectory() as directory:
