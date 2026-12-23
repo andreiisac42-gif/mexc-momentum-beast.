@@ -1836,7 +1836,7 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
                         take_profit=str(plan.take_profit),
                         created_at_ms=int(time.time() * 1000),
                         rejection_reason=decision.reason or "ENTRY_REJECTED",
-                        features=_strategy_features(row),
+                        features=_strategy_discovery_features(row),
                     )
                     if shadow["recorded"]:
                         print(f"SHADOW CANDIDATE {row.symbol} "
