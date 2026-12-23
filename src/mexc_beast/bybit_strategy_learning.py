@@ -86,9 +86,21 @@ def _load(path: Path) -> dict[str, Any]:
                 or len(set(seen)) != len(seen)):
             raise ValueError("Invalid strategy-model idempotency journal")
         for name, model in models.items():
-            parts = name.split("@", 1)
-            if (parts[0] not in STRATEGIES or not isinstance(model, dict)
-                    or (len(parts) == 2 and parts[1] not in {
+            base, separator, suffix = name.partition("#")
+            direction = ""
+            if separator:
+                base, direction_suffix = base, suffix
+                if "@" in direction_suffix:
+                    direction, regime_suffix = direction_suffix.split("@", 1)
+                else:
+                    direction, regime_suffix = direction_suffix, ""
+                if direction not in {"LONG", "SHORT"}:
+                    raise ValueError("Invalid strategy-model direction")
+            else:
+                regime_suffix = name.split("@", 1)[1] if "@" in name else ""
+                base = name.split("@", 1)[0]
+            if (base not in STRATEGIES or not isinstance(model, dict)
+                    or (regime_suffix and regime_suffix not in {
                         "TREND_UP", "TREND_DOWN", "HIGH_VOLATILITY",
                         "RANGE", "TRANSITION", "UNKNOWN",
                     })):
@@ -164,9 +176,16 @@ def record_verified_strategy_outcome(
     models = data["models"]
     x = [1.0] + vector
     reward = pnl / notional
-    # Train a global baseline and a separate regime model from the same
-    # exchange-verified close. The regime model is used only after 3 samples.
-    for model_key in (strategy_name, f"{strategy_name}@{regime_name}"):
+    direction = str(features.get("direction", "")).upper()
+    if direction not in {"LONG", "SHORT"}:
+        direction = ""
+    # Preserve legacy aggregate models while also learning independent
+    # direction and direction+regime histories when direction is known.
+    model_keys = [strategy_name, f"{strategy_name}@{regime_name}"]
+    if direction:
+        directional = f"{strategy_name}#{direction}"
+        model_keys.extend((directional, f"{directional}@{regime_name}"))
+    for model_key in model_keys:
         model = models.setdefault(model_key, {
             "weights": [0.0] * (len(FEATURE_KEYS) + 1),
             "samples": 0, "wins": 0, "breakeven": 0, "net_reward": 0.0,
@@ -235,9 +254,23 @@ def predict_strategy_probability(
         regime_name = "UNKNOWN"
     global_model = data["models"].get(strategy_name)
     regime_model = data["models"].get(f"{strategy_name}@{regime_name}")
-    model = regime_model if regime_model is not None and int(regime_model["samples"]) >= 3 else global_model
+    direction = str(features.get("direction", "")).upper()
+    if direction not in {"LONG", "SHORT"}:
+        direction = ""
+    directional_global = data["models"].get(f"{strategy_name}#{direction}") if direction else None
+    directional_regime = data["models"].get(f"{strategy_name}#{direction}@{regime_name}") if direction else None
+    model = (
+        directional_regime if directional_regime is not None and int(directional_regime["samples"]) >= 3
+        else directional_global if directional_global is not None and int(directional_global["samples"]) >= 3
+        else regime_model if regime_model is not None and int(regime_model["samples"]) >= 3
+        else global_model
+    )
     if model is None:
-        return {"probability": 0.5, "samples": 0, "adjustment": 0}
+        return {
+            "probability": 0.5, "samples": 0, "adjustment": 0,
+            "average_normalized_reward": 0.0, "reward_adjustment": 0,
+            "reward_samples": 0,
+        }
     x = [1.0] + vector
     probability = _sigmoid(sum(float(w) * value for w, value in zip(model["weights"], x)))
     samples = int(model["samples"])
@@ -246,7 +279,47 @@ def predict_strategy_probability(
     else:
         confidence = min(1.0, samples / 12.0)
         adjustment = int(round(max(-8.0, min(8.0, (probability - 0.5) * 24.0 * confidence))))
-    return {"probability": probability, "samples": samples, "adjustment": adjustment, "scope": "REGIME" if model is regime_model and regime_model is not None and samples >= 3 else "GLOBAL"}
+
+    # Win/loss classification alone ignores payoff size. Add a separate,
+    # sample-qualified reward signal from verified net PnL / entry notional.
+    # Prefer a mature regime sample; otherwise fall back to the global strategy
+    # history so a young regime bucket cannot hide a well-established loss trend.
+    reward_model = (
+        directional_regime if directional_regime is not None
+        and int(directional_regime["samples"]) >= 10
+        else directional_global if directional_global is not None
+        and int(directional_global["samples"]) >= 10
+        else regime_model if regime_model is not None
+        and int(regime_model["samples"]) >= 10 else global_model
+    )
+    reward_samples = int(reward_model["samples"]) if reward_model is not None else 0
+    average_reward = (
+        float(reward_model["net_reward"]) / reward_samples
+        if reward_model is not None and reward_samples else 0.0
+    )
+    if not math.isfinite(average_reward):
+        raise ValueError("Invalid average strategy reward")
+    if reward_samples < 10:
+        reward_adjustment = 0
+    else:
+        reward_confidence = min(1.0, reward_samples / 30.0)
+        reward_adjustment = int(round(max(
+            -8.0, min(8.0, average_reward * 20000.0 * reward_confidence)
+        )))
+    return {
+        "probability": probability, "samples": samples,
+        "adjustment": adjustment,
+        "average_normalized_reward": average_reward,
+        "reward_adjustment": reward_adjustment,
+        "reward_samples": reward_samples,
+        "direction": direction or "ALL",
+        "scope": (
+            "DIRECTION_REGIME" if model is directional_regime and directional_regime is not None
+            else "DIRECTION" if model is directional_global and directional_global is not None
+            else "REGIME" if model is regime_model and regime_model is not None
+            else "GLOBAL"
+        ),
+    }
 
 
 

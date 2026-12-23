@@ -206,6 +206,7 @@ def choose_strategy(row) -> StrategyChoice | None:
     # +/-8 points and never bypasses the deterministic minimum evidence gate.
     features = {
         "regime_name": regime if regime in {"TREND_UP", "TREND_DOWN", "HIGH_VOLATILITY", "RANGE", "TRANSITION"} else "UNKNOWN",
+        "direction": direction,
         "signal_score": max(0.0, min(100.0, float(getattr(signal, "score", 0) or 0))),
         "regime_confidence": max(0.0, min(1.0, float(regime_conf if regime_conf is not None else D("0.5")))),
         "volume_ratio": max(0.0, min(5.0, float(volume))),
@@ -268,9 +269,10 @@ def choose_strategy(row) -> StrategyChoice | None:
             evolved_adjustment, evolved_variant = evolved_strategy_adjustment(
                 candidate.name, features,
             )
+            reward_adjustment = int(learned.get("reward_adjustment", 0))
             combined_adjustment = (
-                int(learned["adjustment"]) + shadow_adjustment
-                + autonomous_adjustment + evolved_adjustment
+                int(learned["adjustment"]) + reward_adjustment
+                + shadow_adjustment + autonomous_adjustment + evolved_adjustment
             )
             score = max(0, min(100, candidate.score + combined_adjustment))
             rationale = candidate.rationale + (
@@ -279,6 +281,9 @@ def choose_strategy(row) -> StrategyChoice | None:
                 f"ONLINE_MODEL_N={int(learned['samples'])}",
                 f"VERIFIED_MODEL_P={float(learned['probability']):.3f}",
                 f"VERIFIED_MODEL_N={int(learned['samples'])}",
+                f"VERIFIED_AVG_REWARD={float(learned.get('average_normalized_reward', 0.0)):.6f}",
+                f"VERIFIED_REWARD_N={int(learned.get('reward_samples', 0))}",
+                f"VERIFIED_REWARD_ADJUSTMENT={reward_adjustment}",
                 f"SHADOW_MODEL_N={int(shadow['samples'])}",
                 f"SHADOW_ADJUSTMENT={shadow_adjustment}",
                 f"AUTONOMOUS_OOS_ADJUSTMENT={autonomous_adjustment}",

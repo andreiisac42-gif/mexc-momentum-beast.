@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 from decimal import Decimal as D
 from types import SimpleNamespace
 
@@ -154,7 +155,23 @@ class BybitDecisionRiskTierTests(unittest.TestCase):
             "EMA9_ABOVE_EMA21", "MACD_BULLISH",
         )
         self.row.signal.volume_ratio = D("2.5")
-        decision = self.decide()
+        # This test verifies deterministic breakout scoring and stop distance.
+        # Keep persisted online/shadow/optimizer models out of the fixture: real
+        # Demo learning state must not make a unit test depend on prior trading.
+        neutral_model = {
+            "probability": 0.5, "samples": 0, "adjustment": 0,
+            "reward_adjustment": 0, "average_normalized_reward": 0.0,
+            "reward_samples": 0,
+        }
+        with (
+            patch("mexc_beast.bybit_strategy_engine.predict_strategy_probability",
+                  return_value=neutral_model),
+            patch("mexc_beast.bybit_strategy_engine.strategy_profile_adjustment",
+                  return_value=0),
+            patch("mexc_beast.bybit_strategy_engine.evolved_strategy_adjustment",
+                  return_value=(0, None)),
+        ):
+            decision = self.decide()
         self.assertEqual(decision.status, "PLAN_READY")
         self.assertEqual(decision.strategy_name, "BREAKOUT")
         self.assertGreaterEqual(decision.strategy_score, 75)

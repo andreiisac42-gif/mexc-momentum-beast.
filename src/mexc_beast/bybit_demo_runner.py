@@ -135,8 +135,12 @@ def _strategy_features(row) -> dict[str, float]:
     regime_name = values.get("REGIME_NAME", "UNKNOWN").upper()
     if regime_name not in {"TREND_UP", "TREND_DOWN", "HIGH_VOLATILITY", "RANGE", "TRANSITION"}:
         regime_name = "UNKNOWN"
+    direction = str(getattr(row.signal, "direction", "")).upper()
+    if direction not in {"LONG", "SHORT"}:
+        direction = "UNKNOWN"
     return {
         "regime_name": regime_name,
+        "direction": direction,
         "signal_score": bounded(getattr(row.signal, "score", 0), 0.0, 100.0),
         "regime_confidence": bounded(values.get("REGIME_CONFIDENCE", 0.5), 0.0, 1.0),
         "volume_ratio": bounded(row.signal.volume_ratio, 0.0, 5.0),
@@ -249,12 +253,20 @@ def _strategy_features_from_mapping(values: dict) -> dict[str, float]:
         "volume_ratio": (0.0, 5.0), "spread_bps": (0.0, 50.0),
         "atr_pct": (0.0, 5.0), "chart_alignment": (0.0, 3.0),
     }
-    if set(values) not in (set(expected), set(expected) | {"regime_name"}):
+    allowed_keys = set(expected) | {"regime_name", "direction"}
+    if set(expected) - set(values) or set(values) - allowed_keys:
         raise ValueError("Invalid strategy feature keys")
     regime_name = str(values.get("regime_name", "UNKNOWN")).upper()
+    direction = str(values.get("direction", "UNKNOWN")).upper()
+    if direction not in {"LONG", "SHORT", "UNKNOWN"}:
+        raise ValueError("Invalid strategy direction feature")
     if regime_name not in {"TREND_UP", "TREND_DOWN", "HIGH_VOLATILITY", "RANGE", "TRANSITION", "UNKNOWN"}:
         raise ValueError("Invalid strategy regime name")
-    clean = {"regime_name": regime_name} if "regime_name" in values else {}
+    clean = {}
+    if "regime_name" in values:
+        clean["regime_name"] = regime_name
+    if "direction" in values:
+        clean["direction"] = direction
     for key, (low, high) in expected.items():
         number = float(values[key])
         if not __import__("math").isfinite(number) or not low <= number <= high:
@@ -1361,7 +1373,7 @@ def reconcile_flat_strategy_context(
                     model_path,
                     trade_id=verified_trade_id(item["order_id"], symbol),
                     strategy_name=context["strategy_name"],
-                    features=context["features"],
+                    features=dict(context["features"], direction=context["direction"]),
                     closed_pnl=str(item["closed_pnl"]),
                     entry_notional=str(item["quantity"] * item["entry_price"]),
                 )
