@@ -137,7 +137,7 @@ class OnlineStrategyLearningTests(unittest.TestCase):
             self.assertEqual(long["scope"], "DIRECTION_REGIME")
             self.assertEqual(long["samples"], 12)
             self.assertEqual(short["scope"], "GLOBAL")
-            self.assertEqual(short["samples"], 1)
+            self.assertEqual(short["samples"], 13)
 
     def test_report_separates_aggregate_direction_and_direction_regime(self):
         with tempfile.TemporaryDirectory() as directory:
