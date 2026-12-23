@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 from mexc_beast.bybit_strategy_discovery import (
-    discover_strategies, evolved_strategy_adjustment,
+    discover_strategies, evolved_strategy_adjustment, _genomes,
 )
 
 
@@ -53,7 +53,14 @@ class StrategyDiscoveryTests(unittest.TestCase):
             "BREAKOUT", FEATURES, path=self.profile, now_ms=10_000_001,
         )
         self.assertEqual(adjustment, 5)
-        self.assertEqual(variant, "BREAKOUT_EVOLVED")
+        self.assertEqual(variant, "BREAKOUT_BASE")
+
+    def test_generator_includes_new_indicator_rule_families(self):
+        families = {item["rule_family"] for item in _genomes()}
+        self.assertIn("RSI_MOMENTUM_55", families)
+        self.assertIn("STOCH_MOMENTUM_60", families)
+        self.assertIn("BREAKOUT_AND_CONFLUENCE", families)
+        self.assertIn("REGIME_AND_CONFLUENCE", families)
 
     def test_insufficient_history_does_not_create_profile(self):
         self.write_rows(count=39)
