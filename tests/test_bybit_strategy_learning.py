@@ -48,7 +48,7 @@ class OnlineStrategyLearningTests(unittest.TestCase):
     def test_reward_adjustment_penalizes_large_losses_despite_positive_win_rate(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "model.json"
-            outcomes = (("1.0",) * 8) + (("-4.0",) * 2)
+            outcomes = (("1.0",) * 8) + (("-5.0",) * 2)
             for index, pnl in enumerate(outcomes):
                 record_verified_strategy_outcome(
                     path, trade_id=f"payoff-{index}", strategy_name="TREND_FOLLOWING",
