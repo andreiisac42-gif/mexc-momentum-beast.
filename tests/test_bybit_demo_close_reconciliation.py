@@ -103,10 +103,8 @@ class CloseReconciliationTests(unittest.TestCase):
             root = Path(directory)
             pending_path = root / "pending-learning.json"
             learning_path = root / "learning.json"
-            model_path = root / "strategy-model.json"
             with (patch("mexc_beast.bybit_demo_runner.DEFAULT_PENDING_CLOSES", pending_path),
-                  patch("mexc_beast.bybit_demo_runner.DEFAULT_LEARNING_STATE", learning_path),
-                  patch("mexc_beast.bybit_demo_runner.DEFAULT_STRATEGY_MODEL", model_path)):
+                  patch("mexc_beast.bybit_demo_runner.DEFAULT_LEARNING_STATE", learning_path)):
                 private.closed_pnl_history = [{
                     "orderId": "close-1", "closedSize": "0.07",
                     "avgEntryPrice": "100", "avgExitPrice": "101", 
