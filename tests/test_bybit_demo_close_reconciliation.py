@@ -105,6 +105,9 @@ class CloseReconciliationTests(unittest.TestCase):
             learning_path = root / "learning.json"
             with (patch("mexc_beast.bybit_demo_runner.DEFAULT_PENDING_CLOSES", pending_path),
                   patch("mexc_beast.bybit_demo_runner.DEFAULT_LEARNING_STATE", learning_path)):
+                # First create a durable pending-close record while closed-PnL
+                # history is unavailable; then expose the delayed exchange row.
+                self.run_exit(private, owned, root)
                 private.closed_pnl_history = [{
                     "orderId": "close-1", "closedSize": "0.07",
                     "avgEntryPrice": "100", "avgExitPrice": "101", 
