@@ -10,7 +10,8 @@ from mexc_beast.bybit_demo_runner import (
     manage_fee_aware_profit_exits, reconcile_pending_learning_outcomes,
     DEMO_RISK_CONFIG,
 )
-from mexc_beast.bybit_demo_learning import build_learning_report
+from mexc_beast.bybit_demo_learning import build_learning_report, queue_pending_close
+from mexc_beast.bybit_strategy_learning import build_strategy_learning_report
 
 
 
@@ -102,11 +103,11 @@ class CloseReconciliationTests(unittest.TestCase):
             root = Path(directory)
             pending_path = root / "pending-learning.json"
             learning_path = root / "learning.json"
-            with patch("mexc_beast.bybit_demo_runner.DEFAULT_PENDING_CLOSES", pending_path), \
-                 patch("mexc_beast.bybit_demo_runner.DEFAULT_LEARNING_STATE", learning_path):
-                faults = self.run_exit(private, owned, directory)
-                self.assertEqual(faults, [])
-                self.assertEqual(reconcile_pending_learning_outcomes(private), 1)
+            with (patch("mexc_beast.bybit_demo_runner.DEFAULT_PENDING_CLOSES", pending_path),
+                  patch("mexc_beast.bybit_demo_runner.DEFAULT_LEARNING_STATE", learning_path)):
+                # First create a durable pending-close record while closed-PnL
+                # history is unavailable; then expose the delayed exchange row.
+                self.run_exit(private, owned, root)
                 private.closed_pnl_history = [{
                     "orderId": "close-1", "closedSize": "0.07",
                     "avgEntryPrice": "100", "avgExitPrice": "101", 
@@ -117,6 +118,41 @@ class CloseReconciliationTests(unittest.TestCase):
                 report = build_learning_report(learning_path)
                 self.assertEqual(report["sample_size"], 1)
                 self.assertEqual(report["groups"][0]["wins"], 1)
+
+    def test_pending_close_uses_authoritative_direction_when_features_are_legacy(self):
+        private = FakePrivate([], [])
+        private.closed_pnl_history = [{
+            "orderId": "close-direction", "closedSize": "0.07",
+            "avgEntryPrice": "100", "avgExitPrice": "99",
+            "updatedTime": "123456", "closedPnl": "-0.20",
+        }]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            pending_path = root / "pending-learning.json"
+            learning_path = root / "learning.json"
+            model_path = root / "strategy-model.json"
+            # Simulate a valid older pending row whose feature payload predates
+            # directional features. Its separately persisted direction is exact.
+            features = {
+                "signal_score": 88, "regime_confidence": 0.75,
+                "volume_ratio": 2.1, "spread_bps": 3.0,
+                "atr_pct": 0.8, "chart_alignment": 3,
+                "regime_name": "TREND_DOWN",
+            }
+            queue_pending_close(
+                pending_path, order_id="close-direction", symbol="BTCUSDT",
+                direction="SHORT", exit_reason="EXCHANGE_REPORTED_CLOSE",
+                strategy_name="BREAKOUT", features=features,
+            )
+            with (patch("mexc_beast.bybit_demo_runner.DEFAULT_PENDING_CLOSES", pending_path),
+                  patch("mexc_beast.bybit_demo_runner.DEFAULT_LEARNING_STATE", learning_path),
+                  patch("mexc_beast.bybit_demo_runner.DEFAULT_STRATEGY_MODEL", model_path)):
+                self.assertEqual(reconcile_pending_learning_outcomes(private), 0)
+            report = build_strategy_learning_report(model_path)
+            self.assertEqual(report["direction_sample_size"], 1)
+            self.assertEqual(report["direction_regime_sample_size"], 1)
+            self.assertEqual(report["directions"][0]["direction"], "SHORT")
+            self.assertEqual(report["direction_regimes"][0]["regime"], "TREND_DOWN")
 
     def test_does_not_close_other_hedge_leg_when_owned_leg_is_already_flat(self):
         other_leg = {**self.snapshot, "side": "Sell", "positionIdx": 2, "size": "0.03"}
