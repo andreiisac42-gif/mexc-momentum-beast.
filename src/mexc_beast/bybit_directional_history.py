@@ -95,7 +95,7 @@ def _atomic_write(path: Path, payload: dict[str, Any]) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
             json.dump(payload, stream, sort_keys=True, indent=2)
-            stream.write("\\n")
+            stream.write("\n")
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temp_name, path)
@@ -114,7 +114,7 @@ def main() -> int:
     report = build_directional_history_report(args.input)
     _atomic_write(args.output, report)
     print(json.dumps(report, indent=2, sort_keys=True))
-    print(f"\\nDIRECTIONAL HISTORY AUDIT SAVED: {args.output}")
+    print(f"\nDIRECTIONAL HISTORY AUDIT SAVED: {args.output}")
     print("Strategy model was not modified; no historical trades were replayed.")
     return 0
 
