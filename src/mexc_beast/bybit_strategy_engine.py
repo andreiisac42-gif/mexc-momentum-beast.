@@ -270,8 +270,14 @@ def choose_strategy(row) -> StrategyChoice | None:
                 candidate.name, features,
             )
             reward_adjustment = int(learned.get("reward_adjustment", 0))
+            # Verified net reward is the strongest learning signal for ranking:
+            # a strategy with persistent negative expectancy must be able to lose
+            # to a slightly lower-scoring playbook with better realized economics.
+            # Keep the multiplier bounded and leave all execution/risk controls
+            # entirely outside the strategy-ranking feedback loop.
+            reward_ranking_adjustment = max(-16, min(16, reward_adjustment * 2))
             combined_adjustment = (
-                int(learned["adjustment"]) + reward_adjustment
+                int(learned["adjustment"]) + reward_ranking_adjustment
                 + shadow_adjustment + autonomous_adjustment + evolved_adjustment
             )
             score = max(0, min(100, candidate.score + combined_adjustment))
@@ -284,6 +290,7 @@ def choose_strategy(row) -> StrategyChoice | None:
                 f"VERIFIED_AVG_REWARD={float(learned.get('average_normalized_reward', 0.0)):.6f}",
                 f"VERIFIED_REWARD_N={int(learned.get('reward_samples', 0))}",
                 f"VERIFIED_REWARD_ADJUSTMENT={reward_adjustment}",
+                f"VERIFIED_REWARD_RANKING_ADJUSTMENT={reward_ranking_adjustment}",
                 f"SHADOW_MODEL_N={int(shadow['samples'])}",
                 f"SHADOW_ADJUSTMENT={shadow_adjustment}",
                 f"AUTONOMOUS_OOS_ADJUSTMENT={autonomous_adjustment}",
