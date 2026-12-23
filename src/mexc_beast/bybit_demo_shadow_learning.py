@@ -143,12 +143,26 @@ def record_shadow_candidate(
         raise ValueError("Invalid shadow candidate lifetime")
     if not isinstance(rejection_reason, str) or not rejection_reason.strip():
         raise ValueError("Shadow rejection reason is required")
-    safe_features: dict[str, float] = {}
+    # Categorical context is intentionally retained as text. The strategy
+    # learner uses regime_name/direction for model bucketing, while its
+    # numeric feature vector reads only FEATURE_KEYS.
+    safe_features: dict[str, float | str] = {}
+    categorical = {
+        "regime_name": {"TREND_UP", "TREND_DOWN", "HIGH_VOLATILITY", "RANGE", "TRANSITION", "UNKNOWN"},
+        "direction": {"LONG", "SHORT", "UNKNOWN"},
+    }
     for key, value in (features or {}).items():
+        name = str(key)
+        if name in categorical:
+            category = str(value).upper()
+            if category not in categorical[name]:
+                raise ValueError(f"Invalid shadow categorical feature: {name}")
+            safe_features[name] = category
+            continue
         number = float(value)
         if not math.isfinite(number):
             raise ValueError("Non-finite shadow feature")
-        safe_features[str(key)] = number
+        safe_features[name] = number
     identity = "|".join((symbol, direction, strategy_name, str(entry), str(stop),
                          str(target), str(created)))
     candidate_id = hashlib.sha256(identity.encode("utf-8")).hexdigest()
