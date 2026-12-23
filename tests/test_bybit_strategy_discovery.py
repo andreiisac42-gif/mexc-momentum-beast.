@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 from mexc_beast.bybit_strategy_discovery import (
-    discover_strategies, evolved_strategy_adjustment,
+    discover_strategies, evolved_strategy_adjustment, _genomes, _matches,
 )
 
 
@@ -12,6 +12,11 @@ FEATURES = {
     "signal_score": 88, "regime_confidence": 0.72,
     "volume_ratio": 1.8, "spread_bps": 4.0,
     "atr_pct": 0.8, "chart_alignment": 3,
+    "regime_name": "TREND_UP", "rsi_directional": 68,
+    "stoch_directional": 72, "indicator_alignment": 0.8,
+    "breakout_in_direction": 1, "regime_aligned": 1,
+    "ema_aligned": 1, "macd_aligned": 1, "vwap_aligned": 1,
+    "dmi_aligned": 1, "obv_aligned": 1,
 }
 
 
@@ -53,7 +58,25 @@ class StrategyDiscoveryTests(unittest.TestCase):
             "BREAKOUT", FEATURES, path=self.profile, now_ms=10_000_001,
         )
         self.assertEqual(adjustment, 5)
-        self.assertEqual(variant, "BREAKOUT_EVOLVED")
+        self.assertEqual(variant, "BREAKOUT_BASE")
+
+    def test_generator_includes_new_indicator_rule_families(self):
+        families = {item["rule_family"] for item in _genomes()}
+        self.assertIn("RSI_MOMENTUM_55", families)
+        self.assertIn("STOCH_MOMENTUM_60", families)
+        self.assertIn("BREAKOUT_AND_CONFLUENCE", families)
+        self.assertIn("REGIME_AND_CONFLUENCE", families)
+
+    def test_indicator_recipe_matches_only_when_its_conditions_hold(self):
+        genome = {
+            "min_signal_score": 70, "min_volume_ratio": 1.0,
+            "max_spread_bps": 10, "min_chart_alignment": 2,
+            "rule_family": "RSI_AND_CONFLUENCE",
+            "min_rsi_directional": 60, "min_indicator_alignment": 0.6,
+        }
+        self.assertTrue(_matches(FEATURES, genome))
+        weaker = dict(FEATURES, rsi_directional=52)
+        self.assertFalse(_matches(weaker, genome))
 
     def test_insufficient_history_does_not_create_profile(self):
         self.write_rows(count=39)

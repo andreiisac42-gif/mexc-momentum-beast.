@@ -6,6 +6,7 @@ features. It is deterministic and explainable; it does not claim probabilities.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 from pathlib import Path
 from decimal import Decimal, InvalidOperation
 from typing import Iterable
@@ -212,6 +213,33 @@ def choose_strategy(row) -> StrategyChoice | None:
         "atr_pct": max(0.0, min(5.0, float(getattr(row, "atr_pct", ZERO) or ZERO))),
         "chart_alignment": max(0.0, min(3.0, float(getattr(row, "chart_alignment", 0) or 0))),
     }
+    if rsi is not None:
+        features["rsi_directional"] = max(0.0, min(100.0, float(rsi if direction == "LONG" else D("100") - rsi)))
+    if stoch is not None:
+        features["stoch_directional"] = max(0.0, min(100.0, float(stoch if direction == "LONG" else D("100") - stoch)))
+    for item in getattr(signal, "chart_diagnostics", ()) or ():
+        raw = str(item).upper()
+        if raw.startswith("INDICATOR_ALIGNMENT_") and "_OF_" in raw:
+            try:
+                votes, total = raw.removeprefix("INDICATOR_ALIGNMENT_").split("_OF_", 1)
+                ratio = float(votes) / float(total)
+                if math.isfinite(ratio) and 0 <= ratio <= 1:
+                    features["indicator_alignment"] = ratio
+            except (ValueError, ZeroDivisionError):
+                pass
+            break
+    breakout_flag = "BREAKOUT_UP" if direction == "LONG" else "BREAKOUT_DOWN"
+    features["breakout_in_direction"] = float(breakout_flag in flags)
+    features["regime_aligned"] = float(regime_bias == direction)
+    for key, positive in (
+        ("ema_aligned", "EMA9_ABOVE_EMA21" if direction == "LONG" else "EMA9_BELOW_EMA21"),
+        ("macd_aligned", "MACD_BULLISH" if direction == "LONG" else "MACD_BEARISH"),
+        ("vwap_aligned", "PRICE_ABOVE_VWAP" if direction == "LONG" else "PRICE_BELOW_VWAP"),
+        ("dmi_aligned", "DMI_BULLISH" if direction == "LONG" else "DMI_BEARISH"),
+        ("obv_aligned", "OBV_RISING" if direction == "LONG" else "OBV_FALLING"),
+    ):
+        features[key] = float(positive in flags)
+
     adjusted: list[StrategyChoice] = []
     try:
         for candidate in candidates:

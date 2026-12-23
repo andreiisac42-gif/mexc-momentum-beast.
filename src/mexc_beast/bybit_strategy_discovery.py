@@ -69,7 +69,14 @@ def _load_rows(path: Path) -> list[dict[str, Any]]:
                     or not math.isfinite(outcome)):
                 raise ValueError("invalid closed shadow sample")
             parsed = {}
-            for key in required:
+            optional = {
+                "rsi_directional", "stoch_directional", "indicator_alignment",
+                "breakout_in_direction", "regime_aligned", "ema_aligned",
+                "macd_aligned", "vwap_aligned", "dmi_aligned", "obv_aligned",
+            }
+            if set(features) - required - optional - {"regime_name"}:
+                raise ValueError("unknown strategy discovery feature")
+            for key in required | (set(features) & optional):
                 value = float(features[key])
                 if not math.isfinite(value):
                     raise ValueError("non-finite feature")
@@ -79,7 +86,11 @@ def _load_rows(path: Path) -> list[dict[str, Any]]:
                     and 0 <= parsed["volume_ratio"] <= 5
                     and 0 <= parsed["spread_bps"] <= 50
                     and 0 <= parsed["atr_pct"] <= 5
-                    and 0 <= parsed["chart_alignment"] <= 3):
+                    and 0 <= parsed["chart_alignment"] <= 3
+                    and ("rsi_directional" not in parsed or 0 <= parsed["rsi_directional"] <= 100)
+                    and ("stoch_directional" not in parsed or 0 <= parsed["stoch_directional"] <= 100)
+                    and ("indicator_alignment" not in parsed or 0 <= parsed["indicator_alignment"] <= 1)
+                    and all(0 <= parsed[key] <= 1 for key in optional - {"rsi_directional", "stoch_directional", "indicator_alignment"} if key in parsed)):
                 raise ValueError("feature outside schema")
             seen.add(cid)
             clean.append({"id": cid, "strategy": strategy, "features": parsed,
@@ -90,29 +101,59 @@ def _load_rows(path: Path) -> list[dict[str, Any]]:
 
 
 def _genomes():
-    # Small interpretable grammar: evolve combinations of independent filters.
-    # Every generated variant is a new parameterized entry recipe.
-    for min_score, min_volume, max_spread, min_alignment in itertools.product(
+    # Evolve both simple thresholds and distinct indicator-combination recipes.
+    # The grammar is intentionally interpretable and bounded.
+    base = itertools.product(
         (65.0, 70.0, 75.0, 80.0),
         (0.8, 1.0, 1.2, 1.5),
         (6.0, 8.0, 10.0, 12.0),
         (1.0, 2.0, 3.0),
-    ):
-        yield {
-            "min_signal_score": min_score,
-            "min_volume_ratio": min_volume,
-            "max_spread_bps": max_spread,
-            "min_chart_alignment": min_alignment,
-        }
+    )
+    recipes = (
+        ("BASE", {}),
+        ("RSI_MOMENTUM_55", {"min_rsi_directional": 55.0}),
+        ("RSI_MOMENTUM_60", {"min_rsi_directional": 60.0}),
+        ("STOCH_MOMENTUM_60", {"min_stoch_directional": 60.0}),
+        ("INDICATOR_CONFLUENCE_60", {"min_indicator_alignment": 0.60}),
+        ("INDICATOR_CONFLUENCE_80", {"min_indicator_alignment": 0.80}),
+        ("BREAKOUT_CONFIRMATION", {"require_breakout": True}),
+        ("REGIME_ALIGNMENT", {"require_regime_alignment": True}),
+        ("RSI_AND_CONFLUENCE", {"min_rsi_directional": 55.0, "min_indicator_alignment": 0.60}),
+        ("STOCH_AND_CONFLUENCE", {"min_stoch_directional": 60.0, "min_indicator_alignment": 0.60}),
+        ("BREAKOUT_AND_CONFLUENCE", {"require_breakout": True, "min_indicator_alignment": 0.60}),
+        ("REGIME_AND_CONFLUENCE", {"require_regime_alignment": True, "min_indicator_alignment": 0.60}),
+    )
+    for min_score, min_volume, max_spread, min_alignment in base:
+        for recipe_name, extra in recipes:
+            yield {
+                "rule_family": recipe_name,
+                "min_signal_score": min_score,
+                "min_volume_ratio": min_volume,
+                "max_spread_bps": max_spread,
+                "min_chart_alignment": min_alignment,
+                **extra,
+            }
 
 
-def _matches(features: dict[str, float], genome: dict[str, float]) -> bool:
-    return (
+def _matches(features: dict[str, float], genome: dict[str, Any]) -> bool:
+    if not (
         features["signal_score"] >= genome["min_signal_score"]
         and features["volume_ratio"] >= genome["min_volume_ratio"]
         and features["spread_bps"] <= genome["max_spread_bps"]
         and features["chart_alignment"] >= genome["min_chart_alignment"]
-    )
+    ):
+        return False
+    if "min_rsi_directional" in genome and features.get("rsi_directional", -1) < genome["min_rsi_directional"]:
+        return False
+    if "min_stoch_directional" in genome and features.get("stoch_directional", -1) < genome["min_stoch_directional"]:
+        return False
+    if "min_indicator_alignment" in genome and features.get("indicator_alignment", -1) < genome["min_indicator_alignment"]:
+        return False
+    if genome.get("require_breakout") and features.get("breakout_in_direction", 0) < 0.5:
+        return False
+    if genome.get("require_regime_alignment") and features.get("regime_aligned", 0) < 0.5:
+        return False
+    return True
 
 
 def _metrics(rows: list[dict[str, Any]]) -> dict[str, float]:
@@ -195,7 +236,7 @@ def discover_strategies(
                     or final_metrics["profit_factor"] < 1.05):
                 continue
             families[strategy] = {
-                "variant_id": strategy + "_EVOLVED",
+                "variant_id": strategy + "_" + str(best["genome"].get("rule_family", "EVOLVED")),
                 **best,
                 "holdout": final_metrics,
                 "candidates_tested": tested,
@@ -207,7 +248,7 @@ def discover_strategies(
         "schema_version": 1,
         "generated_at_ms": now,
         "expires_at_ms": now + MAX_PROFILE_AGE_MS,
-        "method": "parameter_grammar_search_chronological_50_25_25_nested_validation_holdout",
+        "method": "indicator_rule_grammar_search_chronological_50_25_25_nested_validation_holdout",
         "families": families,
     }
     _atomic_write(profile_path, profile)

@@ -146,6 +146,58 @@ def _strategy_features(row) -> dict[str, float]:
     }
 
 
+def _strategy_discovery_features(row) -> dict[str, float]:
+    """Capture additional directional indicators for autonomous rule discovery only."""
+    signal = getattr(row, "signal", None)
+    if signal is None:
+        return _strategy_features(row)
+    features = _strategy_features(row)
+    diagnostics = tuple(str(item).upper() for item in (getattr(signal, "chart_diagnostics", ()) or ()))
+    values = {}
+    flags = set()
+    for item in diagnostics:
+        if "=" in item:
+            key, value = item.split("=", 1)
+            values[key.strip()] = value.strip()
+        else:
+            flags.add(item.strip())
+    direction = str(getattr(signal, "direction", "")).upper()
+    try:
+        if "RSI14" in values:
+            rsi = float(values["RSI14"])
+            if math.isfinite(rsi) and 0 <= rsi <= 100:
+                features["rsi_directional"] = rsi if direction == "LONG" else 100.0 - rsi
+        if "STOCH14" in values:
+            stoch = float(values["STOCH14"])
+            if math.isfinite(stoch) and 0 <= stoch <= 100:
+                features["stoch_directional"] = stoch if direction == "LONG" else 100.0 - stoch
+    except (TypeError, ValueError, OverflowError):
+        pass
+    for item in diagnostics:
+        if item.startswith("INDICATOR_ALIGNMENT_") and "_OF_" in item:
+            try:
+                votes, total = item.removeprefix("INDICATOR_ALIGNMENT_").split("_OF_", 1)
+                ratio = float(votes) / float(total)
+                if math.isfinite(ratio) and 0 <= ratio <= 1:
+                    features["indicator_alignment"] = ratio
+            except (ValueError, ZeroDivisionError):
+                pass
+            break
+    breakout_flag = "BREAKOUT_UP" if direction == "LONG" else "BREAKOUT_DOWN"
+    regime_bias = values.get("REGIME_BIAS", "NEUTRAL")
+    features["breakout_in_direction"] = float(breakout_flag in flags)
+    features["regime_aligned"] = float(regime_bias == direction)
+    for key, positive in (
+        ("ema_aligned", "EMA9_ABOVE_EMA21" if direction == "LONG" else "EMA9_BELOW_EMA21"),
+        ("macd_aligned", "MACD_BULLISH" if direction == "LONG" else "MACD_BEARISH"),
+        ("vwap_aligned", "PRICE_ABOVE_VWAP" if direction == "LONG" else "PRICE_BELOW_VWAP"),
+        ("dmi_aligned", "DMI_BULLISH" if direction == "LONG" else "DMI_BEARISH"),
+        ("obv_aligned", "OBV_RISING" if direction == "LONG" else "OBV_FALLING"),
+    ):
+        features[key] = float(positive in flags)
+    return features
+
+
 def load_strategy_context(path: Path) -> dict[str, dict]:
     if not path.exists():
         return {}
@@ -1696,7 +1748,7 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
                         take_profit=str(cooldown_plan.take_profit),
                         created_at_ms=int(time.time() * 1000),
                         rejection_reason=learning_profile["reason"],
-                        features=_strategy_features(row),
+                        features=_strategy_discovery_features(row),
                     )
                 except (OSError, ValueError, TypeError, ArithmeticError) as exc:
                     print(f"SHADOW CANDIDATE ERROR {row.symbol}: {exc}")
@@ -1784,7 +1836,7 @@ def run_cycle(public: BybitPublicClient, private: BybitDemoExecutionClient,
                         take_profit=str(plan.take_profit),
                         created_at_ms=int(time.time() * 1000),
                         rejection_reason=decision.reason or "ENTRY_REJECTED",
-                        features=_strategy_features(row),
+                        features=_strategy_discovery_features(row),
                     )
                     if shadow["recorded"]:
                         print(f"SHADOW CANDIDATE {row.symbol} "
