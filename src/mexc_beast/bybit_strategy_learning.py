@@ -324,59 +324,67 @@ def predict_strategy_probability(
 
 
 def build_strategy_learning_report(path: Path = DEFAULT_STRATEGY_MODEL) -> dict[str, Any]:
-    """Return read-only per-strategy metrics from exchange-verified model samples."""
+    """Return read-only aggregate, directional, and regime metrics."""
     data = _load(path)
+
+    def metrics(model: Mapping[str, Any], *, strategy: str,
+                direction: str = "ALL", regime: str | None = None) -> dict[str, Any]:
+        samples = int(model["samples"])
+        wins = int(model.get("wins", 0))
+        breakeven = int(model.get("breakeven", 0))
+        if wins < 0 or breakeven < 0 or wins + breakeven > samples:
+            raise ValueError("Strategy model outcome counters are invalid")
+        reward = float(model.get("net_reward", 0.0))
+        if not math.isfinite(reward):
+            raise ValueError("Strategy model reward counter is invalid")
+        row = {
+            "strategy": strategy,
+            "direction": direction,
+            "samples": samples,
+            "wins": wins,
+            "losses": samples - wins - breakeven,
+            "breakeven": breakeven,
+            "win_rate_pct": round((wins / samples) * 100.0, 2) if samples else 0.0,
+            "normalized_net_reward": reward,
+            "average_normalized_reward": reward / samples if samples else 0.0,
+        }
+        if regime is not None:
+            row["regime"] = regime
+        return row
+
     strategies = []
-    for name, model in sorted(data["models"].items()):
-        if "@" in name:
-            continue
-        samples = int(model["samples"])
-        wins = int(model.get("wins", 0))
-        breakeven = int(model.get("breakeven", 0))
-        if wins < 0 or breakeven < 0 or wins + breakeven > samples:
-            raise ValueError("Strategy model outcome counters are invalid")
-        reward = float(model.get("net_reward", 0.0))
-        if not math.isfinite(reward):
-            raise ValueError("Strategy model reward counter is invalid")
-        strategies.append({
-            "strategy": name,
-            "samples": samples,
-            "wins": wins,
-            "losses": samples - wins - breakeven,
-            "breakeven": breakeven,
-            "win_rate_pct": round((wins / samples) * 100.0, 2) if samples else 0.0,
-            "normalized_net_reward": reward,
-        })
     regimes = []
+    directions = []
+    direction_regimes = []
     for name, model in sorted(data["models"].items()):
-        if "@" not in name:
-            continue
-        strategy_name, regime_name = name.split("@", 1)
-        samples = int(model["samples"])
-        wins = int(model.get("wins", 0))
-        breakeven = int(model.get("breakeven", 0))
-        if wins < 0 or breakeven < 0 or wins + breakeven > samples:
-            raise ValueError("Strategy model outcome counters are invalid")
-        reward = float(model.get("net_reward", 0.0))
-        if not math.isfinite(reward):
-            raise ValueError("Strategy model reward counter is invalid")
-        regimes.append({
-            "strategy": strategy_name,
-            "regime": regime_name,
-            "samples": samples,
-            "wins": wins,
-            "losses": samples - wins - breakeven,
-            "breakeven": breakeven,
-            "win_rate_pct": round((wins / samples) * 100.0, 2) if samples else 0.0,
-            "normalized_net_reward": reward,
-        })
+        # Supported keys: STRATEGY, STRATEGY@REGIME,
+        # STRATEGY#DIRECTION, STRATEGY#DIRECTION@REGIME.
+        core, has_regime, regime = name.partition("@")
+        strategy, has_direction, direction = core.partition("#")
+        direction = direction if has_direction else "ALL"
+        if has_direction and has_regime:
+            direction_regimes.append(metrics(
+                model, strategy=strategy, direction=direction, regime=regime,
+            ))
+        elif has_direction:
+            directions.append(metrics(
+                model, strategy=strategy, direction=direction,
+            ))
+        elif has_regime:
+            regimes.append(metrics(model, strategy=strategy, regime=regime))
+        else:
+            strategies.append(metrics(model, strategy=strategy))
+
     return {
         "sample_size": sum(item["samples"] for item in strategies),
         "strategies": strategies,
         "regime_sample_size": sum(item["samples"] for item in regimes),
         "regimes": regimes,
+        "direction_sample_size": sum(item["samples"] for item in directions),
+        "directions": directions,
+        "direction_regime_sample_size": sum(item["samples"] for item in direction_regimes),
+        "direction_regimes": direction_regimes,
     }
-
 
 def verified_trade_id(close_order_id: str, symbol: str) -> str:
     """Create a stable opaque id for one exchange close execution."""
