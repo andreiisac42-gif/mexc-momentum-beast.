@@ -275,7 +275,7 @@ def choose_strategy(row) -> StrategyChoice | None:
             # to a slightly lower-scoring playbook with better realized economics.
             # Keep the multiplier bounded and leave all execution/risk controls
             # entirely outside the strategy-ranking feedback loop.
-            reward_ranking_adjustment = max(-16, min(16, reward_adjustment * 2))
+            reward_ranking_adjustment = max(-12, min(12, int(round(reward_adjustment * 1.5))))
             combined_adjustment = (
                 int(learned["adjustment"]) + reward_ranking_adjustment
                 + shadow_adjustment + autonomous_adjustment + evolved_adjustment
