@@ -1237,8 +1237,23 @@ def _aggregate_closed_pnl_orders(rows: list[dict]) -> list[dict]:
 def reconcile_pending_learning_outcomes(private: BybitDemoExecutionClient) -> int:
     """Retry delayed Bybit closed-PnL history by exact close order ID."""
     pending = load_pending_closes(DEFAULT_PENDING_CLOSES)
+    history_reader = getattr(private, "get_closed_pnl_history", None)
+    if not callable(history_reader):
+        if pending:
+            print(
+                "ONLINE LEARNING PENDING: private client does not expose "
+                "closed-PnL history; queued outcomes are retained."
+            )
+        return len(pending)
     for item in list(pending):
-        history = private.get_closed_pnl_history(symbol=item["symbol"], limit=50)
+        try:
+            history = history_reader(symbol=item["symbol"], limit=50)
+        except (AttributeError, OSError, ValueError, RuntimeError, TypeError) as exc:
+            print(
+                f"ONLINE LEARNING PENDING {item['symbol']}: "
+                f"closed-PnL history unavailable: {exc}"
+            )
+            continue
         matching_rows = [
             row for row in history
             if isinstance(row, dict) and str(row.get("orderId", "")) == item["order_id"]
@@ -1309,7 +1324,7 @@ def reconcile_flat_strategy_context(
         expected_close_side = "Sell" if context["direction"] == "LONG" else "Buy"
         try:
             history = private.get_closed_pnl_history(symbol=symbol, limit=50)
-        except (OSError, ValueError, RuntimeError, TypeError) as exc:
+        except (AttributeError, OSError, ValueError, RuntimeError, TypeError) as exc:
             print(f"ONLINE LEARNING PENDING {symbol}: closed-PnL history unavailable: {exc}")
             continue
         matching_rows = []
