@@ -120,6 +120,35 @@ def record_verified_outcome(
 DEFAULT_PENDING_CLOSES = Path("reports/bybit_demo_learning_pending.json")
 
 
+def _validate_pending_strategy_context(strategy_name, features):
+    allowed = {
+        "TREND_FOLLOWING", "BREAKOUT", "PULLBACK_CONTINUATION",
+        "MEAN_REVERSION", "MULTITIMEFRAME_MOMENTUM",
+    }
+    expected = {
+        "signal_score", "regime_confidence", "volume_ratio",
+        "spread_bps", "atr_pct", "chart_alignment",
+    }
+    accepted = (
+        expected, expected | {"regime_name"},
+        expected | {"direction"}, expected | {"regime_name", "direction"},
+    )
+    if strategy_name not in allowed or not isinstance(features, dict) or set(features) not in accepted:
+        raise ValueError("Invalid pending-close strategy context")
+    regime_name = str(features.get("regime_name", "UNKNOWN")).upper()
+    direction_feature = str(features.get("direction", "UNKNOWN")).upper()
+    if regime_name not in {"TREND_UP", "TREND_DOWN", "HIGH_VOLATILITY", "RANGE", "TRANSITION", "UNKNOWN"}:
+        raise ValueError("Invalid pending-close regime")
+    if direction_feature not in {"LONG", "SHORT", "UNKNOWN"}:
+        raise ValueError("Invalid pending-close direction")
+    for key, value in features.items():
+        if key in {"regime_name", "direction"}:
+            continue
+        if (not isinstance(value, (int, float)) or isinstance(value, bool)
+                or not math.isfinite(float(value))):
+            raise ValueError(f"Invalid pending-close strategy feature")
+
+
 def _load_pending_closes(path: Path) -> list[dict[str, str]]:
     if not path.exists():
         return []
@@ -150,29 +179,7 @@ def _load_pending_closes(path: Path) -> list[dict[str, str]]:
                 "direction": direction, "exit_reason": reason.strip(),
             }
             if strategy_name is not None or features is not None:
-                allowed = {
-                    "TREND_FOLLOWING", "BREAKOUT", "PULLBACK_CONTINUATION",
-                    "MEAN_REVERSION", "MULTITIMEFRAME_MOMENTUM",
-                }
-                expected = {
-                    "signal_score", "regime_confidence", "volume_ratio",
-                    "spread_bps", "atr_pct", "chart_alignment",
-                }
-                if (strategy_name not in allowed or not isinstance(features, dict)
-                        or set(features) not in (expected, expected | {"regime_name"}, expected | {"direction"}, expected | {"regime_name", "direction"})):
-                    raise ValueError("Invalid pending-close strategy context")
-                regime_name = str(features.get("regime_name", "UNKNOWN")).upper()
-        direction_feature = str(features.get("direction", "UNKNOWN")).upper()
-        if direction_feature not in {"LONG", "SHORT", "UNKNOWN"}:
-            raise ValueError("Invalid pending-close direction")
-                if regime_name not in {"TREND_UP", "TREND_DOWN", "HIGH_VOLATILITY", "RANGE", "TRANSITION", "UNKNOWN"}:
-                    raise ValueError("Invalid pending-close regime")
-                for key, value in features.items():
-                    if key == "regime_name":
-                        continue
-                    if (not isinstance(value, (int, float)) or isinstance(value, bool)
-                            or not math.isfinite(float(value))):
-                        raise ValueError("Invalid pending-close strategy feature")
+                _validate_pending_strategy_context(strategy_name, features)
                 item["strategy_name"] = strategy_name
                 item["features"] = dict(features)
             seen.add(order_id)
@@ -182,10 +189,10 @@ def _load_pending_closes(path: Path) -> list[dict[str, str]]:
         raise ValueError("Pending learning-close state is corrupt") from exc
 
 
-
 def load_pending_closes(path: Path) -> list[dict[str, str]]:
     """Return validated durable pending close outcomes."""
     return _load_pending_closes(path)
+
 
 def _save_pending_closes(path: Path, rows: list[dict[str, str]]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -194,13 +201,14 @@ def _save_pending_closes(path: Path, rows: list[dict[str, str]]) -> None:
 
 def queue_pending_close(
     path: Path, *, order_id: str, symbol: str, direction: str, exit_reason: str,
-    strategy_name: str | None = None, features: dict[str, float] | None = None,
+    strategy_name: str | None = None, features: dict[str, Any] | None = None,
 ) -> int:
     rows = _load_pending_closes(path)
     if any(row["order_id"] == order_id for row in rows):
         return len(rows)
     if (not isinstance(order_id, str) or not order_id
-            or not symbol.endswith("USDT") or direction not in {"LONG", "SHORT"}
+            or not isinstance(symbol, str) or not symbol.endswith("USDT")
+            or direction not in {"LONG", "SHORT"}
             or not isinstance(exit_reason, str) or not exit_reason.strip()):
         raise ValueError("Invalid pending learning-close identity")
     item = {
@@ -208,26 +216,7 @@ def queue_pending_close(
         "direction": direction, "exit_reason": exit_reason.strip(),
     }
     if strategy_name is not None or features is not None:
-        allowed = {
-            "TREND_FOLLOWING", "BREAKOUT", "PULLBACK_CONTINUATION",
-            "MEAN_REVERSION", "MULTITIMEFRAME_MOMENTUM",
-        }
-        expected = {
-            "signal_score", "regime_confidence", "volume_ratio",
-            "spread_bps", "atr_pct", "chart_alignment",
-        }
-        if (strategy_name not in allowed or not isinstance(features, dict)
-                or set(features) not in (expected, expected | {"regime_name"})):
-            raise ValueError("Invalid pending-close strategy context")
-        regime_name = str(features.get("regime_name", "UNKNOWN")).upper()
-        if regime_name not in {"TREND_UP", "TREND_DOWN", "HIGH_VOLATILITY", "RANGE", "TRANSITION", "UNKNOWN"}:
-            raise ValueError("Invalid pending-close regime")
-        for key, value in features.items():
-            if key in {"regime_name", "direction"}:
-                continue
-            if (not isinstance(value, (int, float)) or isinstance(value, bool)
-                    or not math.isfinite(float(value))):
-                raise ValueError(f"Invalid pending-close strategy feature: {key}")
+        _validate_pending_strategy_context(strategy_name, features)
         item["strategy_name"] = strategy_name
         item["features"] = dict(features)
     if len(rows) >= 100:
