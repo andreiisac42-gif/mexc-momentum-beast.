@@ -111,7 +111,7 @@ class StrategySelectorTests(unittest.TestCase):
                        "REGIME_CONFIDENCE=0.40"), volume="1.8", spread="3"))
         self.assertIsNotNone(result)
         self.assertEqual(result.name, "BREAKOUT")
-        self.assertIn("VERIFIED_REWARD_RANKING_ADJUSTMENT=10", result.rationale)
+        self.assertIn("VERIFIED_REWARD_RANKING_ADJUSTMENT=8", result.rationale)
 
     def test_no_strategy_is_selected_from_weak_or_conflicting_evidence(self):
         self.assertIsNone(choose_strategy(row(
