@@ -307,6 +307,8 @@ def choose_strategy(row) -> StrategyChoice | None:
         return None
     # Highest adjusted score wins. Stable tie-break keeps selection reproducible.
     selected = sorted(adjusted, key=lambda item: (-item.score, item.name))[0]
-    if selected.score < 70:
-        return None
+    # Learning is a ranking signal, not an extra entry veto. Every item in
+    # candidates has already passed its deterministic playbook evidence gate;
+    # let the learned model reorder those qualified choices without silently
+    # suppressing all trades when a strategy has accumulated negative outcomes.
     return selected
