@@ -159,9 +159,12 @@ def _load_pending_closes(path: Path) -> list[dict[str, str]]:
                     "spread_bps", "atr_pct", "chart_alignment",
                 }
                 if (strategy_name not in allowed or not isinstance(features, dict)
-                        or set(features) not in (expected, expected | {"regime_name"})):
+                        or set(features) not in (expected, expected | {"regime_name"}, expected | {"direction"}, expected | {"regime_name", "direction"})):
                     raise ValueError("Invalid pending-close strategy context")
                 regime_name = str(features.get("regime_name", "UNKNOWN")).upper()
+        direction_feature = str(features.get("direction", "UNKNOWN")).upper()
+        if direction_feature not in {"LONG", "SHORT", "UNKNOWN"}:
+            raise ValueError("Invalid pending-close direction")
                 if regime_name not in {"TREND_UP", "TREND_DOWN", "HIGH_VOLATILITY", "RANGE", "TRANSITION", "UNKNOWN"}:
                     raise ValueError("Invalid pending-close regime")
                 for key, value in features.items():
@@ -220,7 +223,7 @@ def queue_pending_close(
         if regime_name not in {"TREND_UP", "TREND_DOWN", "HIGH_VOLATILITY", "RANGE", "TRANSITION", "UNKNOWN"}:
             raise ValueError("Invalid pending-close regime")
         for key, value in features.items():
-            if key == "regime_name":
+            if key in {"regime_name", "direction"}:
                 continue
             if (not isinstance(value, (int, float)) or isinstance(value, bool)
                     or not math.isfinite(float(value))):
