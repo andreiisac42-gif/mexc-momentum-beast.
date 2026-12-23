@@ -44,6 +44,8 @@ class StrategyLearningReportTests(unittest.TestCase):
         self.assertEqual(report, {
             "sample_size": 0, "strategies": [],
             "regime_sample_size": 0, "regimes": [],
+            "direction_sample_size": 0, "directions": [],
+            "direction_regime_sample_size": 0, "direction_regimes": [],
         })
 
 
