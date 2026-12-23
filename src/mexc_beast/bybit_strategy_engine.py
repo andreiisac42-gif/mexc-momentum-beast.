@@ -6,6 +6,7 @@ features. It is deterministic and explainable; it does not claim probabilities.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 from pathlib import Path
 from decimal import Decimal, InvalidOperation
 from typing import Iterable
