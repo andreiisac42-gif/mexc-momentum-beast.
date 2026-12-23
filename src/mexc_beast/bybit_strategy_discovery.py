@@ -74,7 +74,7 @@ def _load_rows(path: Path) -> list[dict[str, Any]]:
                 "breakout_in_direction", "regime_aligned", "ema_aligned",
                 "macd_aligned", "vwap_aligned", "dmi_aligned", "obv_aligned",
             }
-            if set(features) - required - optional:
+            if set(features) - required - optional - {"regime_name"}:
                 raise ValueError("unknown strategy discovery feature")
             for key in required | (set(features) & optional):
                 value = float(features[key])
