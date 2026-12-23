@@ -304,7 +304,7 @@ def predict_strategy_probability(
     else:
         reward_confidence = min(1.0, reward_samples / 30.0)
         reward_adjustment = int(round(max(
-            -8.0, min(8.0, average_reward * 2000.0 * reward_confidence)
+            -8.0, min(8.0, average_reward * 20000.0 * reward_confidence)
         )))
     return {
         "probability": probability, "samples": samples,
