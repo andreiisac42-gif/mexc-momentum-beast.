@@ -83,6 +83,36 @@ class StrategySelectorTests(unittest.TestCase):
         self.assertEqual(predict.call_args_list[1].args[0],
                          DEFAULT_SHADOW_STRATEGY_MODEL)
 
+    def test_verified_reward_can_switch_selection_to_better_economics(self):
+        # Both playbooks qualify. The deterministic trend score is higher,
+        # but verified reward evidence favours breakout enough to change the
+        # winner. This proves learning affects the actual selected strategy.
+        neutral = {
+            "probability": 0.5, "samples": 12, "adjustment": 0,
+            "average_normalized_reward": 0.0, "reward_samples": 12,
+        }
+        trend = dict(neutral, reward_adjustment=-5)
+        breakout = dict(neutral, reward_adjustment=5)
+        with (
+            patch(
+                "mexc_beast.bybit_strategy_engine.predict_strategy_probability",
+                side_effect=(trend, {"probability": 0.5, "samples": 0, "adjustment": 0},
+                             breakout, {"probability": 0.5, "samples": 0, "adjustment": 0}),
+            ),
+            patch("mexc_beast.bybit_strategy_engine.strategy_profile_adjustment",
+                  return_value=0),
+            patch("mexc_beast.bybit_strategy_engine.evolved_strategy_adjustment",
+                  return_value=(0, None)),
+        ):
+            result = choose_strategy(row(flags=(
+                "BREAKOUT_UP", "EMA9_ABOVE_EMA21", "MACD_BULLISH",
+                "PRICE_ABOVE_VWAP", "DMI_BULLISH", "OBV_RISING",
+            ), values=("REGIME_NAME=TREND_UP", "REGIME_BIAS=NEUTRAL",
+                       "REGIME_CONFIDENCE=0.40"), volume="1.8", spread="3"))
+        self.assertIsNotNone(result)
+        self.assertEqual(result.name, "BREAKOUT")
+        self.assertIn("VERIFIED_REWARD_RANKING_ADJUSTMENT=10", result.rationale)
+
     def test_no_strategy_is_selected_from_weak_or_conflicting_evidence(self):
         self.assertIsNone(choose_strategy(row(
             flags=("EMA9_ABOVE_EMA21",),
