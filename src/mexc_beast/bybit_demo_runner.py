@@ -1285,11 +1285,16 @@ def reconcile_pending_learning_outcomes(private: BybitDemoExecutionClient) -> in
         model_result = None
         if item.get("strategy_name") and item.get("features"):
             entry_notional = outcome["quantity"] * outcome["entry_price"]
+            # The pending journal's top-level direction is authoritative.
+            # Older valid journal rows may have features without direction;
+            # always enrich them before writing the directional model buckets.
+            strategy_features = dict(item["features"])
+            strategy_features["direction"] = item["direction"]
             model_result = record_verified_strategy_outcome(
                 DEFAULT_STRATEGY_MODEL,
                 trade_id=verified_trade_id(item["order_id"], item["symbol"]),
                 strategy_name=item["strategy_name"],
-                features=item["features"],
+                features=strategy_features,
                 closed_pnl=str(outcome["closed_pnl"]),
                 entry_notional=str(entry_notional),
             )
