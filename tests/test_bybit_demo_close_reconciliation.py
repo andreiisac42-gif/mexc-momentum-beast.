@@ -103,6 +103,7 @@ class CloseReconciliationTests(unittest.TestCase):
             root = Path(directory)
             pending_path = root / "pending-learning.json"
             learning_path = root / "learning.json"
+            model_path = root / "strategy-model.json"
             with (patch("mexc_beast.bybit_demo_runner.DEFAULT_PENDING_CLOSES", pending_path),
                   patch("mexc_beast.bybit_demo_runner.DEFAULT_LEARNING_STATE", learning_path),
                   patch("mexc_beast.bybit_demo_runner.DEFAULT_STRATEGY_MODEL", model_path)):
@@ -142,9 +143,9 @@ class CloseReconciliationTests(unittest.TestCase):
                 direction="SHORT", exit_reason="EXCHANGE_REPORTED_CLOSE",
                 strategy_name="BREAKOUT", features=features,
             )
-            with patch("mexc_beast.bybit_demo_runner.DEFAULT_PENDING_CLOSES", pending_path), \\
-                 patch("mexc_beast.bybit_demo_runner.DEFAULT_LEARNING_STATE", learning_path), \\
-                 patch("mexc_beast.bybit_demo_runner.DEFAULT_STRATEGY_MODEL", model_path):
+            with (patch("mexc_beast.bybit_demo_runner.DEFAULT_PENDING_CLOSES", pending_path),
+                  patch("mexc_beast.bybit_demo_runner.DEFAULT_LEARNING_STATE", learning_path),
+                  patch("mexc_beast.bybit_demo_runner.DEFAULT_STRATEGY_MODEL", model_path)):
                 self.assertEqual(reconcile_pending_learning_outcomes(private), 0)
             report = build_strategy_learning_report(model_path)
             self.assertEqual(report["direction_sample_size"], 1)
