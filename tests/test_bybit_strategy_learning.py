@@ -3,6 +3,7 @@ import unittest
 from pathlib import Path
 
 from mexc_beast.bybit_strategy_learning import (
+    build_strategy_learning_report,
     predict_strategy_probability,
     record_shadow_strategy_outcome,
     record_verified_strategy_outcome,
@@ -107,6 +108,54 @@ class OnlineStrategyLearningTests(unittest.TestCase):
             self.assertGreater(short["reward_adjustment"], 0)
             self.assertLess(long["probability"], 0.5)
             self.assertGreater(short["probability"], 0.5)
+
+    def test_directional_model_keys_survive_reload_and_prediction(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "model.json"
+            for index in range(12):
+                record_verified_strategy_outcome(
+                    path, trade_id=f"directional-{index}",
+                    strategy_name="TREND_FOLLOWING",
+                    features=dict(FEATURES, direction="LONG", regime_name="TRANSITION"),
+                    closed_pnl="-1", entry_notional="100",
+                )
+            # A second write and prediction both reload persisted directional keys.
+            record_verified_strategy_outcome(
+                path, trade_id="directional-next",
+                strategy_name="TREND_FOLLOWING",
+                features=dict(FEATURES, direction="SHORT", regime_name="RANGE"),
+                closed_pnl="1", entry_notional="100",
+            )
+            long = predict_strategy_probability(
+                path, strategy_name="TREND_FOLLOWING",
+                features=dict(FEATURES, direction="LONG", regime_name="TRANSITION"),
+            )
+            short = predict_strategy_probability(
+                path, strategy_name="TREND_FOLLOWING",
+                features=dict(FEATURES, direction="SHORT", regime_name="RANGE"),
+            )
+            self.assertEqual(long["scope"], "DIRECTION_REGIME")
+            self.assertEqual(long["samples"], 12)
+            self.assertEqual(short["scope"], "GLOBAL")
+            self.assertEqual(short["samples"], 13)
+
+    def test_report_separates_aggregate_direction_and_direction_regime(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "model.json"
+            for index in range(4):
+                record_verified_strategy_outcome(
+                    path, trade_id=f"report-{index}",
+                    strategy_name="BREAKOUT",
+                    features=dict(FEATURES, direction="SHORT", regime_name="TREND_DOWN"),
+                    closed_pnl="-1", entry_notional="100",
+                )
+            report = build_strategy_learning_report(path)
+            self.assertEqual(report["sample_size"], 4)
+            self.assertEqual(report["direction_sample_size"], 4)
+            self.assertEqual(report["direction_regime_sample_size"], 4)
+            self.assertEqual(report["directions"][0]["direction"], "SHORT")
+            self.assertEqual(report["direction_regimes"][0]["regime"], "TREND_DOWN")
+            self.assertEqual(report["direction_regimes"][0]["strategy"], "BREAKOUT")
 
     def test_shadow_outcomes_train_an_independent_model(self):
         with tempfile.TemporaryDirectory() as directory:
