@@ -10,11 +10,32 @@ from mexc_beast.bybit_demo_runner import (
     load_position_state,
     persist_pending_entry_state,
     persist_position_state,
+    reconcile_pending_learning_outcomes,
     run_cycle,
 )
 
 
 class DemoPositionStateTests(unittest.TestCase):
+    def test_pending_learning_without_history_method_is_retained(self):
+        pending = [{
+            "symbol": "BTCUSDT", "direction": "LONG",
+            "order_id": "close-123", "exit_reason": "TP",
+        }]
+        class PrivateWithoutHistory:
+            pass
+
+        with patch(
+            "mexc_beast.bybit_demo_runner.load_pending_closes",
+            return_value=pending,
+        ), patch(
+            "mexc_beast.bybit_demo_runner.DEFAULT_PENDING_CLOSES",
+            Path("unused-pending-closes.json"),
+        ):
+            self.assertEqual(
+                reconcile_pending_learning_outcomes(PrivateWithoutHistory()),
+                1,
+            )
+
     def test_round_trip_restores_owned_direction_and_trailing_flag(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "position-state.json"
