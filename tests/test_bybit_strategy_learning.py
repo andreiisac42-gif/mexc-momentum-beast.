@@ -45,6 +45,37 @@ class OnlineStrategyLearningTests(unittest.TestCase):
             self.assertLessEqual(result["adjustment"], 8)
             self.assertGreater(result["probability"], 0.5)
 
+    def test_reward_adjustment_penalizes_large_losses_despite_positive_win_rate(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "model.json"
+            outcomes = (("1.0",) * 8) + (("-4.0",) * 2)
+            for index, pnl in enumerate(outcomes):
+                record_verified_strategy_outcome(
+                    path, trade_id=f"payoff-{index}", strategy_name="TREND_FOLLOWING",
+                    features=FEATURES, closed_pnl=pnl, entry_notional="100",
+                )
+            result = predict_strategy_probability(
+                path, strategy_name="TREND_FOLLOWING", features=FEATURES,
+            )
+            self.assertGreater(result["probability"], 0.5)
+            self.assertLess(result["average_normalized_reward"], 0.0)
+            self.assertLess(result["reward_adjustment"], 0)
+            self.assertEqual(result["reward_samples"], 10)
+
+    def test_reward_adjustment_requires_ten_verified_samples(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "model.json"
+            for index in range(9):
+                record_verified_strategy_outcome(
+                    path, trade_id=f"small-{index}", strategy_name="BREAKOUT",
+                    features=FEATURES, closed_pnl="-2", entry_notional="100",
+                )
+            result = predict_strategy_probability(
+                path, strategy_name="BREAKOUT", features=FEATURES,
+            )
+            self.assertEqual(result["reward_adjustment"], 0)
+            self.assertEqual(result["reward_samples"], 9)
+
     def test_shadow_outcomes_train_an_independent_model(self):
         with tempfile.TemporaryDirectory() as directory:
             verified_path = Path(directory) / "verified.json"
